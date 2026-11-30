@@ -13880,93 +13880,46 @@ def qr_login_authorize(token):
 
                 <p class="description">
                     Junta-te à comunidade automóvel AERON.
-                    Cria a tua conta através do telemóvel.
+                    Cria a tua conta AERON de forma simples e segura.
                 </p>
 
                 <form id="register-form">
-
-                    <input
-                        type="text"
-                        id="register-username"
-                        placeholder="Username"
-                        maxlength="15"
-                        autocomplete="username"
-                        required
-                    >
-
-                    <input
-                        type="email"
-                        id="register-email"
-                        placeholder="Email"
-                        maxlength="120"
-                        autocomplete="email"
-                        required
-                    >
-
-                    <input
-                        type="password"
-                        id="register-password"
-                        placeholder="Criar palavra-passe"
-                        maxlength="30"
-                        autocomplete="new-password"
-                        required
-                    >
-
-                    <input
-                        type="date"
-                        id="register-birth"
-                        required
-                    >
-
-                    <div class="rules">
-
-                        <strong>Regras do username</strong>
-
-                        <ul>
-                            <li>Entre 4 e 15 caracteres.</li>
-                            <li>Apenas letras, números, pontos e underscores.</li>
-                            <li>Pelo menos 4 letras.</li>
-                        </ul>
-
-                        <br>
-
-                        <strong>Regras da password</strong>
-
-                        <ul>
-                            <li>Mínimo de 8 e máximo de 30 caracteres.</li>
-                            <li>Pelo menos uma letra maiúscula.</li>
-                            <li>Pelo menos uma letra minúscula.</li>
-                            <li>Pelo menos um número.</li>
-                            <li>Pelo menos um símbolo especial.</li>
-                        </ul>
-
-                        <br>
-
-                        <strong>Idade mínima</strong>
-
-                        <ul>
-                            <li>É obrigatório ter pelo menos 18 anos.</li>
-                        </ul>
-
-                        <br>
-
-                        <strong>Email</strong>
-
-                        <ul>
-                            <li>É necessário utilizar um dos domínios de email permitidos.</li>
-                            <li>Este registo mobile não exige confirmação por email.</li>
-                        </ul>
-
+                    <div class="field-label-row">
+                        <label for="register-username">Nome de utilizador</label>
+                        <button type="button" class="rule-toggle" aria-expanded="false" onclick="toggleRegisterRules('username-rules',this)">Ver regras</button>
+                    </div>
+                    <input type="text" id="register-username" placeholder="Escolhe o teu nome de utilizador" maxlength="15" autocomplete="username" required>
+                    <div id="username-rules" class="rule-details hidden">
+                        <strong>Regras do nome de utilizador</strong>
+                        <ul><li>Entre 4 e 15 caracteres.</li><li>Apenas letras, números, pontos e underscores.</li><li>Pelo menos 4 letras.</li></ul>
                     </div>
 
-                    <button
-                        type="submit"
-                        class="gold-button"
-                        id="register-button"
-                    >
-                        CRIAR CONTA AERON
-                    </button>
+                    <div class="field-label-row"><label for="register-email">Email</label></div>
+                    <input type="email" id="register-email" placeholder="O teu endereço de email" maxlength="120" autocomplete="email" required>
 
+                    <div class="field-label-row">
+                        <label for="register-password">Palavra-passe</label>
+                        <button type="button" class="rule-toggle" aria-expanded="false" onclick="toggleRegisterRules('password-rules',this)">Ver regras</button>
+                    </div>
+                    <input type="password" id="register-password" placeholder="Cria uma palavra-passe segura" maxlength="30" autocomplete="new-password" required>
+                    <div id="password-rules" class="rule-details hidden">
+                        <strong>Regras da palavra-passe</strong>
+                        <ul><li>Entre 8 e 30 caracteres.</li><li>Pelo menos uma letra maiúscula e uma minúscula.</li><li>Pelo menos um número e um símbolo especial.</li></ul>
+                    </div>
+
+                    <label class="birth-label" for="register-birth">Data de nascimento</label>
+                    <input type="date" id="register-birth" required>
+
+                    <div class="rules">
+                        <strong>Antes de continuar</strong>
+                        <p>É necessário ter pelo menos 18 anos e utilizar um endereço de email válido.</p>
+                    </div>
+                    <div class="captcha-box">
+                        <label for="register-captcha-answer" id="register-captcha-question">A carregar captcha...</label>
+                        <input type="text" id="register-captcha-answer" inputmode="numeric" autocomplete="off" placeholder="Resposta do desafio" required>
+                        <button type="button" class="secondary" onclick="carregarCaptcha()">↻ Novo desafio</button>
+                    </div>
+                    <button type="submit" class="gold-button" id="register-button">CRIAR CONTA AERON</button>
                 </form>
 
                 <p id="register-message" class="message"></p>
@@ -14106,8 +14059,34 @@ def qr_login_authorize(token):
                 section.classList.remove("hidden");
             }
 
+            async function carregarCaptcha() {
+                const question = document.getElementById("register-captcha-question");
+                const answer = document.getElementById("register-captcha-answer");
+                if (!question || !answer) return;
+                question.textContent = "A gerar desafio...";
+                answer.value = "";
+                try {
+                    const response = await fetch("/api/register-captcha", {credentials:"same-origin", cache:"no-store"});
+                    const data = await response.json();
+                    if (!response.ok || data.status !== "ok") throw new Error("captcha");
+                    question.textContent = data.question;
+                } catch (error) {
+                    question.textContent = "Não foi possível gerar o desafio. Tenta novamente.";
+                }
+            }
+
             function mostrarRegisto() {
                 showSection(registerSection);
+                carregarCaptcha();
+            }
+
+            function toggleRegisterRules(id, button) {
+                const panel = document.getElementById(id);
+                if (!panel) return;
+                const opening = panel.classList.contains("hidden");
+                panel.classList.toggle("hidden", !opening);
+                button.setAttribute("aria-expanded", opening ? "true" : "false");
+                button.textContent = opening ? "Ocultar regras" : "Ver regras";
             }
 
             function mostrarLogin() {
@@ -14362,14 +14341,17 @@ def qr_login_authorize(token):
                     const nascimento = document.getElementById(
                         "register-birth"
                     ).value;
+                    const captchaAnswer = document.getElementById(
+                        "register-captcha-answer"
+                    ).value.trim();
 
                     message.textContent = "";
                     message.className = "message";
 
-                    if (!username || !email || !password || !nascimento) {
+                    if (!username || !email || !password || !nascimento || !captchaAnswer) {
 
                         message.textContent =
-                            "Preenche todos os campos.";
+                            "Preenche todos os campos, incluindo o desafio de segurança.";
 
                         message.className = "message error";
                         return;
@@ -14396,7 +14378,8 @@ def qr_login_authorize(token):
                                     username: username,
                                     email: email,
                                     password: password,
-                                    data_nascimento: nascimento
+                                    data_nascimento: nascimento,
+                                    captcha_answer: captchaAnswer
                                 })
                             }
                         );
@@ -14415,6 +14398,7 @@ def qr_login_authorize(token):
 
                             button.disabled = false;
                             button.textContent = "CRIAR CONTA AERON";
+                            await carregarCaptcha();
 
                             return;
                         }
@@ -17037,6 +17021,45 @@ def aeron_desktop():
             'const desktopMode = true;'
         )
         login_html = login_html.replace('<title>AERON | Mobile</title>', '<title>AERON | Site oficial</title>')
+        login_html = login_html.replace('Guardar conta neste telemóvel', 'Guardar conta no seu PC')
+        login_html = login_html.replace('Queres guardar a tua conta neste telemóvel?', 'Pretende guardar a sua conta neste PC?')
+        login_html = login_html.replace('Podes abrir a AERON Web neste telemóvel.', 'Podes abrir a AERON no seu PC.')
+        desktop_shell_css = """
+        body{min-height:100vh;background:radial-gradient(circle at 78% 30%,#273b60 0,#111c30 36%,#080d18 76%) !important}
+        .desktop-topnav{position:relative;z-index:5;display:flex;justify-content:flex-end;gap:24px;flex-wrap:wrap;padding:22px max(5vw,28px);background:rgba(8,13,24,.55);border-bottom:1px solid #ffffff16}
+        .desktop-topnav a{color:#e8d9a5;text-decoration:none;font-size:13px;font-weight:700;letter-spacing:.2px}
+        .desktop-topnav a:hover{color:#fff}
+        body>.container{margin:5vh 0 5vh 6vw !important;width:min(460px,40vw) !important;max-width:460px !important;position:relative;z-index:2;background:rgba(13,22,38,.96)!important;border:1px solid #ffffff20!important;box-shadow:0 28px 90px #0008!important}
+        .desktop-showcase{position:absolute;top:50%;right:7vw;transform:translateY(-46%);width:min(43vw,620px);min-height:520px;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:45px;border:1px solid #ffffff25;border-radius:32px;background:linear-gradient(145deg,rgba(214,182,91,.18),rgba(25,43,72,.72) 48%,rgba(9,15,27,.88));box-shadow:0 35px 100px #0007}
+        .desktop-showcase img{width:150px;height:150px;object-fit:contain;filter:drop-shadow(0 15px 25px #0008);margin-bottom:20px}
+        .desktop-showcase h1{font-size:clamp(34px,4vw,58px);letter-spacing:7px;color:#e3c66e;margin:8px 0}
+        .desktop-showcase p{max-width:430px;color:#c5d0df;line-height:1.8;font-size:15px}
+        .desktop-showcase .eyebrow{color:#d6b65b;font-size:11px;letter-spacing:4px;font-weight:800}
+        .desktop-showcase .showcase-pills{display:flex;gap:9px;flex-wrap:wrap;justify-content:center;margin-top:24px}
+        .desktop-showcase .showcase-pills span{padding:9px 13px;border:1px solid #ffffff22;border-radius:30px;color:#dce5f2;font-size:11px}
+        .desktop-download{display:none!important}
+        @media(max-width:1050px){body>.container{margin:24px auto!important;width:min(92vw,460px)!important}.desktop-showcase{display:none}.desktop-topnav{justify-content:center}}
+        .field-label-row{display:flex;align-items:center;justify-content:space-between;margin:12px 0 6px;color:#cbd5e1;font-size:12px;font-weight:700}
+        .rule-toggle{width:auto;margin:0;padding:6px 10px;border:1px solid #b99a45;border-radius:8px;background:#1d2b42;color:#e7ca70;font-size:11px}
+        .rule-details{padding:12px 14px;margin:6px 0 12px;border:1px solid #334155;border-radius:10px;background:#0b1423;color:#b9c5d6;font-size:12px;line-height:1.7}
+        .rule-details ul{padding-left:18px;margin-top:5px}
+        .birth-label{display:block;margin:14px 0 7px;color:#cbd5e1;font-size:12px;font-weight:700}
+        """
+        desktop_nav = """<nav class="desktop-topnav">
+          <a href="/desktop/terms">Termos e Regras</a>
+          <a href="/desktop/ai-terms">Regras e Termos AI</a>
+          <a href="/desktop/download">Download AERON</a>
+          <a href="/desktop/info">Site Informativo</a>
+        </nav>"""
+        desktop_showcase = """<aside class="desktop-showcase">
+          <img src="/static/LOGO/AERON.png" alt="Logótipo AERON" onerror="this.style.display='none'">
+          <div class="eyebrow">MASTERING PERFORMANCE</div><h1>AERON</h1>
+          <p>Uma comunidade feita para ligar pessoas, tecnologia e paixão automóvel. Entra na tua conta ou cria o teu perfil para começares a explorar.</p>
+          <div class="showcase-pills"><span>Comunidade</span><span>Perfil pessoal</span><span>Experiência digital</span></div>
+        </aside>"""
+        login_html = login_html.replace('</style>', desktop_shell_css + '</style>', 1)
+        login_html = login_html.replace('<body>', '<body>' + desktop_nav, 1)
+        login_html = login_html.replace('</main>', '</main>' + desktop_showcase, 1)
         login_html = login_html.replace('</style>', '#recovery-link{display:block !important;} </style>', 1)
 
         download_url = (os.environ.get("AERON_WINDOWS_DOWNLOAD_URL") or "").strip()
@@ -17060,6 +17083,54 @@ def aeron_desktop():
         response.headers["X-AERON-Experience"] = "desktop-login"
         return response
     return redirect("/desktop/home")
+
+
+
+def aeron_info_page(titulo, subtitulo, conteudo, ativo=""):
+    nav = [
+        ("/desktop/terms", "Termos e Regras"),
+        ("/desktop/ai-terms", "Regras e Termos AI"),
+        ("/desktop/download", "Download AERON"),
+        ("/desktop/info", "Site Informativo"),
+    ]
+    links = "".join(
+        f'<a class="{"active" if href == ativo else ""}" href="{href}">{label}</a>'
+        for href, label in nav
+    )
+    return f"""<!doctype html><html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{titulo} | AERON</title>
+    <style>*{{box-sizing:border-box}}body{{margin:0;min-height:100vh;background:radial-gradient(circle at 80% 10%,#263d63,#0a1120 62%);color:#eef2f8;font-family:Arial,sans-serif}}header{{display:flex;justify-content:space-between;align-items:center;gap:20px;padding:20px 5vw;border-bottom:1px solid #ffffff20;background:#080e1bcc}}.brand{{color:#e1c263;font-weight:900;letter-spacing:5px;font-size:23px;text-decoration:none}}nav{{display:flex;gap:10px;flex-wrap:wrap}}nav a{{padding:10px 12px;border-radius:9px;color:#cbd5e1;text-decoration:none;font-size:12px}}nav a.active,nav a:hover{{background:#263650;color:#f4d77e}}main{{max-width:950px;margin:55px auto;padding:0 22px}}.panel{{background:linear-gradient(145deg,#17263e,#101827);border:1px solid #ffffff20;border-radius:24px;padding:clamp(25px,5vw,55px);box-shadow:0 25px 80px #0007}}.eyebrow{{color:#d6b65b;font-size:11px;letter-spacing:4px;font-weight:800}}h1{{font-size:clamp(30px,5vw,48px);margin:12px 0;color:#f4f6fb}}.sub{{color:#aab8ca;line-height:1.7;font-size:16px}}.content{{margin-top:28px;color:#cbd5e1;line-height:1.85}}.content h2{{color:#e5c76b;font-size:18px;margin-top:25px}}.actions{{display:flex;gap:12px;flex-wrap:wrap;margin-top:30px}}.btn{{display:inline-flex;padding:13px 18px;border-radius:10px;background:#d6b65b;color:#111827;font-weight:800;text-decoration:none}}.btn.secondary{{background:#293a55;color:#f1f5f9}}footer{{text-align:center;color:#718096;padding:30px;font-size:12px}}@media(max-width:700px){{header{{align-items:flex-start;flex-direction:column}}nav a{{padding:8px 5px}}}}</style></head>
+    <body><header><a class="brand" href="/desktop">AERON</a><nav>{links}</nav></header><main><section class="panel"><div class="eyebrow">MASTERING PERFORMANCE</div><h1>{titulo}</h1><p class="sub">{subtitulo}</p><div class="content">{conteudo}</div><div class="actions"><a class="btn secondary" href="/desktop">Voltar ao início</a></div></section></main><footer>AERON © 2026 · MASTERING PERFORMANCE</footer></body></html>"""
+
+
+@app.route("/desktop/terms")
+def aeron_desktop_terms():
+    conteudo = """<h2>Utilização da plataforma</h2><p>Ao utilizar a AERON, comprometes-te a fornecer informação verdadeira, manter a segurança das tuas credenciais e respeitar os restantes membros.</p><h2>Conta e segurança</h2><p>És responsável pela atividade realizada através da tua conta. Não partilhes palavras-passe nem tentes aceder a contas, dados ou áreas sem autorização.</p><h2>Conduta na comunidade</h2><p>Não publiques conteúdos ilegais, abusivos, fraudulentos, discriminatórios ou que violem os direitos de terceiros. A AERON poderá limitar conteúdos ou contas quando necessário para proteger a comunidade.</p><h2>Nota</h2><p>Esta página apresenta orientações gerais de utilização. Antes de disponibilizar a plataforma publicamente, substitui ou complementa este texto com os documentos legais completos e revistos da AERON.</p>"""
+    return aeron_info_page("Termos e Regras", "Princípios de utilização e convivência na comunidade AERON.", conteudo, "/desktop/terms")
+
+
+@app.route("/desktop/ai-terms")
+def aeron_desktop_ai_terms():
+    conteudo = """<h2>Utilização responsável da AERON AI</h2><p>As respostas geradas por inteligência artificial podem conter imprecisões. Confirma informação importante antes de tomares decisões com base nela.</p><h2>Conteúdos e pedidos</h2><p>Não utilizes as ferramentas AI para criar conteúdo ilegal, ameaçador, abusivo, enganador ou destinado a prejudicar outras pessoas.</p><h2>Privacidade</h2><p>Evita introduzir palavras-passe, dados financeiros, documentos pessoais ou outra informação confidencial em pedidos dirigidos à AI.</p><h2>Limitações</h2><p>As funcionalidades AI são disponibilizadas como apoio informativo e não substituem aconselhamento profissional. As condições definitivas devem acompanhar a versão efetivamente publicada do serviço.</p>"""
+    return aeron_info_page("Regras e Termos AI", "Regras de utilização responsável das ferramentas de inteligência artificial.", conteudo, "/desktop/ai-terms")
+
+
+@app.route("/desktop/download")
+def aeron_desktop_download():
+    url = (os.environ.get("AERON_WINDOWS_DOWNLOAD_URL") or "").strip()
+    if url.startswith(("https://", "http://")):
+        action = f'<a class="btn" href="{escape(url)}" download>↓ Transferir AERON para Windows</a>'
+        status = "<p>O instalador para Windows está disponível para transferência.</p>"
+    else:
+        action = '<span class="btn" style="opacity:.65">↓ Download em breve</span>'
+        status = "<p>O instalador ainda não foi publicado. Assim que o ficheiro estiver disponível numa versão oficial, o botão ficará ativo.</p>"
+    conteudo = f"""<h2>AERON para Windows</h2><p>Uma aplicação dedicada para utilizares a experiência AERON no teu computador Windows.</p>{status}<h2>Antes de instalar</h2><p>Transfere apenas versões disponibilizadas pelos canais oficiais da AERON. Confirma o nome e a origem do instalador antes de o executares.</p><h2>Disponibilidade</h2><p>Esta versão destina-se exclusivamente a computadores com Windows.</p><div class="actions">{action}<a class="btn secondary" href="https://aeron7.webnode.pt/" target="_blank" rel="noopener">Site oficial AERON ↗</a></div>"""
+    return aeron_info_page("Download AERON", "Aplicação para computador · Windows.", conteudo, "/desktop/download")
+
+
+@app.route("/desktop/info")
+def aeron_desktop_info():
+    conteudo = """<h2>Conhece a AERON</h2><p>A AERON é uma plataforma digital com uma comunidade, perfis pessoais e ferramentas para aproximar utilizadores em torno da paixão automóvel e da tecnologia.</p><h2>Experiência AERON</h2><p>Cria a tua conta, personaliza o teu perfil, acompanha publicações e descobre as funcionalidades disponíveis na plataforma.</p><h2>Site oficial</h2><p>Consulta o espaço informativo e os canais oficiais da AERON.</p><div class="actions"><a class="btn" href="https://aeron7.webnode.pt/" target="_blank" rel="noopener">Visitar Site AERON ↗</a></div>"""
+    return aeron_info_page("Site Informativo", "Informação sobre a plataforma e os seus canais oficiais.", conteudo, "/desktop/info")
 
 
 @app.route("/mobile/home", methods=["GET"])
@@ -18363,6 +18434,11 @@ def aeron_mobile_home():
                 };
 
                 let url = prepararAvatar(valor);
+                if (!url || url === "undefined" || url === "null") url = avatarDefault;
+                if (url.startsWith("static/avatars/")) url = "/" + url;
+                if (!url.startsWith("http://") && !url.startsWith("https://") && !url.startsWith("/")) {
+                    url = "/avatar/" + encodeURIComponent(url);
+                }
 
                 // Evita que o navegador mantenha o avatar antigo em cache.
                 const separador = url.includes("?") ? "&" : "?";
@@ -18452,7 +18528,7 @@ def aeron_mobile_home():
                     "credits-section"
                 ].forEach(id => {
 
-                    document.getElementById(id).style.display = "none";
+                    const painel = document.getElementById(id); if (painel) painel.style.display = "none";
 
                 });
 
@@ -20494,6 +20570,7 @@ def aeron_mobile_home():
     </html>
     """
 
+    html_home = html_home.replace("</body>", '\n    <script>\n    // Fallback independente: mantém o perfil preenchido mesmo se outro módulo da página falhar.\n    (function(){\n      async function aeronPerfilFallback(){\n        try{\n          const r=await fetch(\'/mobile/me\',{credentials:\'same-origin\',cache:\'no-store\'});\n          if(!r.ok) return;\n          const d=await r.json(); if(!d || d.status!==\'ok\') return;\n          const nome=d.nome || d.username || \'Utilizador\';\n          const set=(id,v)=>{const e=document.getElementById(id);if(e)e.textContent=v;};\n          set(\'profile-name\',nome);set(\'profile-username\',\'@\'+(d.username||\'\'));\n          set(\'profile-id\',d.id);set(\'profile-first-name\',nome);set(\'profile-identifier\',d.username||\'\');\n          set(\'profile-coins\',\'🪙 \'+(Number(d.moedas)||0));set(\'welcome-name\',nome);\n          set(\'welcome-user\',\'@\'+(d.username||\'\'));set(\'welcome-coins\',\'🪙 \'+(Number(d.moedas)||0)+\' moedas\');\n          function avatar(el,value){\n            if(!el)return;let u=String(value||\'\').trim();\n            if(!u)u=\'/static/avatars/default.png\';\n            else if(!/^https?:\\/\\//i.test(u)&&!u.startsWith(\'/\'))u=\'/avatar/\'+encodeURIComponent(u.replace(/^static\\/avatars\\//,\'\').replace(/^avatars\\//,\'\'));\n            el.onerror=function(){this.onerror=null;this.src=\'/static/avatars/default.png\';};\n            el.src=u+(u.includes(\'?\')?\'&\':\'?\')+\'v=\'+Date.now();\n          }\n          avatar(document.getElementById(\'profile-avatar\'),d.avatar);\n          avatar(document.getElementById(\'welcome-avatar\'),d.avatar);\n          const cover=document.getElementById(\'profile-cover\');\n          if(cover&&d.banner){\n            let b=String(d.banner).trim();\n            if(!/^https?:\\/\\//i.test(b)&&!b.startsWith(\'/\'))b=\'/banner/\'+encodeURIComponent(b.replace(/^static\\/banners\\//,\'\').replace(/^banners\\//,\'\'));\n            cover.style.backgroundImage=\'url("\'+b.replace(/"/g,\'\')+\'?v=\'+Date.now()+\'")\';\n          }\n          set(\'profile-bio\',d.bio||\'Ainda não existe uma biografia.\');\n        }catch(e){console.error(\'AERON: falha no carregamento de perfil (fallback)\',e);}\n      }\n      if(document.readyState===\'loading\')document.addEventListener(\'DOMContentLoaded\',aeronPerfilFallback);else aeronPerfilFallback();\n    })();\n    </script>\n' + "</body>", 1)
     pagina_home = render_template_string(html_home)
 
     if _aeron_admin_flag := (getattr(user, "role", None) == "admin" or user.id == 1):
@@ -20540,7 +20617,7 @@ def aeron_desktop_home():
     html = html.replace("abrirLink('/mobile/authorized')", "abrirLink('/mobile/authorized?layout=desktop')")
     # A navegação comum não pode tentar alterar .style de painéis removidos.
     html = html.replace(
-        'document.getElementById(id).style.display = "none";',
+        'const painel = document.getElementById(id); if (painel) painel.style.display = "none";',
         'const painel = document.getElementById(id); if (painel) painel.style.display = "none";'
     )
     # Substituir links com ID de utilizador por endpoints que usam a sessão.
@@ -20568,7 +20645,18 @@ def aeron_desktop_home():
       @media(max-width:700px){.aeron-desktop-actions{left:10px;right:10px;bottom:10px;justify-content:center}}
     </style>
     """.replace("__HOME_DOWNLOAD__", home_download)
-    html = html.replace('</body>', desktop_panel + '</body>', 1)
+    html = html.replace('Queres guardar a tua conta neste telemóvel?', 'Pretende guardar a sua conta neste PC?')
+    html = html.replace('Podes abrir a AERON Web neste telemóvel.', 'Podes abrir a AERON no seu PC.')
+    desktop_menu_links = """
+    <div class="aeron-desktop-menu-links">
+      <button onclick="abrirLink('/desktop/terms')">📄 Termos e Regras</button>
+      <button onclick="abrirLink('/desktop/ai-terms')">✦ Regras e Termos AI</button>
+      <button onclick="abrirLink('/desktop/download')">↓ Download AERON</button>
+      <button onclick="abrirLink('/desktop/info')">🌐 Site Informativo</button>
+    </div>
+    <style>.aeron-desktop-menu-links{display:grid;gap:3px;padding:5px 0;border-bottom:1px solid #334155;margin-bottom:5px}.aeron-desktop-menu-links button{width:100%;background:transparent;color:#e2e8f0;text-align:left;padding:12px;border:0;border-radius:9px;cursor:pointer;font-size:13px}.aeron-desktop-menu-links button:hover{background:#263449}</style>
+    """
+    html = html.replace('<div class="menu" id="menu">', '<div class="menu" id="menu">' + desktop_menu_links, 1)
 
     html = html.replace('</body>', '''<style>
       /* O computador conserva o sistema visual AERON, com área de trabalho larga. */
