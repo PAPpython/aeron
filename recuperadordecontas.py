@@ -15978,6 +15978,7 @@ def mobile_messages_unblock(other_id):
 
 
 
+
 @app.route("/mobile/ai/chat", methods=["POST"])
 def mobile_ai_chat():
 
@@ -16038,40 +16039,47 @@ def mobile_ai_chat():
     if not api_key or not api_key.strip():
         return jsonify(
             status="error",
-            msg="A AERON AI ainda não está configurada no servidor. Adiciona GROQ_API_KEY nas Environment Variables do Render."
+            msg="A AERON AI não está configurada no servidor."
         ), 503
 
     api_key = api_key.strip()
-
-    endpoint = os.environ.get(
-        "GROQ_API_URL",
-        "https://api.groq.com/openai/v1/chat/completions"
-    ).strip()
 
     modelo = os.environ.get(
         "GROQ_MODEL",
         "openai/gpt-oss-120b"
     ).strip()
 
+    endpoint = os.environ.get(
+        "GROQ_API_URL",
+        "https://api.groq.com/openai/v1"
+    ).strip().rstrip("/")
+
     # ==========================================
-    # HISTÓRICO E MENSAGENS
+    # IDENTIDADE DA AERON AI
     # ==========================================
 
-    mensagens = [{
-        "role": "system",
-        "content": (
-            "És a AERON AI, assistente oficial da AERON, "
-            "uma comunidade automóvel. "
-            "Responde em português de Portugal por defeito, "
-            "de forma clara, útil e concisa. "
-            "Ajuda com automóveis, mecânica, tecnologia, "
-            "segurança rodoviária e dúvidas gerais. "
-            "Não inventes especificações; quando não tiveres "
-            "certeza, diz isso. "
-            "Em questões de segurança, recomenda sempre "
-            "confirmação por um profissional qualificado."
+    system_prompt = globals().get("SYSTEM_PROMPT")
+
+    if not isinstance(system_prompt, str) or not system_prompt.strip():
+        app.logger.error(
+            "AERON AI: SYSTEM_PROMPT não foi definido no backend."
         )
-    }]
+
+        return jsonify(
+            status="error",
+            msg="A configuração interna da AERON AI está incompleta."
+        ), 500
+
+    # ==========================================
+    # HISTÓRICO
+    # ==========================================
+
+    mensagens = [
+        {
+            "role": "system",
+            "content": system_prompt
+        }
+    ]
 
     historico = data.get("history", [])
 
@@ -16100,37 +16108,40 @@ def mobile_ai_chat():
         "content": pergunta
     })
 
-    
     # ==========================================
-    # PEDIDO À GROQ - SDK OFICIAL
+    # CLIENT OPENAI COMPATÍVEL COM GROQ
     # ==========================================
 
     try:
-        from groq import Groq, APIStatusError, APIConnectionError
 
-        client = Groq(
+        from openai import OpenAI, APIStatusError, APIConnectionError
+
+        client = OpenAI(
             api_key=api_key,
+            base_url=endpoint,
             timeout=60.0,
             max_retries=0
         )
 
-        completion = client.chat.completions.create(
+        response = client.chat.completions.create(
             model=modelo,
             messages=mensagens,
             temperature=0.6,
             max_tokens=1200
         )
 
-        texto = completion.choices[0].message.content
+        texto = response.choices[0].message.content
 
-        if not texto or not texto.strip():
+        if not isinstance(texto, str) or not texto.strip():
+
             app.logger.error(
-                "AERON AI: A Groq devolveu uma resposta vazia."
+                "AERON AI: Resposta vazia da Groq. Modelo: %s",
+                modelo
             )
 
             return jsonify(
                 status="error",
-                msg="A AERON AI não recebeu uma resposta válida."
+                msg="A AERON AI não conseguiu gerar uma resposta."
             ), 502
 
         return jsonify(
@@ -16138,6 +16149,10 @@ def mobile_ai_chat():
             answer=texto.strip(),
             model=modelo
         ), 200
+
+    # ==========================================
+    # ERROS HTTP DA GROQ
+    # ==========================================
 
     except APIStatusError as erro:
 
@@ -16149,92 +16164,32 @@ def mobile_ai_chat():
             detalhe = str(erro)
 
         app.logger.error(
-            "AERON AI GROQ SDK ERROR | Código: %s | Modelo: %s | Resposta: %s",
+            "AERON AI GROQ ERROR | Código: %s | Modelo: %s | Resposta: %s",
             erro.status_code,
             modelo,
             detalhe
         )
 
-        return jsonify(
-            status="error",
-            msg="A Groq recusou o pedido à AERON AI. Verifica os Logs do servidor."
-        ), 502
+        if erro.status_code == 401:
+            mensagem = "A chave da AERON AI foi recusada pela Groq."
 
-    except APIConnectionError as erro:
-
-        app.logger.error(
-            "AERON AI: Erro de ligação: %s",
-            str(erro)
-        )
-
-        return jsonify(
-            status="error",
-            msg="Não foi possível estabelecer ligação à AERON AI."
-        ), 502
-
-    except Exception:
-
-        app.logger.exception(
-            "AERON AI: Erro inesperado."
-        )
-
-        return jsonify(
-            status="error",
-            msg="Ocorreu um erro inesperado na AERON AI."
-        ), 500
-
-    # ==========================================
-    # ERROS DEVOLVIDOS PELA GROQ
-    # ==========================================
-
-    except urllib.error.HTTPError as erro:
-
-        corpo = ""
-
-        try:
-            corpo = erro.read().decode(
-                "utf-8",
-                errors="replace"
-            )
-        except Exception:
-            corpo = "Não foi possível ler a resposta da API."
-
-        # Registar o erro original sem expor a API Key.
-        app.logger.error(
-            "AERON AI GROQ HTTP ERROR | Código: %s | Modelo: %s | Resposta: %s",
-            erro.code,
-            modelo,
-            corpo[:3000]
-        )
-
-        if erro.code == 401:
+        elif erro.status_code == 403:
             mensagem = (
-                "A chave de acesso da AERON AI foi recusada. "
-                "Verifica a GROQ_API_KEY no Render."
+                "A ligação à Groq foi recusada. "
+                "Consulta os Logs do servidor."
             )
 
-        elif erro.code == 403:
-            mensagem = (
-                "A Groq recusou o acesso à AERON AI. "
-                "Verifica os detalhes do erro nos Logs do Render."
-            )
+        elif erro.status_code == 404:
+            mensagem = "O modelo configurado não foi encontrado."
 
-        elif erro.code == 404:
+        elif erro.status_code == 429:
             mensagem = (
-                "O modelo ou endereço da AERON AI não foi encontrado. "
-                "Verifica a configuração GROQ_MODEL."
-            )
-
-        elif erro.code == 429:
-            mensagem = (
-                "A AERON AI atingiu temporariamente o limite de pedidos. "
-                "Tenta novamente mais tarde."
+                "A AERON AI atingiu temporariamente o limite de pedidos."
             )
 
         else:
             mensagem = (
-                "A Groq devolveu um erro ao processar o pedido. "
-                "Tenta novamente mais tarde."
+                "A Groq não conseguiu processar o pedido da AERON AI."
             )
 
         return jsonify(
@@ -16246,16 +16201,16 @@ def mobile_ai_chat():
     # ERROS DE LIGAÇÃO
     # ==========================================
 
-    except urllib.error.URLError as erro:
+    except APIConnectionError as erro:
 
         app.logger.error(
             "AERON AI: Erro de ligação à Groq: %s",
-            str(erro.reason)
+            str(erro)
         )
 
         return jsonify(
             status="error",
-            msg="Não foi possível estabelecer ligação à AERON AI. Tenta novamente mais tarde."
+            msg="Não foi possível estabelecer ligação à AERON AI."
         ), 502
 
     # ==========================================
@@ -16265,12 +16220,12 @@ def mobile_ai_chat():
     except Exception:
 
         app.logger.exception(
-            "AERON AI: Erro inesperado no endpoint Mobile."
+            "AERON AI: Erro inesperado no Mobile."
         )
 
         return jsonify(
             status="error",
-            msg="Ocorreu um erro inesperado na AERON AI. Tenta novamente mais tarde."
+            msg="Ocorreu um erro inesperado na AERON AI."
         ), 500
 
 # =====================================================
