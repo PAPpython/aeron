@@ -2433,8 +2433,7 @@ def login():
     session.clear()
 
     session["user_id"] = user.id
-    session.permanent = True
-    
+    session["session_token"] = session_token
     session.permanent = remember_me
 
     # ================= RESPOSTA =================
@@ -3424,6 +3423,9 @@ def like(post_id):
     except (TypeError, ValueError):
         return jsonify(error="user_id inválido"), 400
 
+    if session.get("user_id") is not None and int(session.get("user_id")) != user_id:
+        return jsonify(error="Não podes reagir em nome de outro utilizador."), 403
+
     post = db.session.get(Post, post_id)
 
     if not post:
@@ -3965,6 +3967,9 @@ def follow_user(user_id):
         followed_id = int(user_id)
     except (ValueError, TypeError):
         return jsonify(error="ID de utilizador inválido"), 400
+
+    if session.get("user_id") is not None and int(session.get("user_id")) != follower_id:
+        return jsonify(error="Não podes seguir em nome de outro utilizador."), 403
 
     # ==========================================
     # VALIDAR UTILIZADORES
@@ -4532,6 +4537,9 @@ def enviar_mensagem():
     except (TypeError, ValueError):
         return jsonify(error="IDs de utilizadores inválidos"), 400
 
+    if session.get("user_id") is not None and int(session.get("user_id")) != from_user:
+        return jsonify(error="Não podes enviar mensagens em nome de outro utilizador."), 403
+
     texto = (data.get("texto") or "").strip()
     reply_to_id = data.get("reply_to_id")
     mensagem_original = None
@@ -4782,6 +4790,9 @@ def enviar_mensagem():
 
 @app.route("/messages/<int:user1>/<int:user2>", methods=["GET"])
 def conversa(user1, user2):
+
+    if session.get("user_id") is not None and int(session.get("user_id")) not in (user1, user2):
+        return jsonify(error="Sem permissão para consultar esta conversa."), 403
 
     if user1 == user2:
         return jsonify(error="Conversa inválida"), 400
@@ -9032,6 +9043,9 @@ def follow_request():
     except (TypeError, ValueError):
         return jsonify(error="IDs inválidos"), 400
 
+    if session.get("user_id") is not None and int(session.get("user_id")) != from_user:
+        return jsonify(error="Não podes enviar pedidos em nome de outro utilizador."), 403
+
     if from_user == to_user:
         return jsonify(error="Não podes seguir a tua própria conta"), 400
 
@@ -9104,6 +9118,9 @@ def accept_follow():
         ), 400
 
     # Só quem recebeu o pedido pode aceitá-lo.
+    if session.get("user_id") is not None and int(session.get("user_id")) != int(user_id):
+        return jsonify(status="error", error="Sessão não autorizada."), 403
+
     if req.receiver_id != user_id:
         return jsonify(
             status="error",
@@ -9164,6 +9181,12 @@ def reject_follow():
     req = FollowRequest.query.get(data["id"])
     if not req:
         return jsonify(error="Request não existe"), 404
+
+    if session.get("user_id") is not None and int(session.get("user_id")) != int(req.receiver_id):
+        return jsonify(error="Sem permissão para recusar este pedido."), 403
+
+    if data.get("user_id") is not None and int(data.get("user_id")) != int(req.receiver_id):
+        return jsonify(error="Sem permissão para recusar este pedido."), 403
 
     db.session.delete(req)
     db.session.commit()
@@ -11362,6 +11385,9 @@ def admin_admin_stats():
 @app.route("/messages/inbox/<int:user_id>", methods=["GET"])
 def listar_conversas(user_id):
 
+    if session.get("user_id") is not None and int(session.get("user_id")) != user_id:
+        return jsonify(error="Sem permissão para consultar esta caixa de entrada."), 403
+
     user = db.session.get(User, user_id)
 
     if not user:
@@ -11528,6 +11554,9 @@ def aceitar_pedido_mensagem(user_a, user_b):
 
     if user_id not in (user_a, user_b):
         return jsonify(error="Sem permissão."), 403
+
+    if session.get("user_id") is not None and int(session.get("user_id")) != user_id:
+        return jsonify(error="Sessão não autorizada para esta ação."), 403
 
     if user_a == user_b:
         return jsonify(error="Conversa inválida."), 400
@@ -11918,6 +11947,9 @@ def bloquear_conversa_mensagens(user_a, user_b):
     if user_id not in (user_a, user_b):
         return jsonify(error="Sem permissão para bloquear esta conversa."), 403
 
+    if session.get("user_id") is not None and int(session.get("user_id")) != user_id:
+        return jsonify(error="Sessão não autorizada para esta ação."), 403
+
     outro_id = user_b if user_id == user_a else user_a
 
     if not db.session.get(User, user_id):
@@ -11988,6 +12020,9 @@ def friend_zone_pesquisar():
 
     if not requester_id:
         return jsonify(error="ID do utilizador em falta"), 400
+
+    if session.get("user_id") is not None and int(session.get("user_id")) != requester_id:
+        return jsonify(error="Sem permissão para pesquisar em nome deste utilizador."), 403
 
     if not termo:
         return jsonify(users=[]), 200
@@ -15120,6 +15155,7 @@ def mobile_me():
         "id": user.id,
         "username": user.username,
         "nome": getattr(user, "nome", "") or "",
+        "apelido": getattr(user, "nome", "") or "",
         "bio": getattr(user, "bio", "") or "",
         "avatar": mobile_url_avatar(user.avatar),
         "banner": mobile_url_banner(user.banner),
@@ -15485,6 +15521,380 @@ def aeron_mobile():
     response.headers["Cache-Control"] = "no-store"
 
     return response
+
+
+
+# =====================================================
+# AERON MOBILE — PERFIL, AVATARES, NOTIFICAÇÕES, AMIGOS,
+# MENSAGENS E AERON AI
+# =====================================================
+
+@app.route("/mobile/profile/update", methods=["POST"])
+def mobile_profile_update():
+    user = mobile_user_atual()
+    if not user:
+        return jsonify(status="error", msg="Sessão inválida."), 401
+
+    data = request.get_json(silent=True) or {}
+    nome = data.get("nome", getattr(user, "nome", "") or "")
+    bio = data.get("bio", getattr(user, "bio", "") or "")
+
+    if not isinstance(nome, str) or not isinstance(bio, str):
+        return jsonify(status="error", msg="Dados do perfil inválidos."), 400
+
+    nome = nome.strip()
+    bio = bio.strip()
+    if len(nome) > 120:
+        return jsonify(status="error", msg="O nome não pode exceder 120 caracteres."), 400
+    if len(bio) > 175:
+        return jsonify(status="error", msg="A biografia não pode exceder 175 caracteres."), 400
+
+    try:
+        user.nome = nome
+        user.bio = bio
+        db.session.commit()
+        return jsonify(status="ok", nome=user.nome or "", bio=user.bio or ""), 200
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Erro ao atualizar perfil mobile")
+        return jsonify(status="error", msg="Não foi possível guardar o perfil."), 500
+
+
+@app.route("/mobile/avatars/list", methods=["GET"])
+def mobile_avatar_list():
+    user = mobile_user_atual()
+    if not user:
+        return jsonify(status="error", msg="Sessão inválida."), 401
+
+    pasta = os.path.join(BASE_DIR, "static", "avatars")
+    os.makedirs(pasta, exist_ok=True)
+    permitidas = (".png", ".jpg", ".jpeg", ".webp", ".gif")
+    try:
+        nomes = sorted(
+            nome for nome in os.listdir(pasta)
+            if os.path.isfile(os.path.join(pasta, nome))
+            and not nome.startswith("mobile_")
+            and os.path.splitext(nome)[1].lower() in permitidas
+        )
+    except OSError:
+        nomes = []
+    return jsonify(status="ok", avatars=[
+        {"name": nome, "url": "/avatar/" + quote(nome)} for nome in nomes
+    ]), 200
+
+
+@app.route("/mobile/avatar/upload", methods=["POST"])
+def mobile_avatar_upload():
+    user = mobile_user_atual()
+    if not user:
+        return jsonify(status="error", msg="Sessão inválida."), 401
+
+    ficheiro = request.files.get("avatar")
+    if not ficheiro or not ficheiro.filename:
+        return jsonify(status="error", msg="Seleciona uma imagem."), 400
+
+    from werkzeug.utils import secure_filename
+    nome_seguro = secure_filename(ficheiro.filename)
+    extensao = os.path.splitext(nome_seguro)[1].lower()
+    tipos_validos = {
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".webp": "image/webp"
+    }
+    if extensao not in tipos_validos or ficheiro.mimetype not in (tipos_validos.get(extensao), "application/octet-stream"):
+        return jsonify(status="error", msg="Formato inválido. Usa PNG, JPG ou WEBP."), 400
+
+    ficheiro.stream.seek(0, os.SEEK_END)
+    tamanho = ficheiro.stream.tell()
+    ficheiro.stream.seek(0)
+    if tamanho <= 0 or tamanho > 5 * 1024 * 1024:
+        return jsonify(status="error", msg="A imagem deve ter até 5 MB."), 413
+
+    pasta = os.path.join(BASE_DIR, "static", "avatars")
+    os.makedirs(pasta, exist_ok=True)
+    novo_nome = f"mobile_{user.id}_{uuid.uuid4().hex[:12]}{extensao}"
+    destino = os.path.join(pasta, novo_nome)
+
+    try:
+        ficheiro.save(destino)
+        user.avatar = novo_nome
+        db.session.commit()
+        return jsonify(status="ok", avatar=mobile_url_avatar(user.avatar)), 200
+    except Exception:
+        db.session.rollback()
+        try:
+            if os.path.exists(destino):
+                os.remove(destino)
+        except OSError:
+            pass
+        app.logger.exception("Erro ao carregar avatar mobile")
+        return jsonify(status="error", msg="Não foi possível guardar o avatar."), 500
+
+
+@app.route("/mobile/avatar/select", methods=["POST"])
+def mobile_avatar_select():
+    user = mobile_user_atual()
+    if not user:
+        return jsonify(status="error", msg="Sessão inválida."), 401
+
+    data = request.get_json(silent=True) or {}
+    nome = os.path.basename(str(data.get("avatar", "")).strip().replace("\\", "/"))
+    if not nome:
+        return jsonify(status="error", msg="Avatar inválido."), 400
+
+    pasta = os.path.join(BASE_DIR, "static", "avatars")
+    caminho = os.path.join(pasta, nome)
+    if not os.path.isfile(caminho):
+        return jsonify(status="error", msg="Esse avatar já não está disponível."), 404
+
+    if os.path.splitext(nome)[1].lower() not in (".png", ".jpg", ".jpeg", ".webp", ".gif"):
+        return jsonify(status="error", msg="Formato de avatar inválido."), 400
+
+    try:
+        user.avatar = nome
+        db.session.commit()
+        return jsonify(status="ok", avatar=mobile_url_avatar(user.avatar)), 200
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Erro ao selecionar avatar mobile")
+        return jsonify(status="error", msg="Não foi possível alterar o avatar."), 500
+
+
+@app.route("/mobile/notifications", methods=["GET"])
+def mobile_notifications():
+    user = mobile_user_atual()
+    if not user:
+        return jsonify(status="error", msg="Sessão inválida."), 401
+
+    notifs = (Notification.query
+        .filter_by(user_id=user.id)
+        .order_by(Notification.data.desc())
+        .limit(75).all())
+
+    resultado = []
+    for n in notifs:
+        origem = db.session.get(User, n.origem_id) if n.origem_id else None
+        post = db.session.get(Post, n.post_id) if n.post_id else None
+        tipo = (n.tipo or "notification").lower()
+        nome_origem = (getattr(origem, "nome", None) or getattr(origem, "username", None) or "Um utilizador") if origem else "AERON"
+        mensagem = (getattr(n, "mensagem", None) or "").strip()
+        if not mensagem:
+            if "like" in tipo:
+                mensagem = f"{nome_origem} gostou da tua publicação."
+            elif "follow" in tipo:
+                mensagem = f"{nome_origem} começou a seguir-te."
+            elif "comment" in tipo:
+                mensagem = f"{nome_origem} comentou a tua publicação."
+            elif "message" in tipo:
+                mensagem = f"Tens uma nova mensagem de {nome_origem}."
+            else:
+                mensagem = "Tens uma nova notificação da AERON."
+
+        resultado.append({
+            "id": n.id,
+            "tipo": n.tipo,
+            "from": n.origem_id,
+            "origin_name": nome_origem,
+            "origin_username": getattr(origem, "username", "") if origem else "",
+            "origin_avatar": mobile_url_avatar(getattr(origem, "avatar", None)) if origem else "/static/avatars/default.png",
+            "post_id": n.post_id,
+            "post_author_id": getattr(post, "autor_id", None) if post else None,
+            "comment_id": n.comment_id,
+            "mensagem": mensagem,
+            "lida": bool(n.lida),
+            "data": n.data.strftime("%d/%m/%Y %H:%M") if n.data else ""
+        })
+    return jsonify(resultado), 200
+
+
+@app.route("/mobile/notifications/read-all", methods=["POST"])
+def mobile_notifications_read_all():
+    user = mobile_user_atual()
+    if not user:
+        return jsonify(status="error", msg="Sessão inválida."), 401
+    try:
+        Notification.query.filter_by(user_id=user.id, lida=False).update({"lida": True})
+        db.session.commit()
+        return jsonify(status="ok"), 200
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Erro ao marcar notificações como lidas")
+        return jsonify(status="error", msg="Não foi possível atualizar notificações."), 500
+
+
+@app.route("/mobile/posts/<post_id>/likes", methods=["GET"])
+def mobile_post_likes(post_id):
+    user = mobile_user_atual()
+    if not user:
+        return jsonify(status="error", msg="Sessão inválida."), 401
+    post = db.session.get(Post, post_id)
+    if not post:
+        return jsonify(status="error", msg="Publicação não encontrada."), 404
+    if existe_bloqueio(user.id, post.autor_id):
+        return jsonify(status="error", msg="Conteúdo indisponível."), 403
+    real_id = post.original_post_id or post.id
+    likes = Like.query.filter_by(post_id=real_id).all()
+    resultado = []
+    for like_reg in likes:
+        pessoa = db.session.get(User, like_reg.user_id)
+        if pessoa:
+            resultado.append({
+                "id": pessoa.id,
+                "username": pessoa.username,
+                "nome": pessoa.nome or pessoa.username,
+                "avatar": mobile_url_avatar(pessoa.avatar)
+            })
+    return jsonify(users=resultado), 200
+
+
+@app.route("/mobile/follow-requests", methods=["GET"])
+def mobile_follow_requests():
+    user = mobile_user_atual()
+    if not user:
+        return jsonify(status="error", msg="Sessão inválida."), 401
+    pedidos = (FollowRequest.query
+        .filter_by(receiver_id=user.id, status="pending")
+        .order_by(FollowRequest.created_at.desc()).all())
+    resultado = []
+    for pedido in pedidos:
+        pessoa = db.session.get(User, pedido.sender_id)
+        if not pessoa or existe_bloqueio(user.id, pessoa.id):
+            continue
+        resultado.append({
+            "id": pedido.id,
+            "user_id": pessoa.id,
+            "username": pessoa.username,
+            "nome": pessoa.nome or pessoa.username,
+            "avatar": mobile_url_avatar(pessoa.avatar),
+            "data": pedido.created_at.strftime("%d/%m/%Y %H:%M") if pedido.created_at else ""
+        })
+    return jsonify(requests=resultado), 200
+
+
+@app.route("/mobile/messages/blocked", methods=["GET"])
+def mobile_messages_blocked():
+    user = mobile_user_atual()
+    if not user:
+        return jsonify(status="error", msg="Sessão inválida."), 401
+    bloqueios = Block.query.filter_by(blocker_id=user.id).all()
+    ids = {int(b.blocked_id) for b in bloqueios if b.blocked_id is not None}
+    # Também inclui conversas explicitamente bloqueadas no sistema de mensagens.
+    conversas = MessageConversation.query.filter(
+        db.or_(MessageConversation.user1_id == user.id,
+               MessageConversation.user2_id == user.id),
+        MessageConversation.status == "blocked"
+    ).all()
+    for c in conversas:
+        ids.add(c.user2_id if c.user1_id == user.id else c.user1_id)
+    pessoas = []
+    for other_id in sorted(ids):
+        pessoa = db.session.get(User, other_id)
+        if pessoa:
+            pessoas.append({
+                "id": pessoa.id,
+                "username": pessoa.username,
+                "nome": pessoa.nome or pessoa.username,
+                "avatar": mobile_url_avatar(pessoa.avatar)
+            })
+    return jsonify(users=pessoas), 200
+
+
+@app.route("/mobile/messages/unblock/<int:other_id>", methods=["POST"])
+def mobile_messages_unblock(other_id):
+    user = mobile_user_atual()
+    if not user:
+        return jsonify(status="error", msg="Sessão inválida."), 401
+    if other_id == user.id:
+        return jsonify(status="error", msg="Utilizador inválido."), 400
+    try:
+        bloqueio = Block.query.filter_by(blocker_id=user.id, blocked_id=other_id).first()
+        if bloqueio:
+            db.session.delete(bloqueio)
+        menor, maior = sorted((user.id, other_id))
+        conversa = MessageConversation.query.filter_by(user1_id=menor, user2_id=maior).first()
+        if conversa and conversa.status == "blocked":
+            conversa.status = "accepted"
+            conversa.accepted_at = datetime.utcnow()
+        db.session.commit()
+        return jsonify(status="ok", msg="Utilizador desbloqueado."), 200
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Erro ao desbloquear utilizador mobile")
+        return jsonify(status="error", msg="Não foi possível desbloquear."), 500
+
+
+@app.route("/mobile/ai/chat", methods=["POST"])
+def mobile_ai_chat():
+    user = mobile_user_atual()
+    if not user:
+        return jsonify(status="error", msg="Inicia sessão para utilizar a AERON AI."), 401
+    if getattr(user, "ia_banido", False):
+        return jsonify(status="error", msg="A tua utilização da AERON AI foi bloqueada."), 403
+    suspenso_ate = getattr(user, "ia_suspenso_ate", None)
+    if suspenso_ate and suspenso_ate > datetime.utcnow():
+        segundos = int((suspenso_ate - datetime.utcnow()).total_seconds())
+        return jsonify(status="error", msg="A AERON AI está suspensa na tua conta.", remaining=segundos), 403
+
+    data = request.get_json(silent=True) or {}
+    pergunta = data.get("question", "")
+    if not isinstance(pergunta, str) or not pergunta.strip():
+        return jsonify(status="error", msg="Escreve uma pergunta."), 400
+    pergunta = pergunta.strip()
+    if len(pergunta) > 4000:
+        return jsonify(status="error", msg="A pergunta é demasiado longa (máximo 4000 caracteres)."), 413
+
+    api_key = os.environ.get("GROQ_API_KEY")
+    if not api_key:
+        return jsonify(status="error", msg="A AERON AI ainda não está configurada no servidor (GROQ_API_KEY)."), 503
+
+    historico = data.get("history", [])
+    mensagens = [{
+        "role": "system",
+        "content": (
+            "És a AERON AI, assistente oficial da AERON, uma comunidade automóvel. "
+            "Responde em português de Portugal por defeito, de forma clara, útil e concisa. "
+            "Ajuda com automóveis, mecânica, tecnologia, segurança rodoviária e dúvidas gerais. "
+            "Não inventes especificações; quando não tiveres certeza, diz isso. "
+            "Em questões de segurança, recomenda sempre confirmação por um profissional qualificado."
+        )
+    }]
+    if isinstance(historico, list):
+        for item in historico[-8:]:
+            if not isinstance(item, dict):
+                continue
+            role = item.get("role")
+            content = item.get("content")
+            if role in ("user", "assistant") and isinstance(content, str) and content.strip():
+                mensagens.append({"role": role, "content": content[:4000]})
+    mensagens.append({"role": "user", "content": pergunta})
+
+    try:
+        import urllib.request
+        import urllib.error
+        endpoint = os.environ.get("GROQ_API_URL", "https://api.groq.com/openai/v1/chat/completions")
+        modelo = os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b")
+        payload = json.dumps({
+            "model": modelo,
+            "messages": mensagens,
+            "temperature": 0.6,
+            "max_tokens": 1200
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            endpoint,
+            data=payload,
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            method="POST"
+        )
+        with urllib.request.urlopen(req, timeout=45) as resposta:
+            dados = json.loads(resposta.read().decode("utf-8"))
+        texto = dados.get("choices", [{}])[0].get("message", {}).get("content", "")
+        if not texto:
+            raise RuntimeError("A API não devolveu uma resposta.")
+        return jsonify(status="ok", answer=texto.strip(), model=modelo), 200
+    except Exception as erro:
+        app.logger.exception("Erro na AERON AI Mobile")
+        return jsonify(status="error", msg="Não foi possível obter resposta da AERON AI. Tenta novamente mais tarde."), 502
 
 
 # =====================================================
@@ -16028,6 +16438,11 @@ def aeron_mobile_home():
                 line-height: 1.5;
             }
 
+            .mobile-action {
+                display:flex;align-items:center;gap:10px;padding:13px;background:#172033;
+                border:1px solid #334155;border-radius:12px;margin-bottom:10px;color:#e2e8f0;
+            }
+
             .bottom-nav {
                 position: fixed;
                 bottom: 0;
@@ -16123,8 +16538,24 @@ def aeron_mobile_home():
                 🎧 Suporte
             </button>
 
-            <button onclick="enviarDadosConta()">
-                📩 Enviar dados da conta
+            <button onclick="abrirMensagens()">
+                💬 Mensagens
+            </button>
+
+            <button onclick="abrirAmigos()">
+                👥 Adicionar amigos
+            </button>
+
+            <button onclick="abrirBloqueados()">
+                🚫 Utilizadores bloqueados
+            </button>
+
+            <button onclick="abrirAeronAI()">
+                ✨ AERON AI
+            </button>
+
+            <button onclick="abrirLeitorQR()">
+                📷 Leitor QR
             </button>
 
             <button onclick="abrirPrivacidade()">
@@ -16310,6 +16741,33 @@ def aeron_mobile_home():
                             <strong id="profile-id">---</strong>
                         </div>
 
+                        <div class="profile-actions" style="display:flex;gap:9px;flex-wrap:wrap;margin-top:15px">
+                        <button class="publish-button" type="button" onclick="abrirEditorAvatar()">🖼 Alterar avatar</button>
+                        <button class="publish-button" type="button" onclick="abrirEditorPerfil()">✏️ Alterar nome e biografia</button>
+                    </div>
+
+                    <div id="profile-edit-box" class="post" style="display:none;margin-top:14px">
+                        <h3 style="margin-bottom:12px">Editar perfil</h3>
+                        <label for="edit-profile-name" class="profile-field-label">Nome</label>
+                        <input id="edit-profile-name" maxlength="120" style="width:100%;padding:12px;border-radius:9px;background:#080d18;color:white;border:1px solid #334155;margin-bottom:12px">
+                        <label for="edit-profile-bio" class="profile-field-label">Biografia</label>
+                        <textarea id="edit-profile-bio" maxlength="175" rows="3" style="width:100%;padding:12px;border-radius:9px;background:#080d18;color:white;border:1px solid #334155"></textarea>
+                        <div style="display:flex;gap:8px;margin-top:12px">
+                            <button class="publish-button" type="button" onclick="guardarPerfilMobile()">Guardar</button>
+                            <button class="publish-button" type="button" style="background:#334155;color:white" onclick="fecharEditorPerfil()">Cancelar</button>
+                        </div>
+                    </div>
+
+                    <div id="avatar-edit-box" class="post" style="display:none;margin-top:14px">
+                        <h3 style="margin-bottom:12px">Escolher avatar</h3>
+                        <div id="avatar-options" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:10px"></div>
+                        <hr style="border:0;border-top:1px solid #263247;margin:15px 0">
+                        <label class="profile-field-label" for="custom-avatar-file">Ou carregar uma imagem personalizada (máx. 5 MB)</label>
+                        <input id="custom-avatar-file" type="file" accept="image/png,image/jpeg,image/webp" style="width:100%;margin-top:8px;color:#cbd5e1">
+                        <button class="publish-button" type="button" onclick="carregarAvatarPersonalizado()" style="margin-top:10px">Carregar imagem</button>
+                        <button class="publish-button" type="button" style="background:#334155;color:white;margin-left:6px" onclick="fecharEditorAvatar()">Fechar</button>
+                    </div>
+
                         <div class="profile-bio-box">
 
                             <div class="profile-field-label">
@@ -16409,6 +16867,106 @@ def aeron_mobile_home():
 
             </section>
 
+
+            <!-- MENSAGENS -->
+            <section id="messages-section" class="panel">
+                <div class="section-heading">
+                    <h2 class="section-title">Mensagens</h2>
+                    <p class="section-subtitle">As conversas são partilhadas com a aplicação AERON.</p>
+                </div>
+                <div style="display:flex;gap:7px;flex-wrap:wrap;margin-bottom:14px">
+                    <button class="publish-button" onclick="carregarMensagens('accepted')">Aceites</button>
+                    <button class="publish-button" style="background:#334155;color:white" onclick="carregarMensagens('requests')">Pedidos</button>
+                    <button class="publish-button" style="background:#334155;color:white" onclick="carregarMensagens('blocked')">Bloqueados</button>
+                </div>
+                <div id="messages-list"><div class="empty">A carregar mensagens...</div></div>
+                <div id="message-chat" class="post" style="display:none;margin-top:15px">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
+                        <h3 id="chat-title">Conversa</h3>
+                        <div style="display:flex;gap:6px;flex-wrap:wrap">
+                            <button class="publish-button" style="background:#7f1d1d;color:white" onclick="bloquearConversaAtual()">Bloquear</button>
+                            <button class="publish-button" style="background:#334155;color:white" onclick="fecharConversa()">Fechar</button>
+                        </div>
+                    </div>
+                    <div id="chat-history" style="max-height:48vh;overflow-y:auto;margin:15px 0"></div>
+                    <form id="chat-form" style="display:flex;gap:8px">
+                        <input id="chat-input" maxlength="4000" placeholder="Escreve uma mensagem..." style="flex:1;min-width:0;padding:12px;border-radius:9px;background:#080d18;color:white;border:1px solid #334155" required>
+                        <button class="publish-button" type="submit">Enviar</button>
+                    </form>
+                </div>
+            </section>
+
+            <!-- ADICIONAR AMIGOS -->
+            <section id="friends-section" class="panel">
+                <div class="section-heading">
+                    <h2 class="section-title">Adicionar amigos</h2>
+                    <p class="section-subtitle">Pesquisa por ID ou username.</p>
+                </div>
+                <div class="post">
+                    <div style="display:flex;gap:8px">
+                        <input id="friend-search-input" placeholder="ID ou nome de utilizador" style="flex:1;min-width:0;padding:12px;border-radius:9px;background:#080d18;color:white;border:1px solid #334155">
+                        <button class="publish-button" onclick="pesquisarAmigos()">Pesquisar</button>
+                    </div>
+                </div>
+                <div id="friends-results"><div class="empty">Pesquisa pessoas para encontrares amigos.</div></div>
+            </section>
+
+            <!-- BLOQUEADOS -->
+            <section id="blocked-section" class="panel">
+                <div class="section-heading">
+                    <h2 class="section-title">Utilizadores bloqueados</h2>
+                    <p class="section-subtitle">Podes desbloquear uma pessoa a qualquer momento.</p>
+                </div>
+                <div id="blocked-list"><div class="empty">A carregar...</div></div>
+            </section>
+
+            <!-- AERON AI -->
+            <section id="aeron-ai-section" class="panel">
+                <div class="section-heading">
+                    <h2 class="section-title">AERON AI</h2>
+                    <p class="section-subtitle">Assistente inteligente da comunidade automóvel.</p>
+                </div>
+                <div class="post">
+                    <div id="ai-chat-history" style="min-height:180px;max-height:55vh;overflow-y:auto;margin-bottom:14px">
+                        <div class="empty">Olá! Sou a AERON AI. Em que posso ajudar?</div>
+                    </div>
+                    <form id="ai-chat-form">
+                        <textarea id="ai-question" rows="3" maxlength="4000" placeholder="Faz uma pergunta sobre automóveis..." style="width:100%;padding:13px;border-radius:10px;background:#080d18;color:white;border:1px solid #334155;resize:vertical"></textarea>
+                        <button class="publish-button" type="submit" style="margin-top:10px">Enviar pergunta</button>
+                    </form>
+                    <p id="ai-status" class="form-message" style="color:#94a3b8"></p>
+                </div>
+            </section>
+
+            <!-- LEITOR QR -->
+            <section id="qr-reader-section" class="panel">
+                <div class="section-heading">
+                    <h2 class="section-title">Leitor de códigos QR</h2>
+                    <p class="section-subtitle">Lê códigos QR com a câmara ou seleciona uma imagem.</p>
+                </div>
+                <div class="post">
+                    <video id="qr-video" playsinline muted style="display:none;width:100%;max-height:360px;background:#000;border-radius:12px"></video>
+                    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+                        <button class="publish-button" onclick="iniciarLeitorQR()">Ativar câmara</button>
+                        <button class="publish-button" style="background:#334155;color:white" onclick="pararLeitorQR()">Parar câmara</button>
+                    </div>
+                    <label class="profile-field-label" for="qr-image-input" style="display:block;margin-top:16px">Ler a partir de uma imagem</label>
+                    <input id="qr-image-input" type="file" accept="image/*" capture="environment" style="width:100%;margin-top:8px;color:#cbd5e1">
+                    <canvas id="qr-canvas" style="display:none"></canvas>
+                    <p id="qr-reader-result" style="margin-top:14px;color:#d4af37;overflow-wrap:anywhere"></p>
+                    <button id="qr-open-result" class="publish-button" style="display:none;margin-top:10px" onclick="abrirResultadoQR()">Abrir conteúdo</button>
+                </div>
+            </section>
+
+            <!-- PERFIL DE OUTRO UTILIZADOR -->
+            <section id="public-profile-section" class="panel">
+                <div class="section-heading">
+                    <h2 class="section-title">Perfil</h2>
+                    <button class="publish-button" style="background:#334155;color:white;margin-top:10px" onclick="mostrarFeed()">Voltar ao feed</button>
+                </div>
+                <div id="public-profile-card" class="post"></div>
+                <div id="public-profile-posts"></div>
+            </section>
 
             <!-- PRIVACIDADE -->
 
@@ -16594,7 +17152,7 @@ def aeron_mobile_home():
 
         </nav>
 
-
+        <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
         <script>
 
             let utilizador = null;
@@ -16628,9 +17186,9 @@ def aeron_mobile_home():
                     return valor;
                 }
 
-                valor = valor.replace(/^static\/avatars\//, "");
-                valor = valor.replace(/^static\//, "");
-                valor = valor.replace(/^avatars\//, "");
+                valor = valor.replace(/^static\\/avatars\\//, "");
+                valor = valor.replace(/^static\\//, "");
+                valor = valor.replace(/^avatars\\//, "");
 
                 return "/avatar/" + encodeURIComponent(valor);
             }
@@ -16716,11 +17274,23 @@ def aeron_mobile_home():
 
             function esconderPaineis() {
 
+                if (typeof pararLeitorQR === "function") pararLeitorQR();
+                if (typeof chatRefreshHandle !== "undefined" && chatRefreshHandle) {
+                    clearInterval(chatRefreshHandle);
+                    chatRefreshHandle = null;
+                }
+
                 [
                     "feed-section",
                     "create-section",
                     "profile-section",
                     "notifications-section",
+                    "messages-section",
+                    "friends-section",
+                    "blocked-section",
+                    "aeron-ai-section",
+                    "qr-reader-section",
+                    "public-profile-section",
                     "privacy-section",
                     "sessions-section",
                     "credits-section"
@@ -16905,6 +17475,7 @@ def aeron_mobile_home():
                 const card = document.createElement("article");
 
                 card.className = "post";
+                card.dataset.postId = String(post.id || "");
 
                 const autor = post.autor || {};
 
@@ -16954,7 +17525,7 @@ def aeron_mobile_home():
 
                 const imagens = Array.isArray(post.imagens)
                     ? post.imagens
-                    : [];
+                    : (post.imagem ? [post.imagem] : []);
 
                 imagens.forEach(url => {
 
@@ -17038,6 +17609,20 @@ def aeron_mobile_home():
                     "💬 " + (Number(post.comentarios) || 0) + " comentários";
 
                 stats.appendChild(like);
+
+                const verGostos = document.createElement("button");
+                verGostos.className = "like-button";
+                verGostos.textContent = "Ver quem gostou";
+                verGostos.onclick = async () => {
+                    try {
+                        const r = await fetch("/mobile/posts/" + encodeURIComponent(post.id) + "/likes", {credentials:"same-origin"});
+                        const d = await r.json();
+                        if (!r.ok) { alert(d.msg || "Não foi possível carregar os gostos."); return; }
+                        const pessoas = (d.users || []).map(x => (x.nome || x.username) + " (@" + x.username + ")");
+                        alert(pessoas.length ? "Gostaram desta publicação:\\n\\n" + pessoas.join("\\n") : "Ainda ninguém gostou desta publicação.");
+                    } catch (e) { alert("Erro de ligação."); }
+                };
+                stats.appendChild(verGostos);
                 stats.appendChild(comentarios);
 
                 if (
@@ -17410,7 +17995,7 @@ def aeron_mobile_home():
                 try {
 
                     const response = await fetch(
-                        "/notifications/" + encodeURIComponent(utilizador.id),
+                        "/mobile/notifications",
                         {
                             credentials: "same-origin"
                         }
@@ -17433,59 +18018,70 @@ def aeron_mobile_home():
                         : (data.notificacoes || []);
 
                     if (!notificacoes.length) {
-
                         lista.innerHTML =
                             '<div class="empty">Ainda não tens notificações.</div>';
-
-                        return;
                     }
 
                     notificacoes.forEach(n => {
-
                         const item = document.createElement("div");
-
                         item.className = "notification";
+                        if (!n.lida) item.style.background = "#172033";
 
-                        const icon = document.createElement("div");
-
+                        const icon = document.createElement("img");
                         icon.className = "notification-icon";
-
+                        icon.alt = n.origin_username ? "@" + n.origin_username : "AERON";
+                        aplicarAvatar(icon, n.origin_avatar);
+                        icon.style.objectFit = "cover";
                         const tipo = String(n.tipo || "").toLowerCase();
 
-                        if (tipo.includes("like")) {
-                            icon.textContent = "❤️";
-                        } else if (tipo.includes("comment")) {
-                            icon.textContent = "💬";
-                        } else if (tipo.includes("follow")) {
-                            icon.textContent = "👤";
-                        } else if (tipo.includes("message")) {
-                            icon.textContent = "✉️";
-                        } else {
-                            icon.textContent = "🔔";
-                        }
-
                         const conteudo = document.createElement("div");
-
                         conteudo.className = "notification-content";
-
-                        conteudo.textContent =
-                            n.mensagem ||
-                            n.nome ||
-                            n.origem ||
-                            "Tens uma nova notificação.";
-
+                        const titulo = document.createElement("strong");
+                        titulo.textContent = n.mensagem || "Tens uma nova notificação.";
+                        conteudo.appendChild(titulo);
+                        if (n.origin_username) {
+                            const username = document.createElement("small");
+                            username.textContent = "@" + n.origin_username;
+                            conteudo.appendChild(username);
+                        }
                         const detalhes = document.createElement("small");
-
                         detalhes.textContent = n.data || "";
-
                         conteudo.appendChild(detalhes);
 
+                        if (n.from) {
+                            const perfilBtn = document.createElement("button");
+                            perfilBtn.className = "like-button";
+                            perfilBtn.style.display = "block";
+                            perfilBtn.style.marginTop = "7px";
+                            perfilBtn.textContent = "Ver perfil de @" + (n.origin_username || n.origin_name || "utilizador");
+                            perfilBtn.onclick = () => abrirPerfilPublico(n.from);
+                            conteudo.appendChild(perfilBtn);
+                        }
+                        if (n.post_id) {
+                            const postBtn = document.createElement("button");
+                            postBtn.className = "like-button";
+                            postBtn.style.display = "block";
+                            postBtn.style.marginTop = "5px";
+                            postBtn.textContent = "Ver publicação";
+                            postBtn.onclick = () => { mostrarFeed(); carregarFeed().then(() => { const el = document.querySelector('[data-post-id=\"' + CSS.escape(String(n.post_id)) + '\"]'); if (el) el.scrollIntoView({behavior:'smooth'}); }); };
+                            conteudo.appendChild(postBtn);
+                        }
                         item.appendChild(icon);
                         item.appendChild(conteudo);
-
                         lista.appendChild(item);
-
                     });
+
+                    const readAll = document.createElement("button");
+                    readAll.className = "publish-button";
+                    readAll.style.marginTop = "12px";
+                    readAll.textContent = "Marcar todas como lidas";
+                    readAll.onclick = async () => {
+                        await fetch("/mobile/notifications/read-all", {method:"POST", credentials:"same-origin"});
+                        mostrarNotificacoes();
+                    };
+                    lista.appendChild(readAll);
+
+                    carregarPedidosSeguir(lista);
 
                 } catch (error) {
 
@@ -17494,6 +18090,570 @@ def aeron_mobile_home():
                     lista.textContent = "Erro de ligação.";
                 }
             }
+
+
+            // =============================================
+            // EDITAR PERFIL E AVATAR
+            // =============================================
+
+            function abrirEditorPerfil() {
+                document.getElementById("profile-edit-box").style.display = "block";
+                document.getElementById("avatar-edit-box").style.display = "none";
+                document.getElementById("edit-profile-name").value = utilizador.nome || "";
+                document.getElementById("edit-profile-bio").value = utilizador.bio || "";
+            }
+
+            function fecharEditorPerfil() {
+                document.getElementById("profile-edit-box").style.display = "none";
+            }
+
+            async function guardarPerfilMobile() {
+                const nome = document.getElementById("edit-profile-name").value.trim();
+                const bio = document.getElementById("edit-profile-bio").value.trim();
+                if (nome.length > 120 || bio.length > 175) {
+                    alert("O nome deve ter até 120 caracteres e a biografia até 175.");
+                    return;
+                }
+                try {
+                    const r = await fetch("/mobile/profile/update", {
+                        method:"POST", credentials:"same-origin",
+                        headers:{"Content-Type":"application/json"},
+                        body:JSON.stringify({nome, bio})
+                    });
+                    const d = await r.json();
+                    if (!r.ok || d.status !== "ok") {
+                        alert(d.msg || "Não foi possível atualizar o perfil.");
+                        return;
+                    }
+                    utilizador.nome = d.nome;
+                    utilizador.bio = d.bio;
+                    fecharEditorPerfil();
+                    await carregarPerfil();
+                    alert("Perfil atualizado com sucesso.");
+                } catch (e) { alert("Erro de ligação ao servidor."); }
+            }
+
+            async function abrirEditorAvatar() {
+                document.getElementById("avatar-edit-box").style.display = "block";
+                document.getElementById("profile-edit-box").style.display = "none";
+                const box = document.getElementById("avatar-options");
+                box.innerHTML = '<div class="empty">A carregar avatares...</div>';
+                try {
+                    const r = await fetch("/mobile/avatars/list", {credentials:"same-origin"});
+                    const d = await r.json();
+                    if (!r.ok) throw new Error(d.msg || "Erro ao carregar avatares.");
+                    box.innerHTML = "";
+                    (d.avatars || []).forEach(a => {
+                        const b = document.createElement("button");
+                        b.type = "button";
+                        b.style.cssText = "padding:5px;background:#172033;border:1px solid #334155;border-radius:12px";
+                        const img = document.createElement("img");
+                        img.src = a.url; img.alt = a.name;
+                        img.style.cssText = "width:58px;height:58px;object-fit:cover;border-radius:50%";
+                        b.appendChild(img);
+                        b.onclick = () => selecionarAvatar(a.name);
+                        box.appendChild(b);
+                    });
+                    if (!box.children.length) box.innerHTML = '<div class="empty">Não existem avatares predefinidos.</div>';
+                } catch (e) { box.textContent = e.message || "Erro de ligação."; }
+            }
+
+            function fecharEditorAvatar() {
+                document.getElementById("avatar-edit-box").style.display = "none";
+            }
+
+            async function selecionarAvatar(nome) {
+                try {
+                    const r = await fetch("/mobile/avatar/select", {
+                        method:"POST", credentials:"same-origin",
+                        headers:{"Content-Type":"application/json"},
+                        body:JSON.stringify({avatar:nome})
+                    });
+                    const d = await r.json();
+                    if (!r.ok || d.status !== "ok") { alert(d.msg || "Não foi possível selecionar o avatar."); return; }
+                    utilizador.avatar = d.avatar;
+                    fecharEditorAvatar();
+                    await carregarPerfil();
+                } catch (e) { alert("Erro de ligação ao servidor."); }
+            }
+
+            async function carregarAvatarPersonalizado() {
+                const input = document.getElementById("custom-avatar-file");
+                if (!input.files || !input.files[0]) { alert("Seleciona uma imagem primeiro."); return; }
+                const form = new FormData();
+                form.append("avatar", input.files[0]);
+                try {
+                    const r = await fetch("/mobile/avatar/upload", {method:"POST", credentials:"same-origin", body:form});
+                    const d = await r.json();
+                    if (!r.ok || d.status !== "ok") { alert(d.msg || "Não foi possível carregar a imagem."); return; }
+                    utilizador.avatar = d.avatar;
+                    input.value = "";
+                    fecharEditorAvatar();
+                    await carregarPerfil();
+                    alert("Avatar atualizado.");
+                } catch (e) { alert("Erro de ligação ao servidor."); }
+            }
+
+
+            // =============================================
+            // MENSAGENS — ACEITES, PEDIDOS E BLOQUEADOS
+            // =============================================
+
+            let conversaAtual = null;
+            let chatRefreshHandle = null;
+
+            async function abrirMensagens() {
+                esconderPaineis();
+                document.getElementById("messages-section").style.display = "block";
+                atualizarNavegacao("");
+                await carregarMensagens("accepted");
+                window.scrollTo({top:0, behavior:"smooth"});
+            }
+
+            async function carregarMensagens(tipo) {
+                const lista = document.getElementById("messages-list");
+                document.getElementById("message-chat").style.display = "none";
+                lista.innerHTML = '<div class="empty">A carregar...</div>';
+                if (tipo === "blocked") {
+                    try {
+                        const r = await fetch("/mobile/messages/blocked", {credentials:"same-origin"});
+                        const d = await r.json();
+                        if (!r.ok) throw new Error(d.msg || "Não foi possível carregar bloqueados.");
+                        lista.innerHTML = "";
+                        (d.users || []).forEach(p => {
+                            const card = criarCartaoPessoa(p, "Desbloquear", () => desbloquearPessoa(p.id));
+                            lista.appendChild(card);
+                        });
+                        if (!lista.children.length) lista.innerHTML = '<div class="empty">Não tens utilizadores bloqueados.</div>';
+                    } catch (e) { lista.textContent = e.message || "Erro de ligação."; }
+                    return;
+                }
+                try {
+                    const r = await fetch("/messages/inbox/" + encodeURIComponent(utilizador.id), {credentials:"same-origin", cache:"no-store"});
+                    const d = await r.json();
+                    if (!r.ok) throw new Error(d.error || "Não foi possível carregar mensagens.");
+                    const conversas = Array.isArray(d) ? d : [];
+                    const filtradas = conversas.filter(c => tipo === "accepted" ? c.status === "accepted" : c.status === "pending" && Number(c.requested_by_id) !== Number(utilizador.id));
+                    lista.innerHTML = "";
+                    filtradas.forEach(c => {
+                        const pessoa = c.user || c;
+                        const card = document.createElement("div");
+                        card.className = "post";
+                        const title = document.createElement("strong");
+                        title.textContent = (pessoa.nome || pessoa.username || "Utilizador") + " (@" + (pessoa.username || "") + ")";
+                        const preview = document.createElement("p");
+                        preview.style.cssText = "color:#94a3b8;font-size:12px;margin-top:8px;overflow-wrap:anywhere";
+                        preview.textContent = c.ultima_mensagem_texto || c.ultima_mensagem?.texto || "Sem mensagem";
+                        card.appendChild(title); card.appendChild(preview);
+                        if (tipo === "requests") {
+                            const aceitar = document.createElement("button");
+                            aceitar.className = "publish-button"; aceitar.style.marginTop = "10px"; aceitar.textContent = "Aceitar pedido";
+                            aceitar.onclick = async () => {
+                                const ar = await fetch("/messages/accept/" + Math.min(utilizador.id,pessoa.id) + "/" + Math.max(utilizador.id,pessoa.id), {method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({user_id:utilizador.id})});
+                                const ad = await ar.json();
+                                if (!ar.ok) { alert(ad.error || "Não foi possível aceitar."); return; }
+                                carregarMensagens("accepted");
+                            };
+                            card.appendChild(aceitar);
+                        } else {
+                            card.onclick = () => abrirConversa(pessoa);
+                            card.style.cursor = "pointer";
+                        }
+                        lista.appendChild(card);
+                    });
+                    if (!lista.children.length) lista.innerHTML = tipo === "requests" ? '<div class="empty">Não tens pedidos de mensagem pendentes.</div>' : '<div class="empty">Ainda não tens conversas aceites.</div>';
+                } catch (e) { lista.textContent = e.message || "Erro de ligação."; }
+            }
+
+            function criarCartaoPessoa(p, textoBotao, callback) {
+                const card = document.createElement("div"); card.className = "post";
+                const row = document.createElement("div"); row.style.cssText = "display:flex;align-items:center;gap:12px";
+                const img = document.createElement("img"); img.className = "post-avatar"; aplicarAvatar(img,p.avatar);
+                const nome = document.createElement("strong"); nome.textContent = (p.nome || p.username || "Utilizador") + " (@" + (p.username || "") + ")";
+                const btn = document.createElement("button"); btn.className = "publish-button"; btn.style.marginLeft = "auto"; btn.textContent = textoBotao; btn.onclick = callback;
+                row.append(img,nome,btn); card.appendChild(row); return card;
+            }
+
+            async function abrirConversa(pessoa) {
+                conversaAtual = pessoa;
+                document.getElementById("message-chat").style.display = "block";
+                document.getElementById("chat-title").textContent = pessoa.nome || pessoa.username || "Conversa";
+                await carregarHistoricoConversa();
+                if (chatRefreshHandle) clearInterval(chatRefreshHandle);
+                chatRefreshHandle = setInterval(() => { if (conversaAtual) carregarHistoricoConversa(); }, 5000);
+                document.getElementById("message-chat").scrollIntoView({behavior:"smooth"});
+            }
+
+            function fecharConversa() {
+                conversaAtual = null;
+                if (chatRefreshHandle) clearInterval(chatRefreshHandle);
+                chatRefreshHandle = null;
+                document.getElementById("message-chat").style.display = "none";
+            }
+
+            async function carregarHistoricoConversa() {
+                if (!conversaAtual) return;
+                const box = document.getElementById("chat-history");
+                try {
+                    const r = await fetch("/messages/" + encodeURIComponent(utilizador.id) + "/" + encodeURIComponent(conversaAtual.id), {credentials:"same-origin",cache:"no-store"});
+                    const d = await r.json();
+                    if (!r.ok) throw new Error(d.error || "Não foi possível carregar a conversa.");
+                    box.innerHTML = "";
+                    (Array.isArray(d) ? d : []).forEach(m => {
+                        const bubble = document.createElement("div");
+                        bubble.style.cssText = "padding:10px 12px;border-radius:12px;margin:7px 0;max-width:88%;overflow-wrap:anywhere;background:" + (Number(m.from) === Number(utilizador.id) ? "#263449;margin-left:auto" : "#172033") + ";";
+                        const text = document.createElement("div"); text.textContent = m.texto || "";
+                        const small = document.createElement("small"); small.style.cssText = "display:block;color:#94a3b8;margin-top:6px;font-size:10px"; small.textContent = m.data || "";
+                        bubble.append(text,small); box.appendChild(bubble);
+                    });
+                    box.scrollTop = box.scrollHeight;
+                } catch (e) { box.textContent = e.message || "Erro de ligação."; }
+            }
+
+            document.getElementById("chat-form").addEventListener("submit", async function(e) {
+                e.preventDefault();
+                if (!conversaAtual) return;
+                const input = document.getElementById("chat-input");
+                const texto = input.value.trim(); if (!texto) return;
+                try {
+                    const r = await fetch("/messages/send", {method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({from_user_id:utilizador.id,to_user_id:conversaAtual.id,texto})});
+                    const d = await r.json();
+                    if (!r.ok) { alert(d.error || "Não foi possível enviar a mensagem."); return; }
+                    input.value = ""; await carregarHistoricoConversa();
+                } catch (e) { alert("Erro de ligação ao servidor."); }
+            });
+
+
+            async function bloquearConversaAtual() {
+                if (!conversaAtual || !confirm("Queres bloquear este utilizador?")) return;
+                try {
+                    const r = await fetch("/users/" + encodeURIComponent(conversaAtual.id) + "/block", {
+                        method:"POST", credentials:"same-origin",
+                        headers:{"Content-Type":"application/json"},
+                        body:JSON.stringify({user_id:utilizador.id})
+                    });
+                    const d = await r.json();
+                    if (!r.ok) { alert(d.error || "Não foi possível bloquear."); return; }
+                    fecharConversa();
+                    carregarMensagens("blocked");
+                } catch (e) { alert("Erro de ligação."); }
+            }
+
+
+            // =============================================
+            // ADICIONAR AMIGOS / PESQUISAR
+            // =============================================
+
+            function abrirAmigos() {
+                esconderPaineis();
+                document.getElementById("friends-section").style.display = "block";
+                document.getElementById("menu").style.display = "none";
+                atualizarNavegacao("");
+                document.getElementById("friend-search-input").focus();
+            }
+
+            async function pesquisarAmigos() {
+                const termo = document.getElementById("friend-search-input").value.trim();
+                const box = document.getElementById("friends-results");
+                if (!termo) { box.innerHTML = '<div class="empty">Escreve um ID ou username.</div>'; return; }
+                box.innerHTML = '<div class="empty">A pesquisar...</div>';
+                try {
+                    const r = await fetch("/users/search?q=" + encodeURIComponent(termo) + "&user_id=" + encodeURIComponent(utilizador.id), {credentials:"same-origin"});
+                    const d = await r.json();
+                    if (!r.ok) throw new Error(d.error || "Pesquisa indisponível.");
+                    box.innerHTML = "";
+                    (d.users || []).forEach(p => {
+                        const card = document.createElement("div"); card.className = "post";
+                        const row = document.createElement("div"); row.style.cssText = "display:flex;align-items:center;gap:10px;flex-wrap:wrap";
+                        const img = document.createElement("img"); img.className = "post-avatar"; aplicarAvatar(img,p.avatar);
+                        const name = document.createElement("strong"); name.textContent = (p.nome || p.username || "Utilizador") + " (@" + p.username + ") · ID " + p.id;
+                        const follow = document.createElement("button"); follow.className = "publish-button"; follow.style.marginLeft = "auto";
+                        follow.textContent = p.pending_request || p.pedido_enviado ? "Pedido enviado" : (p.seguindo_este_user ? "A seguir" : (p.is_private ? "Pedir para seguir" : "Seguir"));
+                        follow.disabled = !!(p.pending_request || p.pedido_enviado || p.seguindo_este_user);
+                        follow.onclick = () => seguirPessoa(p);
+                        const perfil = document.createElement("button"); perfil.className = "publish-button"; perfil.style.background = "#334155"; perfil.style.color = "white"; perfil.textContent = "Ver perfil"; perfil.onclick = () => abrirPerfilPublico(p.id);
+                        row.append(img,name,follow,perfil); card.appendChild(row); box.appendChild(card);
+                    });
+                    if (!box.children.length) box.innerHTML = '<div class="empty">Não foram encontrados utilizadores.</div>';
+                } catch (e) { box.textContent = e.message || "Erro de ligação."; }
+            }
+
+            async function seguirPessoa(p) {
+                try {
+                    let r, body;
+                    if (p.is_private) {
+                        r = await fetch("/follow/request", {method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({from:utilizador.id,to:p.id})});
+                    } else {
+                        r = await fetch("/users/" + encodeURIComponent(p.id) + "/follow", {method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({user_id:utilizador.id})});
+                    }
+                    body = await r.json();
+                    if (!r.ok) { alert(body.error || "Não foi possível seguir."); return; }
+                    alert(p.is_private ? "Pedido enviado." : (body.following ? "Agora estás a seguir este utilizador." : "Deixaste de seguir."));
+                    pesquisarAmigos();
+                } catch (e) { alert("Erro de ligação."); }
+            }
+
+
+            // =============================================
+            // BLOQUEADOS
+            // =============================================
+
+            async function abrirBloqueados() {
+                esconderPaineis();
+                document.getElementById("blocked-section").style.display = "block";
+                document.getElementById("menu").style.display = "none";
+                atualizarNavegacao("");
+                const box = document.getElementById("blocked-list");
+                box.innerHTML = '<div class="empty">A carregar...</div>';
+                try {
+                    const r = await fetch("/mobile/messages/blocked", {credentials:"same-origin"});
+                    const d = await r.json();
+                    if (!r.ok) throw new Error(d.msg || "Não foi possível carregar bloqueados.");
+                    box.innerHTML = "";
+                    (d.users || []).forEach(p => box.appendChild(criarCartaoPessoa(p,"Desbloquear",() => desbloquearPessoa(p.id))));
+                    if (!box.children.length) box.innerHTML = '<div class="empty">Não tens utilizadores bloqueados.</div>';
+                } catch (e) { box.textContent = e.message || "Erro de ligação."; }
+            }
+
+            async function desbloquearPessoa(id) {
+                if (!confirm("Queres desbloquear este utilizador?")) return;
+                try {
+                    const r = await fetch("/mobile/messages/unblock/" + encodeURIComponent(id), {method:"POST",credentials:"same-origin"});
+                    const d = await r.json();
+                    if (!r.ok) { alert(d.msg || "Não foi possível desbloquear."); return; }
+                    abrirBloqueados();
+                } catch (e) { alert("Erro de ligação."); }
+            }
+
+
+            // =============================================
+            // PEDIDOS PARA SEGUIR NAS NOTIFICAÇÕES
+            // =============================================
+
+            async function carregarPedidosSeguir(container) {
+                const titulo = document.createElement("h3");
+                titulo.textContent = "Pedidos para seguir";
+                titulo.style.marginTop = "22px";
+                container.appendChild(titulo);
+                try {
+                    const r = await fetch("/mobile/follow-requests", {credentials:"same-origin"});
+                    const d = await r.json();
+                    (d.requests || []).forEach(p => {
+                        const card = criarCartaoPessoa(p,"Aceitar",async () => {
+                            const ar = await fetch("/follow/accept", {method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:p.id,user_id:utilizador.id})});
+                            const ad = await ar.json();
+                            if (!ar.ok) { alert(ad.error || "Não foi possível aceitar."); return; }
+                            mostrarNotificacoes();
+                        });
+                        const reject = document.createElement("button");
+                        reject.className = "publish-button"; reject.style.cssText = "margin-top:8px;background:#7f1d1d;color:white"; reject.textContent = "Recusar";
+                        reject.onclick = async () => {
+                            const rr = await fetch("/follow/reject", {method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:p.id,user_id:utilizador.id})});
+                            if (!rr.ok) { alert("Não foi possível recusar o pedido."); return; }
+                            mostrarNotificacoes();
+                        };
+                        card.appendChild(reject);
+                        container.appendChild(card);
+                    });
+                    if (!(d.requests || []).length) {
+                        const vazio = document.createElement("p");
+                        vazio.textContent = "Não tens pedidos de seguimento pendentes.";
+                        vazio.style.cssText = "color:#94a3b8;font-size:12px;margin-top:8px";
+                        container.appendChild(vazio);
+                    }
+                } catch (e) { console.warn("Pedidos de seguimento indisponíveis", e); }
+            }
+
+
+            // =============================================
+            // PERFIS DE OUTROS UTILIZADORES E PUBLICAÇÕES
+            // =============================================
+
+            async function abrirPerfilPublico(id) {
+                esconderPaineis();
+                document.getElementById("public-profile-section").style.display = "block";
+                const card = document.getElementById("public-profile-card");
+                const postsBox = document.getElementById("public-profile-posts");
+                card.textContent = "A carregar perfil...";
+                postsBox.innerHTML = "";
+                try {
+                    const r = await fetch("/users/" + encodeURIComponent(id) + "/profile?viewer_id=" + encodeURIComponent(utilizador.id), {credentials:"same-origin"});
+                    const p = await r.json();
+                    if (!r.ok) throw new Error(p.error || "Perfil indisponível.");
+                    card.innerHTML = "";
+                    const img = document.createElement("img"); img.className = "profile-avatar"; aplicarAvatar(img,p.avatar);
+                    const nome = document.createElement("h2"); nome.textContent = p.nome || p.username;
+                    const username = document.createElement("p"); username.style.color = "#d4af37"; username.textContent = "@" + p.username + " · ID " + p.id;
+                    const bio = document.createElement("p"); bio.style.cssText = "margin-top:12px;line-height:1.6;color:#cbd5e1"; bio.textContent = p.bio || "Sem biografia.";
+                    const stats = document.createElement("p"); stats.style.cssText = "margin-top:12px;color:#94a3b8"; stats.textContent = (p.seguidores || 0) + " seguidores · " + (p.seguindo || 0) + " a seguir";
+                    card.append(img,nome,username,bio,stats);
+                    const actions = document.createElement("div"); actions.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;margin-top:14px";
+                    const follow = document.createElement("button"); follow.className = "publish-button"; follow.textContent = p.seguindo_este_user ? "Deixar de seguir" : (p.pending_request ? "Pedido enviado" : (p.is_private ? "Pedir para seguir" : "Seguir"));
+                    follow.disabled = !!p.pending_request;
+                    follow.onclick = async () => {
+                        if (p.is_private && !p.seguindo_este_user) {
+                            const fr = await fetch("/follow/request", {method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({from:utilizador.id,to:p.id})});
+                            const fd = await fr.json(); if (!fr.ok) { alert(fd.error || "Erro."); return; }
+                        } else {
+                            const fr = await fetch("/users/" + p.id + "/follow", {method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({user_id:utilizador.id})});
+                            const fd = await fr.json(); if (!fr.ok) { alert(fd.error || "Erro."); return; }
+                        }
+                        abrirPerfilPublico(p.id);
+                    };
+                    const msg = document.createElement("button"); msg.className = "publish-button"; msg.style.background = "#334155"; msg.style.color = "white"; msg.textContent = "Enviar mensagem"; msg.onclick = () => { abrirMensagens().then(() => abrirConversa({id:p.id,nome:p.nome,username:p.username,avatar:p.avatar})); };
+                    actions.append(follow,msg); card.appendChild(actions);
+                    if (!p.pode_ver_publicacoes) {
+                        postsBox.innerHTML = '<div class="empty">Esta conta é privada. Tens de aguardar que o teu pedido seja aceite.</div>';
+                    } else {
+                        const pr = await fetch("/users/" + encodeURIComponent(id) + "/posts?viewer_id=" + encodeURIComponent(utilizador.id), {credentials:"same-origin"});
+                        const pd = await pr.json();
+                        if (!pr.ok) throw new Error(pd.error || "Não foi possível carregar publicações.");
+                        if (!pd.length) postsBox.innerHTML = '<div class="empty">Este utilizador ainda não tem publicações.</div>';
+                        else pd.forEach(post => postsBox.appendChild(criarCartaoPost(post,false)));
+                    }
+                    window.scrollTo({top:0,behavior:"smooth"});
+                } catch (e) { card.textContent = e.message || "Erro de ligação."; }
+            }
+
+
+            // =============================================
+            // AERON AI
+            // =============================================
+
+            let aiHistory = [];
+            function abrirAeronAI() {
+                esconderPaineis();
+                document.getElementById("aeron-ai-section").style.display = "block";
+                document.getElementById("menu").style.display = "none";
+                atualizarNavegacao("");
+                document.getElementById("ai-question").focus();
+            }
+
+            document.getElementById("ai-chat-form").addEventListener("submit", async function(e) {
+                e.preventDefault();
+                const input = document.getElementById("ai-question");
+                const question = input.value.trim();
+                if (!question) return;
+                const box = document.getElementById("ai-chat-history");
+                const status = document.getElementById("ai-status");
+                const userLine = document.createElement("div"); userLine.className = "post"; userLine.style.marginBottom = "8px"; userLine.textContent = "Tu: " + question; box.appendChild(userLine);
+                input.value = ""; status.textContent = "A AERON AI está a pensar...";
+                try {
+                    const r = await fetch("/mobile/ai/chat", {method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({question,history:aiHistory})});
+                    const d = await r.json();
+                    if (!r.ok || d.status !== "ok") { status.textContent = d.msg || "Não foi possível obter resposta."; return; }
+                    const answer = d.answer || "Não consegui gerar uma resposta.";
+                    aiHistory.push({role:"user",content:question},{role:"assistant",content:answer});
+                    const answerBox = document.createElement("div"); answerBox.className = "post"; answerBox.style.borderColor = "#426b94";
+                    const label = document.createElement("strong"); label.textContent = "AERON AI";
+                    const text = document.createElement("p"); text.style.cssText = "white-space:pre-wrap;line-height:1.65;margin-top:8px"; text.textContent = answer;
+                    answerBox.append(label,text); box.appendChild(answerBox); box.scrollTop = box.scrollHeight; status.textContent = "";
+                } catch (err) { status.textContent = "Erro de ligação à AERON AI."; }
+            });
+
+
+            // =============================================
+            // LEITOR QR COM CÂMARA
+            // =============================================
+
+            let qrStream = null;
+            let qrFrame = null;
+            let qrLastValue = "";
+            function abrirLeitorQR() {
+                esconderPaineis();
+                document.getElementById("qr-reader-section").style.display = "block";
+                document.getElementById("menu").style.display = "none";
+                atualizarNavegacao("");
+            }
+
+            async function iniciarLeitorQR() {
+                const video = document.getElementById("qr-video");
+                const resultado = document.getElementById("qr-reader-result");
+                if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                    resultado.textContent = "Este navegador não permite aceder à câmara. Usa a opção de carregar imagem.";
+                    return;
+                }
+                if (!("BarcodeDetector" in window) && typeof window.jsQR !== "function") {
+                    resultado.textContent = "O descodificador QR não está disponível. Verifica a ligação à internet ou usa um navegador atualizado.";
+                    return;
+                }
+                try {
+                    const detector = ("BarcodeDetector" in window) ? new BarcodeDetector({formats:["qr_code"]}) : null;
+                    const canvas = document.getElementById("qr-canvas");
+                    const ctx = canvas.getContext("2d", {willReadFrequently:true});
+                    qrStream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}},audio:false});
+                    video.srcObject = qrStream; video.style.display = "block"; await video.play();
+                    resultado.textContent = "Câmara ativa. Aponta para um código QR.";
+                    const scan = async () => {
+                        if (!qrStream) return;
+                        try {
+                            let valor = "";
+                            if (detector) {
+                                const codes = await detector.detect(video);
+                                if (codes.length) valor = codes[0].rawValue || "";
+                            } else if (video.videoWidth && video.videoHeight) {
+                                canvas.width = video.videoWidth;
+                                canvas.height = video.videoHeight;
+                                ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+                                const frame = ctx.getImageData(0, 0, canvas.width, canvas.height);
+                                const code = window.jsQR(frame.data, frame.width, frame.height, {inversionAttempts:"attemptBoth"});
+                                if (code) valor = code.data;
+                            }
+                            if (valor) {
+                                pararLeitorQR(); mostrarResultadoQR(valor); return;
+                            }
+                        } catch (e) {}
+                        qrFrame = requestAnimationFrame(scan);
+                    };
+                    scan();
+                } catch (e) {
+                    resultado.textContent = "Não foi possível abrir a câmara. Verifica as permissões do navegador.";
+                    pararLeitorQR();
+                }
+            }
+
+            function pararLeitorQR() {
+                if (qrFrame) cancelAnimationFrame(qrFrame);
+                qrFrame = null;
+                if (qrStream) qrStream.getTracks().forEach(t => t.stop());
+                qrStream = null;
+                const video = document.getElementById("qr-video");
+                if (video) { video.pause(); video.srcObject = null; video.style.display = "none"; }
+            }
+
+            function mostrarResultadoQR(valor) {
+                qrLastValue = String(valor || "");
+                document.getElementById("qr-reader-result").textContent = "Código lido: " + qrLastValue;
+                document.getElementById("qr-open-result").style.display = /^https?:\\/\\//i.test(qrLastValue) ? "inline-block" : "none";
+            }
+
+            function abrirResultadoQR() {
+                if (/^https?:\\/\\//i.test(qrLastValue)) window.open(qrLastValue,"_blank","noopener,noreferrer");
+            }
+
+            document.getElementById("qr-image-input").addEventListener("change", async function() {
+                const file = this.files && this.files[0]; if (!file) return;
+                try {
+                    const bitmap = await createImageBitmap(file);
+                    let valor = "";
+                    if ("BarcodeDetector" in window) {
+                        const detector = new BarcodeDetector({formats:["qr_code"]});
+                        const codes = await detector.detect(bitmap);
+                        if (codes.length) valor = codes[0].rawValue || "";
+                    } else if (typeof window.jsQR === "function") {
+                        const canvas = document.getElementById("qr-canvas");
+                        const ctx = canvas.getContext("2d", {willReadFrequently:true});
+                        canvas.width = bitmap.width; canvas.height = bitmap.height;
+                        ctx.drawImage(bitmap,0,0);
+                        const frame = ctx.getImageData(0,0,canvas.width,canvas.height);
+                        const code = window.jsQR(frame.data,frame.width,frame.height,{inversionAttempts:"attemptBoth"});
+                        if (code) valor = code.data;
+                    }
+                    if (valor) mostrarResultadoQR(valor);
+                    else document.getElementById("qr-reader-result").textContent = "Não foi encontrado nenhum código QR nessa imagem.";
+                } catch (e) { document.getElementById("qr-reader-result").textContent = "Não foi possível ler esta imagem."; }
+                this.value = "";
+            });
 
 
             // =============================================
@@ -17532,53 +18692,6 @@ def aeron_mobile_home():
                     : "🌐 Conta pública";
 
                 window.scrollTo({top: 0, behavior: "smooth"});
-            }
-
-
-            // =============================================
-            // ENVIAR DADOS DA CONTA POR EMAIL
-            // =============================================
-
-            async function enviarDadosConta() {
-
-                document.getElementById("menu").style.display = "none";
-
-                if (!confirm(
-                    "Queres enviar um resumo dos dados da tua conta para o teu email principal?"
-                )) {
-                    return;
-                }
-
-                try {
-
-                    const response = await fetch(
-                        "/mobile/data/send",
-                        {
-                            method: "POST",
-                            credentials: "same-origin"
-                        }
-                    );
-
-                    const result = await response.json();
-
-                    if (!response.ok || result.status !== "ok") {
-
-                        alert(
-                            result.msg ||
-                            "Não foi possível enviar o email."
-                        );
-
-                        return;
-                    }
-
-                    alert("Dados enviados para o teu email principal.");
-
-                } catch (error) {
-
-                    console.error(error);
-
-                    alert("Erro de ligação ao servidor.");
-                }
             }
 
 
@@ -17948,145 +19061,6 @@ def mobile_logout():
         status="ok",
         msg="Sessão terminada."
     ), 200
-
-
-# =====================================================
-# ENVIAR RESUMO DOS DADOS DA CONTA
-# =====================================================
-
-@app.route("/mobile/data/send", methods=["POST"])
-def mobile_send_account_data():
-
-    user = mobile_user_atual()
-
-    if not user:
-        session.clear()
-
-        return jsonify(
-            status="error",
-            msg="Sessão inválida."
-        ), 401
-
-    destino = (getattr(user, "email", "") or "").strip()
-
-    if not destino:
-        return jsonify(
-            status="error",
-            msg="A conta não tem um email principal definido."
-        ), 400
-
-    try:
-
-        nome = html.escape(
-            getattr(user, "nome", "") or user.username or ""
-        )
-
-        username = html.escape(user.username or "")
-
-        email = html.escape(destino)
-
-        email_rec = html.escape(
-            getattr(user, "email_recuperacao", "") or "Não definido"
-        )
-
-        privacidade = (
-            "Conta privada"
-            if mobile_privacidade(user) == "privada"
-            else "Conta pública"
-        )
-
-        estado = (
-            "Banido"
-            if getattr(user, "banido", False)
-            else "Bloqueado"
-            if getattr(user, "bloqueado", False)
-            else "Ativo"
-        )
-
-        corpo = f"""
-        <!DOCTYPE html>
-        <html lang="pt">
-
-        <head>
-            <meta charset="UTF-8">
-        </head>
-
-        <body style="margin:0;padding:30px;background:#080d18;font-family:Arial">
-
-            <div style="
-                max-width:650px;
-                margin:auto;
-                padding:30px;
-                background:#111827;
-                color:#e5e7eb;
-                border-radius:16px;
-            ">
-
-                <div style="text-align:center">
-                    <img
-                        src="https://recuperar-conta-app-uza0.onrender.com/static/LOGO/AERON.png"
-                        width="110"
-                        alt="AERON"
-                    >
-                </div>
-
-                <h1 style="color:#d4af37">
-                    Dados da tua conta
-                </h1>
-
-                <p>Olá, {nome}.</p>
-
-                <p>Segue o resumo dos dados associados à tua conta AERON.</p>
-
-                <hr style="border:0;border-top:1px solid #334155">
-
-                <p><b>ID:</b> {user.id}</p>
-                <p><b>Nome:</b> {nome}</p>
-                <p><b>Username:</b> @{username}</p>
-                <p><b>Email principal:</b> {email}</p>
-                <p><b>Email de recuperação:</b> {email_rec}</p>
-                <p><b>Privacidade:</b> {privacidade}</p>
-                <p><b>Estado:</b> {estado}</p>
-                <p><b>Moedas:</b> {getattr(user, "moedas", 0) or 0}</p>
-
-                <hr style="border:0;border-top:1px solid #334155">
-
-                <p style="color:#94a3b8;font-size:12px">
-                    Este email não contém palavras-passe nem respostas
-                    secretas de recuperação.
-                </p>
-
-                <p style="color:#64748b;text-align:center;font-size:11px">
-                    AERON © 2026 · MASTERING PERFORMANCE
-                </p>
-
-            </div>
-
-        </body>
-        </html>
-        """
-
-        mobile_email_envio(
-            destino,
-            "AERON • Dados da tua conta",
-            corpo
-        )
-
-        return jsonify(
-            status="ok",
-            msg="Dados enviados para o teu email principal."
-        ), 200
-
-    except Exception:
-
-        app.logger.exception(
-            "Erro ao enviar dados da conta por email."
-        )
-
-        return jsonify(
-            status="error",
-            msg="Não foi possível enviar o email. Verifica EMAIL_USER, EMAIL_PASS e a ligação ao Gmail."
-        ), 500
 
 
 # =====================================================
