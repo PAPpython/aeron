@@ -22,6 +22,7 @@ from authlib.integrations.flask_client import OAuth
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 import os
+import re
 import time
 import uuid
 import json
@@ -22046,14 +22047,6 @@ def rate_ticket(ticket_id):
         db.session.rollback()
         print("ERRO AO SUBMETER AVALIAÇÃO:", str(e))
         return "Ocorreu um erro ao guardar a avaliação.", 500
-
-#================= START =================
-if __name__ == "__main__":
-    with app.app_context():
-        db.create_all()
-
-    port = int(os.environ.get("PORT", 10000))
-    app.run(host="0.0.0.0", port=port)
 
 # =====================================================================
 # AERON SECURITY PATCH — server-side authorization and official routing
