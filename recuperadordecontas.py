@@ -16100,61 +16100,37 @@ def mobile_ai_chat():
         "content": pergunta
     })
 
+    
     # ==========================================
-    # PEDIDO À GROQ
+    # PEDIDO À GROQ - SDK OFICIAL
     # ==========================================
 
     try:
+        from groq import Groq, APIStatusError, APIConnectionError
 
-        import urllib.request
-        import urllib.error
-
-        payload = json.dumps({
-            "model": modelo,
-            "messages": mensagens,
-            "temperature": 0.6,
-            "max_tokens": 1200
-        }).encode("utf-8")
-
-        req = urllib.request.Request(
-            endpoint,
-            data=payload,
-            headers={
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/json",
-                "Accept": "application/json"
-            },
-            method="POST"
+        client = Groq(
+            api_key=api_key,
+            timeout=60.0,
+            max_retries=0
         )
 
-        with urllib.request.urlopen(req, timeout=60) as resposta:
-
-            dados = json.loads(
-                resposta.read().decode("utf-8")
-            )
-
-        texto = (
-            dados.get("choices", [{}])[0]
-            .get("message", {})
-            .get("content", "")
+        completion = client.chat.completions.create(
+            model=modelo,
+            messages=mensagens,
+            temperature=0.6,
+            max_tokens=1200
         )
 
-        if isinstance(texto, list):
-            texto = "".join(
-                item.get("text", "")
-                for item in texto
-                if isinstance(item, dict)
-            )
+        texto = completion.choices[0].message.content
 
-        if not isinstance(texto, str) or not texto.strip():
+        if not texto or not texto.strip():
             app.logger.error(
-                "AERON AI: A Groq respondeu sem conteúdo. Modelo: %s",
-                modelo
+                "AERON AI: A Groq devolveu uma resposta vazia."
             )
 
             return jsonify(
                 status="error",
-                msg="A AERON AI não recebeu uma resposta válida. Tenta novamente."
+                msg="A AERON AI não recebeu uma resposta válida."
             ), 502
 
         return jsonify(
@@ -16162,6 +16138,50 @@ def mobile_ai_chat():
             answer=texto.strip(),
             model=modelo
         ), 200
+
+    except APIStatusError as erro:
+
+        detalhe = ""
+
+        try:
+            detalhe = erro.response.text[:3000]
+        except Exception:
+            detalhe = str(erro)
+
+        app.logger.error(
+            "AERON AI GROQ SDK ERROR | Código: %s | Modelo: %s | Resposta: %s",
+            erro.status_code,
+            modelo,
+            detalhe
+        )
+
+        return jsonify(
+            status="error",
+            msg="A Groq recusou o pedido à AERON AI. Verifica os Logs do servidor."
+        ), 502
+
+    except APIConnectionError as erro:
+
+        app.logger.error(
+            "AERON AI: Erro de ligação: %s",
+            str(erro)
+        )
+
+        return jsonify(
+            status="error",
+            msg="Não foi possível estabelecer ligação à AERON AI."
+        ), 502
+
+    except Exception:
+
+        app.logger.exception(
+            "AERON AI: Erro inesperado."
+        )
+
+        return jsonify(
+            status="error",
+            msg="Ocorreu um erro inesperado na AERON AI."
+        ), 500
 
     # ==========================================
     # ERROS DEVOLVIDOS PELA GROQ
