@@ -2091,9 +2091,9 @@ def pagina_recuperacao():
     <style>
       *{box-sizing:border-box;font-family:Arial,sans-serif}body{margin:0;min-height:100vh;background:radial-gradient(circle at top,#172554,#080d18 65%);color:#f8fafc;display:grid;place-items:center;padding:20px}
       .wrap{width:min(100%,460px);background:#111827;border:1px solid #263247;border-radius:22px;padding:30px;box-shadow:0 20px 60px #0009;text-align:center}
-      .logo{font-size:28px;font-weight:900;letter-spacing:5px;color:#d6b65b;margin-bottom:8px}.sub{color:#94a3b8;font-size:13px;line-height:1.6;margin-bottom:24px}
+      .logo{margin-bottom:8px}.logo img{width:112px;height:112px;object-fit:contain;display:block;margin:0 auto}.sub{color:#94a3b8;font-size:13px;line-height:1.6;margin-bottom:24px}
       a{display:block;text-decoration:none;padding:15px;margin-top:12px;border-radius:12px;background:#d6b65b;color:#080d18;font-weight:800}a.secondary{background:#1e293b;color:#e2e8f0;border:1px solid #334155}
-    </style></head><body><main class="wrap"><div class="logo">AERON</div><h2>Recuperação de conta</h2><p class="sub">Escolhe o que precisas de recuperar. Os processos mantêm os mesmos passos e validações do site atual.</p>
+    </style></head><body><main class="wrap"><div class="logo"><img src="/static/LOGO/AERON.png" alt="Logótipo AERON"></div><h2>Recuperação de conta</h2><p class="sub">Escolhe o que precisas de recuperar. Os processos mantêm os mesmos passos e validações do site atual.</p>
     <a href="/recover-username">Recuperar nome de utilizador</a><a class="secondary" href="/recover-password">Recuperar palavra-passe</a>
     <a class="secondary" href="/">Voltar ao início</a></main></body></html>
     """
@@ -13162,6 +13162,16 @@ def qr_login_create():
 # AERON MOBILE — REGISTAR CONTA SEM VERIFICAÇÃO EMAIL
 # =====================================================
 
+@app.route("/api/register-captcha", methods=["GET"])
+def register_captcha():
+    """Gera um desafio matemático validado no servidor."""
+    a = secrets.randbelow(8) + 2
+    b = secrets.randbelow(8) + 1
+    session["aeron_register_captcha"] = str(a + b)
+    session["aeron_register_captcha_created"] = int(time.time())
+    return jsonify(status="ok", question=f"Quanto é {a} + {b}?")
+
+
 @app.route("/mobile/register", methods=["POST"])
 def mobile_register():
 
@@ -13177,6 +13187,20 @@ def mobile_register():
     email = (data.get("email") or "").strip().lower()
     password = data.get("password") or ""
     nascimento = (data.get("data_nascimento") or "").strip()
+    captcha_answer = (data.get("captcha_answer") or "").strip()
+    captcha_expected = session.pop("aeron_register_captcha", None)
+    captcha_created = session.pop("aeron_register_captcha_created", 0)
+
+    if (
+        not captcha_expected
+        or captcha_answer != str(captcha_expected)
+        or not captcha_created
+        or time.time() - int(captcha_created) > 300
+    ):
+        return jsonify(
+            status="error",
+            msg="Captcha incorreto ou expirado. Atualiza o desafio e tenta novamente."
+        ), 400
 
     # -------------------------------------------------
     # VALIDAR CAMPOS
@@ -15522,6 +15546,16 @@ def aeron_mobile():
                 opacity: .5;
             }
 
+            .register-button, .secondary {
+                margin-top: 12px;
+                background: transparent;
+                color: #d6b65b;
+                border: 1px solid #d6b65b;
+            }
+
+            .hidden { display: none !important; }
+            #recovery-link { display: none; }
+
             .message {
                 min-height: 20px;
                 margin-top: 14px;
@@ -15599,10 +15633,39 @@ def aeron_mobile():
                 </form>
 
                 <p id="message" class="message"></p>
-                <p style="text-align:center;margin-top:16px;font-size:13px">
+                <p id="recovery-link" style="text-align:center;margin-top:16px;font-size:13px">
                     <a href="/recuperacao" style="color:#d6b65b;text-decoration:none">Esqueceste-te do username ou da palavra-passe?</a>
                 </p>
+                <button type="button" id="open-register" class="register-button" onclick="mostrarRegisto()">+ Criar conta AERON</button>
+            </div>
 
+            <div class="card hidden" id="register-card" style="margin-top:16px">
+                <section id="register-section">
+                    <h2>Criar conta</h2>
+                    <p class="description">Junta-te à comunidade automóvel AERON. Cria a tua conta para começares a participar.</p>
+                    <form id="register-form">
+                        <input type="text" id="register-username" placeholder="Username" maxlength="15" autocomplete="username" required>
+                        <input type="email" id="register-email" placeholder="Email" maxlength="120" autocomplete="email" required>
+                        <input type="password" id="register-password" placeholder="Criar palavra-passe" maxlength="30" autocomplete="new-password" required>
+                        <input type="date" id="register-birth" required>
+                        <div class="rules">
+                            <strong>Regras do username</strong>
+                            <ul><li>Entre 4 e 15 caracteres.</li><li>Apenas letras, números, pontos e underscores.</li><li>Pelo menos 4 letras.</li></ul>
+                            <br><strong>Regras da password</strong>
+                            <ul><li>Mínimo de 8 e máximo de 30 caracteres.</li><li>Pelo menos uma letra maiúscula e uma minúscula.</li><li>Pelo menos um número e um símbolo especial.</li></ul>
+                            <br><strong>Idade mínima</strong><ul><li>É obrigatório ter pelo menos 18 anos.</li></ul>
+                            <br><strong>Email</strong><ul><li>É necessário utilizar um dos domínios de email permitidos.</li></ul>
+                        </div>
+                        <div style="background:#0b1220;border:1px solid #334155;border-radius:12px;padding:14px;margin:12px 0">
+                            <label for="register-captcha-answer" id="register-captcha-question">A carregar captcha...</label>
+                            <input type="text" id="register-captcha-answer" inputmode="numeric" autocomplete="off" placeholder="Resposta do captcha" required>
+                            <button type="button" class="secondary" onclick="carregarCaptcha()">↻ Atualizar captcha</button>
+                        </div>
+                        <button type="submit" class="gold-button" id="register-button">CRIAR CONTA AERON</button>
+                    </form>
+                    <p id="register-message" class="message"></p>
+                    <button type="button" class="secondary" onclick="mostrarLogin()">← Voltar ao login</button>
+                </section>
             </div>
 
             <div class="footer">
@@ -15617,6 +15680,77 @@ def aeron_mobile():
             const message = document.getElementById("message");
             const button = document.getElementById("login-button");
             const desktopMode = new URLSearchParams(window.location.search).get("layout") === "desktop";
+
+            function mostrarRegisto() {
+                document.getElementById("register-card").classList.remove("hidden");
+                document.querySelector(".container > .card").classList.add("hidden");
+                carregarCaptcha();
+                document.getElementById("register-card").scrollIntoView({behavior:"smooth",block:"start"});
+            }
+
+            function mostrarLogin() {
+                document.getElementById("register-card").classList.add("hidden");
+                document.querySelector(".container > .card").classList.remove("hidden");
+                document.getElementById("message").textContent = "";
+                window.scrollTo({top:0,behavior:"smooth"});
+            }
+
+            async function carregarCaptcha() {
+                const question = document.getElementById("register-captcha-question");
+                const answer = document.getElementById("register-captcha-answer");
+                question.textContent = "A gerar desafio...";
+                answer.value = "";
+                try {
+                    const response = await fetch("/api/register-captcha",{credentials:"same-origin",cache:"no-store"});
+                    const data = await response.json();
+                    if (!response.ok || data.status !== "ok") throw new Error("captcha");
+                    question.textContent = data.question;
+                } catch (error) {
+                    question.textContent = "Não foi possível gerar o captcha. Atualiza.";
+                }
+            }
+
+            document.getElementById("register-form").addEventListener("submit", async function(event) {
+                event.preventDefault();
+                const message = document.getElementById("register-message");
+                const button = document.getElementById("register-button");
+                const username = document.getElementById("register-username").value.trim().toLowerCase();
+                const email = document.getElementById("register-email").value.trim().toLowerCase();
+                const password = document.getElementById("register-password").value;
+                const nascimento = document.getElementById("register-birth").value;
+                const captchaAnswer = document.getElementById("register-captcha-answer").value.trim();
+
+                if (!username || !email || !password || !nascimento || !captchaAnswer) {
+                    message.textContent = "Preenche todos os campos, incluindo o captcha.";
+                    return;
+                }
+                button.disabled = true;
+                button.textContent = "A CRIAR CONTA...";
+                message.textContent = "A validar os teus dados...";
+                try {
+                    const response = await fetch("/mobile/register",{
+                        method:"POST",credentials:"same-origin",
+                        headers:{"Content-Type":"application/json"},
+                        body:JSON.stringify({username,email,password,data_nascimento:nascimento,captcha_answer:captchaAnswer})
+                    });
+                    const data = await response.json();
+                    if (!response.ok || data.status !== "ok") {
+                        message.textContent = data.msg || "Não foi possível criar a conta.";
+                        await carregarCaptcha();
+                        return;
+                    }
+                    document.getElementById("register-form").reset();
+                    document.getElementById("username").value = username;
+                    mostrarLogin();
+                    document.getElementById("message").textContent = "Conta criada com sucesso! Já podes iniciar sessão.";
+                } catch (error) {
+                    message.textContent = "Erro de ligação ao servidor.";
+                    await carregarCaptcha();
+                } finally {
+                    button.disabled = false;
+                    button.textContent = "CRIAR CONTA AERON";
+                }
+            });
 
             form.addEventListener("submit", async function(event) {
 
@@ -16903,6 +17037,24 @@ def aeron_desktop():
             'const desktopMode = true;'
         )
         login_html = login_html.replace('<title>AERON | Mobile</title>', '<title>AERON | Site oficial</title>')
+        login_html = login_html.replace('</style>', '#recovery-link{display:block !important;} </style>', 1)
+
+        download_url = (os.environ.get("AERON_WINDOWS_DOWNLOAD_URL") or "").strip()
+        if download_url.startswith(("https://", "http://")):
+            download_button = '<a class="download-button" href="' + escape(download_url) + '" target="_blank" rel="noopener" download>↓ AERON</a>'
+        else:
+            download_button = '<button class="download-button" type="button" disabled>↓ AERON</button><small>Download para Windows disponível em breve.</small>'
+
+        promo = """
+        <section class="desktop-download" style="margin:22px auto 0;max-width:500px;background:#111827;border:1px solid #334155;border-radius:18px;padding:22px;text-align:center;color:#e2e8f0">
+            <h2 style="color:#d6b65b;margin-bottom:10px">Baixar AERON</h2>
+            <p style="color:#94a3b8;font-size:13px;line-height:1.6;margin-bottom:14px">Descobre a experiência AERON também no computador: uma aplicação dedicada para acompanhar a comunidade, o teu perfil e as funcionalidades da plataforma. Disponível exclusivamente para Windows.</p>
+            __DOWNLOAD_BUTTON__
+            <p style="margin-top:14px"><a href="https://aeron7.webnode.pt/" target="_blank" rel="noopener" style="color:#d6b65b;text-decoration:none">Visitar site AERON ↗</a></p>
+        </section>
+        <style>.download-button{display:inline-flex;align-items:center;justify-content:center;padding:13px 22px;border:0;border-radius:11px;background:#d6b65b;color:#080d18;font-weight:900;text-decoration:none;cursor:pointer}.download-button:disabled{opacity:.55;cursor:not-allowed}</style>
+        """.replace("__DOWNLOAD_BUTTON__", download_button)
+        login_html = login_html.replace('</main>', promo + '</main>', 1)
         response = app.make_response(login_html)
         response.headers["Cache-Control"] = "no-store, private"
         response.headers["X-AERON-Experience"] = "desktop-login"
@@ -20366,7 +20518,7 @@ def aeron_desktop_home():
     '''Versão web independente: mantém o design AERON, sem leitor/ações QR.'''
     user = mobile_user_atual()
     if not user:
-        return redirect("/mobile?layout=desktop")
+        return redirect("/desktop")
 
     original_response = aeron_mobile_home()
     if not hasattr(original_response, "get_data"):
@@ -20394,7 +20546,30 @@ def aeron_desktop_home():
     # Substituir links com ID de utilizador por endpoints que usam a sessão.
     html = html.replace("'/suporte/new?user_id=' + encodeURIComponent(utilizador.id)", "'/suporte/new'")
     html = html.replace('<title>AERON | Mobile</title>', '<title>AERON | Site oficial</title>')
-    html = html.replace('window.location.replace("/mobile");', 'window.location.replace("/mobile?layout=desktop");')
+    html = html.replace('window.location.replace("/mobile");', 'window.location.replace("/desktop");')
+    download_url = (os.environ.get("AERON_WINDOWS_DOWNLOAD_URL") or "").strip()
+    if download_url.startswith(("https://", "http://")):
+        home_download = '<a href="' + escape(download_url) + '" target="_blank" rel="noopener" download>↓ AERON</a>'
+    else:
+        home_download = '<span class="download-disabled">↓ AERON · Em breve para Windows</span>'
+
+    desktop_panel = """
+    <aside class="aeron-desktop-actions" aria-label="AERON para computador">
+        <div><strong>Baixar AERON</strong><small>Aplicação exclusiva para Windows</small></div>
+        __HOME_DOWNLOAD__
+        <a class="official" href="https://aeron7.webnode.pt/" target="_blank" rel="noopener">Site AERON ↗</a>
+    </aside>
+    <style>
+      .aeron-desktop-actions{position:fixed;left:18px;bottom:18px;z-index:9998;display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:#111827;border:1px solid #334155;border-radius:15px;padding:12px 14px;box-shadow:0 12px 35px #0009;color:#f8fafc;font-family:Arial,sans-serif}
+      .aeron-desktop-actions strong,.aeron-desktop-actions small{display:block}
+      .aeron-desktop-actions small{font-size:11px;color:#94a3b8;margin-top:3px}
+      .aeron-desktop-actions a,.aeron-desktop-actions .download-disabled{display:inline-flex;padding:10px 13px;border-radius:9px;background:#d6b65b;color:#080d18;font-weight:800;text-decoration:none;font-size:12px}
+      .aeron-desktop-actions .official{background:#273449;color:#e2e8f0}
+      @media(max-width:700px){.aeron-desktop-actions{left:10px;right:10px;bottom:10px;justify-content:center}}
+    </style>
+    """.replace("__HOME_DOWNLOAD__", home_download)
+    html = html.replace('</body>', desktop_panel + '</body>', 1)
+
     html = html.replace('</body>', '''<style>
       /* O computador conserva o sistema visual AERON, com área de trabalho larga. */
       @media (min-width: 900px) {
