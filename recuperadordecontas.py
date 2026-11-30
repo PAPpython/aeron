@@ -2046,6 +2046,13 @@ def friend_zone_bloqueados_ids(user_id):
 # ================= ROTAS PÁGINAS =================
 @app.route("/")
 def home():
+    # A página principal passa a abrir a experiência AERON Mobile responsiva.
+    return redirect("/mobile")
+
+
+@app.route("/site-original")
+def site_original():
+    # Mantém o antigo ecrã de entrada disponível sem o apagar.
     return render_template("index.html")
 
 @app.route("/recover-password")
@@ -2055,6 +2062,26 @@ def recover_password():
 @app.route("/recover-username")
 def recover_username():
     return render_template("recover_username.html")
+
+
+@app.route("/recuperacao")
+@app.route("/account-recovery")
+def pagina_recuperacao():
+    """Página dedicada que encaminha para os dois fluxos originais."""
+    html = r"""
+    <!DOCTYPE html><html lang="pt"><head>
+    <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#080d18"><title>AERON | Recuperação de conta</title>
+    <style>
+      *{box-sizing:border-box;font-family:Arial,sans-serif}body{margin:0;min-height:100vh;background:radial-gradient(circle at top,#172554,#080d18 65%);color:#f8fafc;display:grid;place-items:center;padding:20px}
+      .wrap{width:min(100%,460px);background:#111827;border:1px solid #263247;border-radius:22px;padding:30px;box-shadow:0 20px 60px #0009;text-align:center}
+      .logo{font-size:28px;font-weight:900;letter-spacing:5px;color:#d6b65b;margin-bottom:8px}.sub{color:#94a3b8;font-size:13px;line-height:1.6;margin-bottom:24px}
+      a{display:block;text-decoration:none;padding:15px;margin-top:12px;border-radius:12px;background:#d6b65b;color:#080d18;font-weight:800}a.secondary{background:#1e293b;color:#e2e8f0;border:1px solid #334155}
+    </style></head><body><main class="wrap"><div class="logo">AERON</div><h2>Recuperação de conta</h2><p class="sub">Escolhe o que precisas de recuperar. Os processos mantêm os mesmos passos e validações do site atual.</p>
+    <a href="/recover-username">Recuperar nome de utilizador</a><a class="secondary" href="/recover-password">Recuperar palavra-passe</a>
+    <a class="secondary" href="/">Voltar ao início</a></main></body></html>
+    """
+    return render_template_string(html)
     
 # ================= API GERAR CÓDIGOS =================
 @app.route("/api/generate-password-code", methods=["GET"])
@@ -15238,6 +15265,64 @@ def mobile_me():
     }), 200
 
 
+@app.route("/qr-login/preview/<token>", methods=["GET"])
+def qr_login_preview(token):
+    """Devolve os dados do pedido QR para o leitor autenticado da AERON."""
+    user = mobile_user_atual()
+    if not user:
+        return jsonify(status="error", msg="Inicia sessão na AERON antes de autorizar."), 401
+
+    pedido = QRLoginRequest.query.filter_by(token_hash=gerar_hash_qr(token)).first()
+    if not pedido:
+        return jsonify(status="error", msg="Código QR inválido ou inexistente."), 404
+    pedido = obter_pedido_qr(pedido.id)
+    if not pedido or pedido.status != "pending":
+        return jsonify(status="error", msg="Este pedido QR já não está disponível."), 410
+
+    return jsonify(
+        status="ok",
+        request_id=pedido.id,
+        account={
+            "id": user.id,
+            "username": user.username,
+            "nome": getattr(user, "nome", "") or user.username,
+            "avatar": mobile_url_avatar(user.avatar)
+        },
+        request={"type": "AERON_LOGIN", "expires_at": pedido.expires_at.isoformat() if pedido.expires_at else None}
+    ), 200
+
+
+@app.route("/mobile/privacy/toggle", methods=["POST"])
+def mobile_privacy_toggle():
+    user = mobile_user_atual()
+    if not user:
+        session.clear()
+        return jsonify(status="error", msg="Sessão inválida."), 401
+
+    data = request.get_json(silent=True) or {}
+    privado = data.get("private")
+    if not isinstance(privado, bool):
+        return jsonify(status="error", msg="Estado de privacidade inválido."), 400
+
+    try:
+        # Mantém os campos históricos sincronizados para compatibilidade
+        # com as restantes rotas do AERON.
+        user.perfil_privado = privado
+        user.mostrar_publicamente = not privado
+        user.mostrar_jpublicamente = not privado
+        db.session.commit()
+        return jsonify(
+            status="ok",
+            privacidade="privada" if privado else "publica",
+            private=privado,
+            msg="Conta privada ativada." if privado else "Conta pública ativada."
+        ), 200
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Erro ao alterar privacidade da conta mobile.")
+        return jsonify(status="error", msg="Não foi possível alterar a privacidade."), 500
+
+
 # =====================================================
 # GUARDAR SESSÃO NO TELEMÓVEL
 # =====================================================
@@ -15436,6 +15521,13 @@ def aeron_mobile():
                 font-size: 11px;
             }
 
+            @media(min-width:900px) {
+                .container { max-width: 500px; }
+                .card { padding: 34px 38px; }
+                .logo img { width: 110px; height: 110px; }
+                .logo h1 { font-size: 42px; }
+            }
+
         </style>
 
     </head>
@@ -15491,6 +15583,9 @@ def aeron_mobile():
                 </form>
 
                 <p id="message" class="message"></p>
+                <p style="text-align:center;margin-top:16px;font-size:13px">
+                    <a href="/recuperacao" style="color:#d6b65b;text-decoration:none">Esqueceste-te do username ou da palavra-passe?</a>
+                </p>
 
             </div>
 
@@ -15715,25 +15810,58 @@ def mobile_banner_select():
 
 @app.route("/mobile/avatars/list", methods=["GET"])
 def mobile_avatar_list():
+    """Devolve o catálogo da loja, incluindo avatares ainda não comprados."""
     user = mobile_user_atual()
     if not user:
         return jsonify(status="error", msg="Sessão inválida."), 401
 
     pasta = os.path.join(BASE_DIR, "static", "avatars")
     os.makedirs(pasta, exist_ok=True)
-    permitidas = (".png", ".jpg", ".jpeg", ".webp", ".gif")
+
     try:
-        nomes = sorted(
-            nome for nome in os.listdir(pasta)
-            if os.path.isfile(os.path.join(pasta, nome))
-            and not nome.startswith("mobile_")
-            and os.path.splitext(nome)[1].lower() in permitidas
+        comprados = json.loads(getattr(user, "avatares_comprados", "[]") or "[]")
+        if not isinstance(comprados, list):
+            comprados = []
+    except (TypeError, ValueError):
+        comprados = []
+
+    comprados_normalizados = {
+        os.path.splitext(os.path.basename(str(x)))[0] for x in comprados
+    }
+    atual = os.path.splitext(os.path.basename(str(user.avatar or "")))[0]
+    preco_proxima_compra = 250 if not comprados_normalizados else 500
+    permitidas = (".png", ".jpg", ".jpeg", ".webp", ".gif")
+    avatares = []
+
+    for avatar_id in AVATARES_LOJA:
+        nome_ficheiro = next(
+            (
+                avatar_id + ext for ext in permitidas
+                if os.path.isfile(os.path.join(pasta, avatar_id + ext))
+            ),
+            None
         )
-    except OSError:
-        nomes = []
-    return jsonify(status="ok", avatars=[
-        {"name": nome, "url": "/avatar/" + quote(nome)} for nome in nomes
-    ]), 200
+        if not nome_ficheiro:
+            continue
+
+        owned = avatar_id in comprados_normalizados
+        avatares.append({
+            "id": avatar_id,
+            "name": avatar_id,
+            "url": "/avatar/" + quote(avatar_id),
+            "owned": owned,
+            "available": True,
+            "selected": atual == avatar_id,
+            "price": 0 if owned else preco_proxima_compra
+        })
+
+    return jsonify(
+        status="ok",
+        avatars=avatares,
+        current=user.avatar or "",
+        price=preco_proxima_compra,
+        coins=int(getattr(user, "moedas", 0) or 0)
+    ), 200
 
 
 @app.route("/mobile/avatar/upload", methods=["POST"])
@@ -15792,26 +15920,76 @@ def mobile_avatar_select():
         return jsonify(status="error", msg="Sessão inválida."), 401
 
     data = request.get_json(silent=True) or {}
-    nome = os.path.basename(str(data.get("avatar", "")).strip().replace("\\", "/"))
-    if not nome:
+    avatar_id = os.path.splitext(
+        os.path.basename(str(data.get("avatar", "")).strip().replace(chr(92), "/"))
+    )[0]
+
+    if avatar_id not in AVATARES_LOJA:
         return jsonify(status="error", msg="Avatar inválido."), 400
 
     pasta = os.path.join(BASE_DIR, "static", "avatars")
-    caminho = os.path.join(pasta, nome)
-    if not os.path.isfile(caminho):
-        return jsonify(status="error", msg="Esse avatar já não está disponível."), 404
-
-    if os.path.splitext(nome)[1].lower() not in (".png", ".jpg", ".jpeg", ".webp", ".gif"):
-        return jsonify(status="error", msg="Formato de avatar inválido."), 400
+    permitidas = (".png", ".jpg", ".jpeg", ".webp", ".gif")
+    ficheiro_avatar = next(
+        (
+            avatar_id + ext for ext in permitidas
+            if os.path.isfile(os.path.join(pasta, avatar_id + ext))
+        ),
+        None
+    )
+    if not ficheiro_avatar:
+        return jsonify(status="error", msg="Esse avatar não está disponível."), 404
 
     try:
-        user.avatar = nome
+        comprados = json.loads(getattr(user, "avatares_comprados", "[]") or "[]")
+        if not isinstance(comprados, list):
+            comprados = []
+    except (TypeError, ValueError):
+        comprados = []
+
+    comprados_normalizados = {
+        os.path.splitext(os.path.basename(str(x)))[0] for x in comprados
+    }
+
+    try:
+        if avatar_id not in comprados_normalizados:
+            preco = 250 if not comprados_normalizados else 500
+            moedas = int(getattr(user, "moedas", 0) or 0)
+
+            if moedas < preco:
+                return jsonify(
+                    status="error",
+                    msg=f"Precisas de {preco} moedas para comprar este avatar.",
+                    required=preco,
+                    coins=moedas
+                ), 403
+
+            user.moedas = moedas - preco
+            comprados.append(avatar_id)
+            user.avatares_comprados = json.dumps(comprados)
+            mensagem = "Avatar comprado e equipado com sucesso."
+            estado = "comprado"
+        else:
+            mensagem = "Avatar equipado com sucesso."
+            estado = "equipado"
+
+        user.avatar = avatar_id
         db.session.commit()
-        return jsonify(status="ok", avatar=mobile_url_avatar(user.avatar)), 200
+
+        return jsonify(
+            status="ok",
+            result=estado,
+            avatar=mobile_url_avatar(user.avatar),
+            avatar_id=avatar_id,
+            coins=int(user.moedas or 0),
+            msg=mensagem
+        ), 200
     except Exception:
         db.session.rollback()
-        app.logger.exception("Erro ao selecionar avatar mobile")
-        return jsonify(status="error", msg="Não foi possível alterar o avatar."), 500
+        app.logger.exception("Erro ao comprar/equipar avatar mobile")
+        return jsonify(
+            status="error",
+            msg="Não foi possível comprar ou equipar o avatar."
+        ), 500
 
 
 @app.route("/mobile/notifications", methods=["GET"])
@@ -16694,6 +16872,15 @@ def mobile_ai_chat():
 # HOME MOBILE
 # =====================================================
 
+@app.route("/aeron", methods=["GET"])
+@app.route("/desktop", methods=["GET"])
+def aeron_desktop():
+    # Usa a mesma aplicação e sessão AERON, preparada para ecrã largo.
+    if not mobile_user_atual():
+        return redirect("/mobile")
+    return redirect("/mobile/home?layout=desktop")
+
+
 @app.route("/mobile/home", methods=["GET"])
 def aeron_mobile_home():
 
@@ -17289,13 +17476,20 @@ def aeron_mobile_home():
             }
 
             @media(max-width:380px) {
-                .profile-details {
-                    grid-template-columns: 1fr;
-                }
+                .profile-details { grid-template-columns: 1fr; }
+                .welcome { padding: 14px; }
+            }
 
-                .welcome {
-                    padding: 14px;
-                }
+            /* Layout desktop: mesma identidade AERON, com conteúdo mais largo. */
+            @media(min-width:900px) {
+                body { padding-bottom: 28px; }
+                main { max-width: 1180px; margin: 0 auto; padding: 24px 28px; }
+                header { padding: 0 max(28px, calc((100vw - 1180px)/2)); }
+                .bottom-nav { position: sticky; bottom: auto; max-width: 1180px; margin: 18px auto 0; border: 1px solid #263247; border-radius: 16px; }
+                .bottom-nav button { min-height: 58px; flex-direction: row; font-size: 13px; }
+                .bottom-nav button span { font-size: 19px; }
+                .menu { right: max(24px, calc((100vw - 1180px)/2)); }
+                .create-card, .profile-card, .post { border-radius: 16px; }
             }
 
         </style>
@@ -17331,16 +17525,8 @@ def aeron_mobile_home():
                 🎧 Suporte
             </button>
 
-            <button onclick="abrirMensagens()">
-                💬 Mensagens
-            </button>
-
             <button onclick="abrirAmigos()">
                 👥 Adicionar amigos
-            </button>
-
-            <button onclick="abrirBloqueados()">
-                🚫 Utilizadores bloqueados
             </button>
 
             <button onclick="abrirAeronAI()">
@@ -17441,11 +17627,13 @@ def aeron_mobile_home():
 
                 <div class="create-card">
 
-                    <textarea
-                        id="post-text"
-                        maxlength="500"
-                        placeholder="O que gostarias de partilhar?"
-                    ></textarea>
+                    <div style="display:flex;gap:7px;flex-wrap:wrap;margin-bottom:10px" class="composer-toolbar">
+                        <button type="button" class="publish-button" style="padding:8px 12px" onclick="aplicarFormatacaoPost('bold')"><strong>B</strong></button>
+                        <button type="button" class="publish-button" style="padding:8px 12px" onclick="aplicarFormatacaoPost('italic')"><em>I</em></button>
+                        <button type="button" class="publish-button" style="padding:8px 12px" onclick="aplicarFormatacaoPost('underline')"><u>U</u></button>
+                        <span style="color:#94a3b8;font-size:12px;align-self:center">Seleciona o texto e aplica a formatação.</span>
+                    </div>
+                    <textarea id="post-text" maxlength="500" placeholder="O que gostarias de partilhar?" style="min-height:150px"></textarea>
 
                     <div class="counter">
                         <span id="char-count">0</span>/500
@@ -17453,17 +17641,10 @@ def aeron_mobile_home():
 
                     <div class="create-actions">
 
-                        <label class="image-label" for="post-image">
-                            📷 Adicionar imagem
-                        </label>
-
-                        <input
-                            id="post-image"
-                            type="file"
-                            accept="image/png,image/jpeg,image/webp"
-                            hidden
-                        >
-
+                        <label class="image-label" for="post-image">📷 Adicionar imagens</label>
+                        <input id="post-image" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
+                        <label class="image-label" for="post-files">📎 Anexar ficheiros/documentos</label>
+                        <input id="post-files" type="file" accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip,.rar" multiple hidden>
                         <button
                             class="publish-button"
                             id="publish-button"
@@ -17480,11 +17661,12 @@ def aeron_mobile_home():
 
                         <button class="remove-image"
                                 onclick="removerImagem()">
-                            ✕ Remover imagem
+                            ✕ Remover anexos
                         </button>
 
                     </div>
 
+                    <div id="post-attachments-list" style="color:#94a3b8;font-size:12px;margin-top:10px"></div>
                     <p id="publish-message" class="form-message"></p>
 
                 </div>
@@ -17541,7 +17723,7 @@ def aeron_mobile_home():
                     </div>
 
                     <div id="banner-edit-box" class="post" style="display:none;margin-top:14px">
-                        <h3 style="margin-bottom:8px">Escolher banner</h3>
+                        <h3 style="margin-bottom:8px">Loja de banners</h3>
                         <p style="color:#94a3b8;font-size:12px;margin-bottom:12px">Os banners são desbloqueados com moedas. O primeiro custa 250 moedas e os seguintes 500 moedas.</p>
                         <div id="banner-options" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px"></div>
                         <button class="publish-button" type="button" style="background:#334155;color:white;margin-top:12px" onclick="fecharEditorBanner()">Fechar</button>
@@ -17560,7 +17742,7 @@ def aeron_mobile_home():
                     </div>
 
                     <div id="avatar-edit-box" class="post" style="display:none;margin-top:14px">
-                        <h3 style="margin-bottom:12px">Escolher avatar</h3>
+                        <h3 style="margin-bottom:12px">Loja de avatares</h3>
                         <div id="avatar-options" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:10px"></div>
                         <hr style="border:0;border-top:1px solid #263247;margin:15px 0">
                         <label class="profile-field-label" for="custom-avatar-file">Ou carregar uma imagem personalizada (máx. 5 MB)</label>
@@ -17678,7 +17860,6 @@ def aeron_mobile_home():
                 <div style="display:flex;gap:7px;flex-wrap:wrap;margin-bottom:14px">
                     <button class="publish-button" onclick="carregarMensagens('accepted')">Aceites</button>
                     <button class="publish-button" style="background:#334155;color:white" onclick="carregarMensagens('requests')">Pedidos</button>
-                    <button class="publish-button" style="background:#334155;color:white" onclick="carregarMensagens('blocked')">Bloqueados</button>
                 </div>
                 <div id="messages-list"><div class="empty">A carregar mensagens...</div></div>
                 <div id="message-chat" class="post" style="display:none;margin-top:15px">
@@ -17710,15 +17891,6 @@ def aeron_mobile_home():
                     </div>
                 </div>
                 <div id="friends-results"><div class="empty">Pesquisa pessoas para encontrares amigos.</div></div>
-            </section>
-
-            <!-- BLOQUEADOS -->
-            <section id="blocked-section" class="panel">
-                <div class="section-heading">
-                    <h2 class="section-title">Utilizadores bloqueados</h2>
-                    <p class="section-subtitle">Podes desbloquear uma pessoa a qualquer momento.</p>
-                </div>
-                <div id="blocked-list"><div class="empty">A carregar...</div></div>
             </section>
 
             <!-- AERON AI -->
@@ -17755,7 +17927,17 @@ def aeron_mobile_home():
                     <input id="qr-image-input" type="file" accept="image/*" capture="environment" style="width:100%;margin-top:8px;color:#cbd5e1">
                     <canvas id="qr-canvas" style="display:none"></canvas>
                     <p id="qr-reader-result" style="margin-top:14px;color:#d4af37;overflow-wrap:anywhere"></p>
-                    <button id="qr-open-result" class="publish-button" style="display:none;margin-top:10px" onclick="abrirResultadoQR()">Abrir conteúdo</button>
+                    <div id="qr-request-card" class="post" style="display:none;margin-top:14px;text-align:center">
+                        <div style="color:#d6b65b;font-weight:800;letter-spacing:1px;margin-bottom:12px">PEDIDO DE ACESSO AERON</div>
+                        <img id="qr-request-avatar" src="/static/avatars/default.png" alt="Avatar" style="width:82px;height:82px;border-radius:50%;object-fit:cover;border:2px solid #d6b65b">
+                        <h3 id="qr-request-name" style="margin-top:10px">Utilizador</h3>
+                        <p id="qr-request-username" style="color:#94a3b8;font-size:13px;margin:5px 0 12px"></p>
+                        <p style="color:#cbd5e1;font-size:13px;line-height:1.5">Este código está a pedir autorização para iniciar sessão na tua conta AERON noutro dispositivo.</p>
+                        <div style="display:flex;gap:8px;margin-top:14px">
+                            <button id="qr-approve-button" class="publish-button" style="flex:1" onclick="autorizarPedidoQR()">Autorizar</button>
+                            <button id="qr-reject-button" class="publish-button" style="flex:1;background:#7f1d1d;color:white" onclick="recusarPedidoQR()">Recusar</button>
+                        </div>
+                    </div>
                 </div>
             </section>
 
@@ -17791,9 +17973,8 @@ def aeron_mobile_home():
                         Email principal
                     </div>
 
-                    <div class="detail-value" id="privacy-email">
-                        A carregar...
-                    </div>
+                    <div class="detail-value" id="privacy-email">A carregar...</div>
+                    <button class="publish-button" type="button" style="margin-top:10px" onclick="avisarAlteracaoEmail('principal')">Alterar email principal</button>
 
                     <hr style="border:0;border-top:1px solid #263247;margin:18px 0">
 
@@ -17801,9 +17982,8 @@ def aeron_mobile_home():
                         Email de recuperação
                     </div>
 
-                    <div class="detail-value" id="privacy-recovery">
-                        A carregar...
-                    </div>
+                    <div class="detail-value" id="privacy-recovery">A carregar...</div>
+                    <button class="publish-button" type="button" style="margin-top:10px" onclick="avisarAlteracaoEmail('recuperacao')">Alterar email de recuperação</button>
 
                     <hr style="border:0;border-top:1px solid #263247;margin:18px 0">
 
@@ -17811,9 +17991,9 @@ def aeron_mobile_home():
                         Privacidade da conta
                     </div>
 
-                    <div class="detail-value" id="privacy-status">
-                        A carregar...
-                    </div>
+                    <div class="detail-value" id="privacy-status">A carregar...</div>
+                    <button id="privacy-toggle-button" class="publish-button" type="button" style="margin-top:12px;width:100%" onclick="alternarPrivacidadeConta()">Alterar privacidade</button>
+                    <p style="color:#94a3b8;font-size:12px;line-height:1.5;margin-top:9px">Numa conta privada, os novos seguidores precisam da tua aprovação.</p>
 
                 </div>
 
@@ -17925,30 +18105,24 @@ def aeron_mobile_home():
 
         <nav class="bottom-nav">
 
-            <button id="nav-feed"
-                    class="active"
-                    onclick="mostrarFeed()">
-                <span>⌂</span>
-                Feed
+            <button id="nav-feed" class="active" onclick="mostrarFeed()">
+                <span>⌂</span>Feed
             </button>
 
-            <button id="nav-create"
-                    class="create-nav"
-                    onclick="mostrarCriar()">
-                <span>+</span>
-                Criar
+            <button id="nav-profile" onclick="mostrarPerfil()">
+                <span>◉</span>Perfil
             </button>
 
-            <button id="nav-profile"
-                    onclick="mostrarPerfil()">
-                <span>◉</span>
-                Perfil
+            <button id="nav-create" class="create-nav" onclick="mostrarCriar()">
+                <span>+</span>Criar
             </button>
 
-            <button id="nav-notifications"
-                    onclick="mostrarNotificacoes()">
-                <span>♧</span>
-                Notificações
+            <button id="nav-messages" onclick="abrirMensagens()">
+                <span>✉</span>Mensagens
+            </button>
+
+            <button id="nav-notifications" onclick="mostrarNotificacoes()">
+                <span>♧</span>Notificações
             </button>
 
         </nav>
@@ -18088,7 +18262,6 @@ def aeron_mobile_home():
                     "notifications-section",
                     "messages-section",
                     "friends-section",
-                    "blocked-section",
                     "aeron-ai-section",
                     "qr-reader-section",
                     "public-profile-section",
@@ -18557,6 +18730,19 @@ def aeron_mobile_home():
 
             const postText = document.getElementById("post-text");
             const postImage = document.getElementById("post-image");
+            const postFiles = document.getElementById("post-files");
+            let formatacaoPost = [];
+
+            function aplicarFormatacaoPost(tag) {
+                const inicio = postText.selectionStart;
+                const fim = postText.selectionEnd;
+                if (inicio === fim) { alert("Seleciona primeiro o texto que queres formatar."); postText.focus(); return; }
+                formatacaoPost.push({tag: tag, inicio: inicio, fim: fim});
+                const nomes = {bold:"negrito", italic:"itálico", underline:"sublinhado"};
+                document.getElementById("publish-message").style.color = "#d6b65b";
+                document.getElementById("publish-message").textContent = "Formatação aplicada: " + nomes[tag] + ".";
+                postText.focus();
+            }
 
             postText.addEventListener("input", function() {
 
@@ -18567,54 +18753,44 @@ def aeron_mobile_home():
 
 
             postImage.addEventListener("change", function() {
-
-                const file = this.files[0];
-
-                if (!file) {
-                    removerImagem();
-                    return;
+                const files = Array.from(this.files || []);
+                const permitidos = ["image/png", "image/jpeg", "image/webp"];
+                if (files.length > 10) { alert("Podes anexar no máximo 10 imagens."); this.value = ""; return; }
+                for (const file of files) {
+                    if (!permitidos.includes(file.type)) { alert("Formato de imagem não permitido."); this.value = ""; return; }
+                    if (file.size > 10 * 1024 * 1024) { alert("Cada imagem pode ter no máximo 10 MB."); this.value = ""; return; }
                 }
-
-                const permitidos = [
-                    "image/png",
-                    "image/jpeg",
-                    "image/webp"
-                ];
-
-                if (!permitidos.includes(file.type)) {
-
-                    alert("Formato de imagem não permitido.");
-
-                    removerImagem();
-
-                    return;
-                }
-
-                if (file.size > 10 * 1024 * 1024) {
-
-                    alert("A imagem não pode ultrapassar 10 MB.");
-
-                    removerImagem();
-
-                    return;
-                }
-
                 const preview = document.getElementById("preview-image");
-
-                preview.src = URL.createObjectURL(file);
-
-                document.getElementById("image-preview").style.display = "block";
-
+                if (files.length) {
+                    preview.src = URL.createObjectURL(files[0]);
+                    document.getElementById("image-preview").style.display = "block";
+                } else removerImagem();
+                atualizarListaAnexos();
             });
+
+            postFiles.addEventListener("change", function() {
+                const files = Array.from(this.files || []);
+                if (files.length > 10) { alert("Podes anexar no máximo 10 documentos/ficheiros."); this.value = ""; }
+                atualizarListaAnexos();
+            });
+
+            function atualizarListaAnexos() {
+                const items = [
+                    ...Array.from(postImage.files || []).map(f => "🖼 " + f.name),
+                    ...Array.from(postFiles.files || []).map(f => "📎 " + f.name)
+                ];
+                document.getElementById("post-attachments-list").textContent = items.join(" · ");
+            }
 
 
             function removerImagem() {
 
                 postImage.value = "";
-
+                if (postFiles) postFiles.value = "";
                 document.getElementById("image-preview").style.display = "none";
-
                 document.getElementById("preview-image").src = "";
+                const anexos = document.getElementById("post-attachments-list");
+                if (anexos) anexos.textContent = "";
             }
 
 
@@ -18622,7 +18798,6 @@ def aeron_mobile_home():
 
                 const texto = postText.value.trim();
 
-                const imagem = postImage.files[0];
 
                 const mensagem = document.getElementById("publish-message");
 
@@ -18656,14 +18831,13 @@ def aeron_mobile_home():
 
                     form.append("autor_id", utilizador.id);
                     form.append("texto", texto);
-                    form.append("formatacao", "[]");
+                    form.append("formatacao", JSON.stringify(formatacaoPost));
                     form.append("hashtags", "[]");
                     form.append("links", "[]");
                     form.append("mencoes", "[]");
 
-                    if (imagem) {
-                        form.append("imagem", imagem);
-                    }
+                    Array.from(postImage.files || []).forEach(file => form.append("imagem", file));
+                    Array.from(postFiles.files || []).forEach(file => form.append("ficheiros", file));
 
                     const response = await fetch("/posts", {
                         method: "POST",
@@ -18686,9 +18860,8 @@ def aeron_mobile_home():
                     }
 
                     postText.value = "";
-
+                    formatacaoPost = [];
                     document.getElementById("char-count").textContent = "0";
-
                     removerImagem();
 
                     mensagem.style.color = "#4ade80";
@@ -18959,14 +19132,15 @@ def aeron_mobile_home():
                         card.appendChild(preview);
                         const label = document.createElement("div");
                         label.style.cssText = "font-size:11px;color:#cbd5e1;margin-bottom:7px";
-                        label.textContent = b.selected ? "Em utilização" : (b.owned ? "Desbloqueado" : (b.available ? (d.banners.filter(x=>x.owned).length ? "500 moedas" : "250 moedas") : "Indisponível"));
+                        const precoBanner = b.owned ? 0 : (Number(b.price) || (d.banners.some(x=>x.owned) ? 500 : 250));
+                        label.textContent = b.selected ? "Em utilização" : (b.owned ? "Já comprado" : (b.available ? precoBanner + " moedas" : "Indisponível"));
                         card.appendChild(label);
                         const btn = document.createElement("button");
                         btn.type = "button";
                         btn.className = "publish-button";
                         btn.style.cssText = "width:100%;padding:8px;font-size:11px";
                         btn.disabled = !b.available || b.selected;
-                        btn.textContent = b.selected ? "Aplicado" : (b.owned ? "Aplicar" : "Desbloquear e aplicar");
+                        btn.textContent = b.selected ? "Em utilização" : (b.owned ? "Equipar" : "Comprar por " + precoBanner + " moedas");
                         btn.onclick = () => selecionarBannerMobile(b.id, btn);
                         card.appendChild(btn);
                         area.appendChild(card);
@@ -19020,15 +19194,29 @@ def aeron_mobile_home():
                     if (!r.ok) throw new Error(d.msg || "Erro ao carregar avatares.");
                     box.innerHTML = "";
                     (d.avatars || []).forEach(a => {
-                        const b = document.createElement("button");
-                        b.type = "button";
-                        b.style.cssText = "padding:5px;background:#172033;border:1px solid #334155;border-radius:12px";
+                        const card = document.createElement("div");
+                        card.style.cssText = "padding:9px;background:#080d18;border:1px solid #334155;border-radius:12px;text-align:center;min-width:0";
                         const img = document.createElement("img");
-                        img.src = a.url; img.alt = a.name;
-                        img.style.cssText = "width:58px;height:58px;object-fit:cover;border-radius:50%";
-                        b.appendChild(img);
-                        b.onclick = () => selecionarAvatar(a.name);
-                        box.appendChild(b);
+                        img.src = a.url;
+                        img.alt = a.name || "Avatar AERON";
+                        img.loading = "lazy";
+                        img.style.cssText = "width:66px;height:66px;object-fit:cover;border-radius:50%;border:2px solid #d4af37";
+                        card.appendChild(img);
+
+                        const info = document.createElement("div");
+                        info.style.cssText = "font-size:11px;color:#cbd5e1;margin:8px 0";
+                        info.textContent = a.selected ? "Em utilização" : (a.owned ? "Já comprado" : (Number(a.price || d.price || 250) + " moedas"));
+                        card.appendChild(info);
+
+                        const btn = document.createElement("button");
+                        btn.type = "button";
+                        btn.className = "publish-button";
+                        btn.style.cssText = "width:100%;padding:8px 4px;font-size:11px";
+                        btn.disabled = !!a.selected;
+                        btn.textContent = a.selected ? "Em utilização" : (a.owned ? "Equipar" : "Comprar por " + Number(a.price || d.price || 250) + " moedas");
+                        btn.onclick = () => selecionarAvatar(a.id || a.name, btn);
+                        card.appendChild(btn);
+                        box.appendChild(card);
                     });
                     if (!box.children.length) box.innerHTML = '<div class="empty">Não existem avatares predefinidos.</div>';
                 } catch (e) { box.textContent = e.message || "Erro de ligação."; }
@@ -19038,7 +19226,8 @@ def aeron_mobile_home():
                 document.getElementById("avatar-edit-box").style.display = "none";
             }
 
-            async function selecionarAvatar(nome) {
+            async function selecionarAvatar(nome, botao) {
+                if (botao) botao.disabled = true;
                 try {
                     const r = await fetch("/mobile/avatar/select", {
                         method:"POST", credentials:"same-origin",
@@ -19046,11 +19235,27 @@ def aeron_mobile_home():
                         body:JSON.stringify({avatar:nome})
                     });
                     const d = await r.json();
-                    if (!r.ok || d.status !== "ok") { alert(d.msg || "Não foi possível selecionar o avatar."); return; }
+                    if (!r.ok || d.status !== "ok") {
+                        alert(d.msg || "Não foi possível comprar/equipar o avatar.");
+                        return;
+                    }
+
                     utilizador.avatar = d.avatar;
-                    fecharEditorAvatar();
+                    utilizador.moedas = d.coins;
+
+                    const coins = document.getElementById("profile-coins");
+                    if (coins) coins.textContent = "🪙 " + d.coins;
+                    const welcomeCoins = document.getElementById("welcome-coins");
+                    if (welcomeCoins) welcomeCoins.textContent = "🪙 " + d.coins + " moedas";
+
                     await carregarPerfil();
-                } catch (e) { alert("Erro de ligação ao servidor."); }
+                    await abrirEditorAvatar();
+                    alert(d.msg || "Avatar atualizado.");
+                } catch (e) {
+                    alert("Erro de ligação ao servidor.");
+                } finally {
+                    if (botao) botao.disabled = false;
+                }
             }
 
             async function carregarAvatarPersonalizado() {
@@ -19081,7 +19286,7 @@ def aeron_mobile_home():
             async function abrirMensagens() {
                 esconderPaineis();
                 document.getElementById("messages-section").style.display = "block";
-                atualizarNavegacao("");
+                atualizarNavegacao("messages");
                 await carregarMensagens("accepted");
                 window.scrollTo({top:0, behavior:"smooth"});
             }
@@ -19090,20 +19295,6 @@ def aeron_mobile_home():
                 const lista = document.getElementById("messages-list");
                 document.getElementById("message-chat").style.display = "none";
                 lista.innerHTML = '<div class="empty">A carregar...</div>';
-                if (tipo === "blocked") {
-                    try {
-                        const r = await fetch("/mobile/messages/blocked", {credentials:"same-origin"});
-                        const d = await r.json();
-                        if (!r.ok) throw new Error(d.msg || "Não foi possível carregar bloqueados.");
-                        lista.innerHTML = "";
-                        (d.users || []).forEach(p => {
-                            const card = criarCartaoPessoa(p, "Desbloquear", () => desbloquearPessoa(p.id));
-                            lista.appendChild(card);
-                        });
-                        if (!lista.children.length) lista.innerHTML = '<div class="empty">Não tens utilizadores bloqueados.</div>';
-                    } catch (e) { lista.textContent = e.message || "Erro de ligação."; }
-                    return;
-                }
                 try {
                     const r = await fetch("/messages/inbox/" + encodeURIComponent(utilizador.id), {credentials:"same-origin", cache:"no-store"});
                     const d = await r.json();
@@ -19405,6 +19596,81 @@ def aeron_mobile_home():
                 document.getElementById("ai-question").focus();
             }
 
+            if (!document.getElementById("aeron-ai-markdown-style")) {
+                const markdownStyle = document.createElement("style");
+                markdownStyle.id = "aeron-ai-markdown-style";
+                markdownStyle.textContent = `
+                    .aeron-ai-formatted p { margin: 0 0 9px; }
+                    .aeron-ai-formatted p:last-child { margin-bottom: 0; }
+                    .aeron-ai-formatted strong { font-weight: 800; color: #ffffff; }
+                    .aeron-ai-formatted em { font-style: italic; }
+                    .aeron-ai-formatted h1,.aeron-ai-formatted h2,.aeron-ai-formatted h3 { margin: 12px 0 7px; color: #f5c542; line-height: 1.3; }
+                    .aeron-ai-formatted ul { margin: 7px 0 10px 20px; padding: 0; }
+                    .aeron-ai-formatted li { margin: 4px 0; }
+                    .aeron-ai-formatted code { background: #0b1220; padding: 2px 5px; border-radius: 4px; }
+                `;
+                document.head.appendChild(markdownStyle);
+            }
+
+            function renderAeronMarkdown(conteudo) {
+                const escapar = valor => String(valor)
+                    .replace(/&/g, "&amp;")
+                    .replace(/</g, "&lt;")
+                    .replace(/>/g, "&gt;")
+                    .replace(/"/g, "&quot;")
+                    .replace(/'/g, "&#39;");
+
+                const linhas = escapar(conteudo || "").replace(/\\r/g, "").split("\\n");
+                const saida = [];
+                let listaAberta = false;
+
+                const fecharLista = () => {
+                    if (listaAberta) {
+                        saida.push("</ul>");
+                        listaAberta = false;
+                    }
+                };
+
+                const inline = texto => texto
+                    .replace(/`([^`]+)`/g, "<code>$1</code>")
+                    .replace(/\\*\\*(.+?)\\*\\*/g, "<strong>$1</strong>")
+                    .replace(/__(.+?)__/g, "<strong>$1</strong>")
+                    .replace(/\\*(?!\\s)(.+?)(?<!\\s)\\*/g, "<em>$1</em>")
+                    .replace(/_(?!\\s)(.+?)(?<!\\s)_/g, "<em>$1</em>");
+
+                for (const linhaOriginal of linhas) {
+                    const linha = linhaOriginal.trim();
+                    if (!linha) {
+                        fecharLista();
+                        continue;
+                    }
+
+                    const titulo = linha.match(/^(#{1,3})\\s+(.+)$/);
+                    if (titulo) {
+                        fecharLista();
+                        const nivel = titulo[1].length;
+                        saida.push("<h" + nivel + ">" + inline(titulo[2]) + "</h" + nivel + ">");
+                        continue;
+                    }
+
+                    const item = linha.match(/^(?:[-*•])\\s+(.+)$/);
+                    if (item) {
+                        if (!listaAberta) {
+                            saida.push("<ul>");
+                            listaAberta = true;
+                        }
+                        saida.push("<li>" + inline(item[1]) + "</li>");
+                        continue;
+                    }
+
+                    fecharLista();
+                    saida.push("<p>" + inline(linha) + "</p>");
+                }
+
+                fecharLista();
+                return saida.join("");
+            }
+
             document.getElementById("ai-chat-form").addEventListener("submit", async function(e) {
                 e.preventDefault();
                 const input = document.getElementById("ai-question");
@@ -19422,7 +19688,10 @@ def aeron_mobile_home():
                     aiHistory.push({role:"user",content:question},{role:"assistant",content:answer});
                     const answerBox = document.createElement("div"); answerBox.className = "post"; answerBox.style.borderColor = "#426b94";
                     const label = document.createElement("strong"); label.textContent = "AERON AI";
-                    const text = document.createElement("p"); text.style.cssText = "white-space:pre-wrap;line-height:1.65;margin-top:8px"; text.textContent = answer;
+                    const text = document.createElement("div");
+                    text.className = "aeron-ai-formatted";
+                    text.style.cssText = "line-height:1.7;margin-top:8px;overflow-wrap:anywhere";
+                    text.innerHTML = renderAeronMarkdown(answer);
                     answerBox.append(label,text); box.appendChild(answerBox); box.scrollTop = box.scrollHeight; status.textContent = "";
                 } catch (err) { status.textContent = "Erro de ligação à AERON AI."; }
             });
@@ -19497,15 +19766,57 @@ def aeron_mobile_home():
                 if (video) { video.pause(); video.srcObject = null; video.style.display = "none"; }
             }
 
-            function mostrarResultadoQR(valor) {
-                qrLastValue = String(valor || "");
-                document.getElementById("qr-reader-result").textContent = "Código lido: " + qrLastValue;
-                document.getElementById("qr-open-result").style.display = /^https?:\\/\\//i.test(qrLastValue) ? "inline-block" : "none";
+            let qrTokenAtual = null;
+
+            async function mostrarResultadoQR(valor) {
+                qrLastValue = String(valor || "").trim();
+                qrTokenAtual = null;
+                const result = document.getElementById("qr-reader-result");
+                const card = document.getElementById("qr-request-card");
+                card.style.display = "none";
+                let parsed;
+                try { parsed = new URL(qrLastValue, window.location.origin); }
+                catch (_) { result.textContent = "Código QR inválido."; return; }
+                const match = parsed.pathname.match(/^\\/qr-login\\/authorize\\/([A-Za-z0-9._~-]+)\\/?$/);
+                if (!match || parsed.hostname !== window.location.hostname) {
+                    result.textContent = "Este código QR não pertence a um pedido de acesso AERON.";
+                    return;
+                }
+                qrTokenAtual = match[1];
+                result.textContent = "A validar pedido de acesso AERON...";
+                try {
+                    const r = await fetch("/qr-login/preview/" + encodeURIComponent(qrTokenAtual), {credentials:"same-origin",cache:"no-store"});
+                    const d = await r.json();
+                    if (!r.ok || d.status !== "ok") throw new Error(d.msg || "Pedido QR indisponível.");
+                    document.getElementById("qr-request-name").textContent = d.account.nome || d.account.username;
+                    document.getElementById("qr-request-username").textContent = "@" + d.account.username + " · ID " + d.account.id;
+                    aplicarAvatar(document.getElementById("qr-request-avatar"), d.account.avatar);
+                    card.style.display = "block";
+                    result.textContent = "Pedido válido. Confirma se reconheces a tua conta antes de autorizar.";
+                } catch (e) {
+                    qrTokenAtual = null;
+                    result.textContent = e.message || "Não foi possível validar o pedido QR.";
+                }
             }
 
-            function abrirResultadoQR() {
-                if (/^https?:\\/\\//i.test(qrLastValue)) window.open(qrLastValue,"_blank","noopener,noreferrer");
+            async function responderPedidoQR(acao) {
+                if (!qrTokenAtual) return;
+                const endpoint = acao === "approve" ? "/qr-login/approve-web" : "/qr-login/reject-web";
+                const buttons = [document.getElementById("qr-approve-button"), document.getElementById("qr-reject-button")];
+                buttons.forEach(b => b.disabled = true);
+                try {
+                    const r = await fetch(endpoint, {method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({qr_token:qrTokenAtual})});
+                    const d = await r.json();
+                    if (!r.ok || d.status !== "ok") throw new Error(d.msg || "Não foi possível atualizar o pedido.");
+                    document.getElementById("qr-request-card").style.display = "none";
+                    document.getElementById("qr-reader-result").textContent = acao === "approve" ? "✓ Pedido autorizado. O dispositivo pode agora iniciar sessão." : "Pedido recusado. O dispositivo não terá acesso à tua conta.";
+                    qrTokenAtual = null;
+                } catch (e) {
+                    document.getElementById("qr-reader-result").textContent = e.message || "Erro de ligação.";
+                } finally { buttons.forEach(b => b.disabled = false); }
             }
+            function autorizarPedidoQR() { return responderPedidoQR("approve"); }
+            function recusarPedidoQR() { return responderPedidoQR("reject"); }
 
             document.getElementById("qr-image-input").addEventListener("change", async function() {
                 const file = this.files && this.files[0]; if (!file) return;
@@ -19566,8 +19877,44 @@ def aeron_mobile_home():
                     utilizador.privacidade === "privada"
                     ? "🔒 Conta privada"
                     : "🌐 Conta pública";
+                document.getElementById("privacy-toggle-button").textContent =
+                    utilizador.privacidade === "privada"
+                    ? "Tornar conta pública"
+                    : "Tornar conta privada";
 
                 window.scrollTo({top: 0, behavior: "smooth"});
+            }
+
+
+            function avisarAlteracaoEmail(tipo) {
+                const campo = tipo === "principal" ? "email principal" : "email de recuperação";
+                alert("Por segurança, cada utilizador deve alterar o " + campo + " diretamente na aplicação AERON. Esta alteração não pode ser feita pela versão web/mobile.");
+            }
+
+            async function alternarPrivacidadeConta() {
+                if (!utilizador) return;
+                const atualPrivada = utilizador.privacidade === "privada";
+                const novaPrivada = !atualPrivada;
+                const pergunta = novaPrivada
+                    ? "Queres tornar a tua conta privada? Os novos seguidores terão de ser aprovados."
+                    : "Queres tornar a tua conta pública? O teu perfil poderá ser visto publicamente.";
+                if (!confirm(pergunta)) return;
+                const btn = document.getElementById("privacy-toggle-button");
+                btn.disabled = true;
+                try {
+                    const r = await fetch("/mobile/privacy/toggle", {
+                        method: "POST", credentials: "same-origin",
+                        headers: {"Content-Type":"application/json"},
+                        body: JSON.stringify({private: novaPrivada})
+                    });
+                    const d = await r.json();
+                    if (!r.ok || d.status !== "ok") throw new Error(d.msg || "Não foi possível alterar a privacidade.");
+                    utilizador.privacidade = d.privacidade;
+                    document.getElementById("privacy-status").textContent = novaPrivada ? "🔒 Conta privada" : "🌐 Conta pública";
+                    btn.textContent = novaPrivada ? "Tornar conta pública" : "Tornar conta privada";
+                    alert(d.msg || "Privacidade atualizada.");
+                } catch (e) { alert(e.message || "Erro de ligação."); }
+                finally { btn.disabled = false; }
             }
 
 
@@ -20226,24 +20573,15 @@ def mobile_sessions_revoke(sessao_id):
     methods=["POST"]
 )
 def mobile_delete_post(post_id):
-
     user = mobile_user_atual()
 
     if not user:
         session.clear()
+        return jsonify(status="error", msg="Sessão inválida."), 401
 
-        return jsonify(
-            status="error",
-            msg="Sessão inválida."
-        ), 401
-
-    post = Post.query.get(post_id)
-
+    post = db.session.get(Post, post_id)
     if not post:
-        return jsonify(
-            status="error",
-            msg="Publicação não encontrada."
-        ), 404
+        return jsonify(status="error", msg="Publicação não encontrada."), 404
 
     if str(post.autor_id) != str(user.id):
         return jsonify(
@@ -20251,46 +20589,15 @@ def mobile_delete_post(post_id):
             msg="Não tens permissão para apagar esta publicação."
         ), 403
 
-    real_id = post.original_post_id or post.id
-
     try:
-
-        Post.query.filter_by(
-            original_post_id=real_id
-        ).delete(synchronize_session=False)
-
-        Like.query.filter_by(
-            post_id=real_id
-        ).delete(synchronize_session=False)
-
-        Comment.query.filter_by(
-            post_id=real_id
-        ).delete(synchronize_session=False)
-
-        Notification.query.filter(
-            db.or_(
-                Notification.post_id == real_id,
-                Notification.post_id == post_id
-            )
-        ).delete(synchronize_session=False)
-
-        db.session.delete(post)
-
-        db.session.commit()
-
-        return jsonify(
-            status="ok",
-            msg="Publicação apagada."
-        ), 200
+        # Usa a rotina partilhada com o site web. Elimina primeiro todos
+        # os registos dependentes, incluindo post_images, antes do post.
+        _apagar_publicacao_completa(post, user.id)
+        return jsonify(status="ok", msg="Publicação apagada."), 200
 
     except Exception:
-
         db.session.rollback()
-
-        app.logger.exception(
-            "Erro ao apagar publicação mobile."
-        )
-
+        app.logger.exception("Erro ao apagar publicação mobile.")
         return jsonify(
             status="error",
             msg="Não foi possível apagar a publicação."
