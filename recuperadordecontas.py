@@ -17025,20 +17025,37 @@ def aeron_desktop():
         login_html = login_html.replace('Queres guardar a tua conta neste telemóvel?', 'Pretende guardar a sua conta neste PC?')
         login_html = login_html.replace('Podes abrir a AERON Web neste telemóvel.', 'Podes abrir a AERON no seu PC.')
         desktop_shell_css = """
-        body{min-height:100vh;background:radial-gradient(circle at 78% 30%,#273b60 0,#111c30 36%,#080d18 76%) !important}
-        .desktop-topnav{position:relative;z-index:5;display:flex;justify-content:flex-end;gap:24px;flex-wrap:wrap;padding:22px max(5vw,28px);background:rgba(8,13,24,.55);border-bottom:1px solid #ffffff16}
-        .desktop-topnav a{color:#e8d9a5;text-decoration:none;font-size:13px;font-weight:700;letter-spacing:.2px}
+        body{min-height:100vh!important;overflow-x:hidden;background:
+          radial-gradient(ellipse at 78% 45%,rgba(38,61,99,.78) 0%,rgba(14,25,44,.78) 38%,#080d18 78%) !important}
+        .desktop-topnav{position:fixed;top:0;right:4.5vw;z-index:1000;display:flex;align-items:center;justify-content:flex-end;gap:22px;padding:22px 0;background:transparent;border:0}
+        .desktop-topnav a{color:#e8d9a5;text-decoration:none;font-size:12px;font-weight:800;letter-spacing:.25px;transition:color .2s}
         .desktop-topnav a:hover{color:#fff}
-        body>.container{margin:5vh 0 5vh 6vw !important;width:min(460px,40vw) !important;max-width:460px !important;position:relative;z-index:2;background:rgba(13,22,38,.96)!important;border:1px solid #ffffff20!important;box-shadow:0 28px 90px #0008!important}
-        .desktop-showcase{position:absolute;top:50%;right:7vw;transform:translateY(-46%);width:min(43vw,620px);min-height:520px;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:45px;border:1px solid #ffffff25;border-radius:32px;background:linear-gradient(145deg,rgba(214,182,91,.18),rgba(25,43,72,.72) 48%,rgba(9,15,27,.88));box-shadow:0 35px 100px #0007}
-        .desktop-showcase img{width:150px;height:150px;object-fit:contain;filter:drop-shadow(0 15px 25px #0008);margin-bottom:20px}
-        .desktop-showcase h1{font-size:clamp(34px,4vw,58px);letter-spacing:7px;color:#e3c66e;margin:8px 0}
-        .desktop-showcase p{max-width:430px;color:#c5d0df;line-height:1.8;font-size:15px}
+        body>.container{margin:0!important;position:absolute!important;left:7vw!important;top:50%!important;transform:translateY(-46%)!important;width:min(440px,38vw)!important;max-width:440px!important;z-index:3;background:rgba(13,22,38,.97)!important;border:1px solid #ffffff20!important;border-radius:25px!important;box-shadow:0 28px 90px #0009!important}
+        body>.container>.logo{display:none!important}
+        body>.container .card{margin:0!important}
+        .desktop-showcase{position:fixed;top:52%;left:54%;right:6vw;transform:translateY(-46%);width:auto;min-height:500px;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:50px 42px;border:1px solid #ffffff25;border-radius:34px;background:linear-gradient(145deg,rgba(214,182,91,.16),rgba(25,43,72,.72) 48%,rgba(9,15,27,.91));box-shadow:0 35px 100px #0007}
+        .desktop-showcase img{width:164px;height:164px;object-fit:contain;filter:drop-shadow(0 15px 25px #0008);margin-bottom:14px}
+        .desktop-showcase h1{font-size:clamp(42px,5vw,68px);letter-spacing:9px;color:#e3c66e;margin:8px 0 2px}
+        .desktop-showcase .brand-subtitle{font-size:clamp(16px,1.8vw,22px);font-weight:800;letter-spacing:5px;color:#f4f6fb;margin:0 0 18px}
+        .desktop-showcase p{max-width:470px;color:#c5d0df;line-height:1.85;font-size:14px}
         .desktop-showcase .eyebrow{color:#d6b65b;font-size:11px;letter-spacing:4px;font-weight:800}
         .desktop-showcase .showcase-pills{display:flex;gap:9px;flex-wrap:wrap;justify-content:center;margin-top:24px}
         .desktop-showcase .showcase-pills span{padding:9px 13px;border:1px solid #ffffff22;border-radius:30px;color:#dce5f2;font-size:11px}
+        .desktop-showcase .creator-credit{margin-top:28px;color:#e5c76b;font-size:13px;font-weight:700;letter-spacing:.5px}
+        .desktop-showcase .project-credit{margin-top:8px;color:#9eacc0;font-size:11px;letter-spacing:1.4px;text-transform:uppercase}
         .desktop-download{display:none!important}
-        @media(max-width:1050px){body>.container{margin:24px auto!important;width:min(92vw,460px)!important}.desktop-showcase{display:none}.desktop-topnav{justify-content:center}}
+        @media(max-width:1050px){
+          body{overflow-y:auto!important}
+          body>.container{position:relative!important;left:auto!important;top:auto!important;transform:none!important;margin:100px auto 30px!important;width:min(92vw,460px)!important}
+          .desktop-showcase{display:none!important}
+          .desktop-topnav{position:absolute;top:12px;left:4vw;right:4vw;justify-content:center;gap:12px;flex-wrap:wrap}
+          .desktop-topnav a{font-size:11px}
+        }
+        @media(min-width:1051px) and (max-height:700px){
+          body>.container{top:54%!important}
+          .desktop-showcase{top:55%;min-height:420px;padding:30px}
+          .desktop-showcase img{width:125px;height:125px}
+        }
         .field-label-row{display:flex;align-items:center;justify-content:space-between;margin:12px 0 6px;color:#cbd5e1;font-size:12px;font-weight:700}
         .rule-toggle{width:auto;margin:0;padding:6px 10px;border:1px solid #b99a45;border-radius:8px;background:#1d2b42;color:#e7ca70;font-size:11px}
         .rule-details{padding:12px 14px;margin:6px 0 12px;border:1px solid #334155;border-radius:10px;background:#0b1423;color:#b9c5d6;font-size:12px;line-height:1.7}
@@ -17053,31 +17070,19 @@ def aeron_desktop():
         </nav>"""
         desktop_showcase = """<aside class="desktop-showcase">
           <img src="/static/LOGO/AERON.png" alt="Logótipo AERON" onerror="this.style.display='none'">
-          <div class="eyebrow">MASTERING PERFORMANCE</div><h1>AERON</h1>
-          <p>Uma comunidade feita para ligar pessoas, tecnologia e paixão automóvel. Entra na tua conta ou cria o teu perfil para começares a explorar.</p>
-          <div class="showcase-pills"><span>Comunidade</span><span>Perfil pessoal</span><span>Experiência digital</span></div>
+          <div class="eyebrow">MASTERING PERFORMANCE</div>
+          <h1>AERON</h1>
+          <div class="brand-subtitle">AERON PERFORMANCE</div>
+          <p>Uma plataforma digital criada para unir comunidade, inovação e paixão automóvel. Descobre uma experiência pensada ao detalhe, acompanha a comunidade e faz parte da evolução AERON.</p>
+          <div class="showcase-pills"><span>Comunidade</span><span>Performance</span><span>Inovação digital</span></div>
+          <div class="creator-credit">Criado por Rúben Cordeiro</div>
+          <div class="project-credit">Prova de Aptidão Profissional</div>
         </aside>"""
         login_html = login_html.replace('</style>', desktop_shell_css + '</style>', 1)
         login_html = login_html.replace('<body>', '<body>' + desktop_nav, 1)
         login_html = login_html.replace('</main>', '</main>' + desktop_showcase, 1)
         login_html = login_html.replace('</style>', '#recovery-link{display:block !important;} </style>', 1)
 
-        download_url = (os.environ.get("AERON_WINDOWS_DOWNLOAD_URL") or "").strip()
-        if download_url.startswith(("https://", "http://")):
-            download_button = '<a class="download-button" href="' + escape(download_url) + '" target="_blank" rel="noopener" download>↓ AERON</a>'
-        else:
-            download_button = '<button class="download-button" type="button" disabled>↓ AERON</button><small>Download para Windows disponível em breve.</small>'
-
-        promo = """
-        <section class="desktop-download" style="margin:22px auto 0;max-width:500px;background:#111827;border:1px solid #334155;border-radius:18px;padding:22px;text-align:center;color:#e2e8f0">
-            <h2 style="color:#d6b65b;margin-bottom:10px">Baixar AERON</h2>
-            <p style="color:#94a3b8;font-size:13px;line-height:1.6;margin-bottom:14px">Descobre a experiência AERON também no computador: uma aplicação dedicada para acompanhar a comunidade, o teu perfil e as funcionalidades da plataforma. Disponível exclusivamente para Windows.</p>
-            __DOWNLOAD_BUTTON__
-            <p style="margin-top:14px"><a href="https://aeron7.webnode.pt/" target="_blank" rel="noopener" style="color:#d6b65b;text-decoration:none">Visitar site AERON ↗</a></p>
-        </section>
-        <style>.download-button{display:inline-flex;align-items:center;justify-content:center;padding:13px 22px;border:0;border-radius:11px;background:#d6b65b;color:#080d18;font-weight:900;text-decoration:none;cursor:pointer}.download-button:disabled{opacity:.55;cursor:not-allowed}</style>
-        """.replace("__DOWNLOAD_BUTTON__", download_button)
-        login_html = login_html.replace('</main>', promo + '</main>', 1)
         response = app.make_response(login_html)
         response.headers["Cache-Control"] = "no-store, private"
         response.headers["X-AERON-Experience"] = "desktop-login"
@@ -17129,7 +17134,7 @@ def aeron_desktop_download():
 
 @app.route("/desktop/info")
 def aeron_desktop_info():
-    conteudo = """<h2>Conhece a AERON</h2><p>A AERON é uma plataforma digital com uma comunidade, perfis pessoais e ferramentas para aproximar utilizadores em torno da paixão automóvel e da tecnologia.</p><h2>Experiência AERON</h2><p>Cria a tua conta, personaliza o teu perfil, acompanha publicações e descobre as funcionalidades disponíveis na plataforma.</p><h2>Site oficial</h2><p>Consulta o espaço informativo e os canais oficiais da AERON.</p><div class="actions"><a class="btn" href="https://aeron7.webnode.pt/" target="_blank" rel="noopener">Visitar Site AERON ↗</a></div>"""
+    conteudo = """<h2>Conhece a AERON</h2><p>A AERON é uma plataforma digital com uma comunidade, perfis pessoais e ferramentas para aproximar utilizadores em torno da paixão automóvel e da tecnologia.</p><h2>Mais informações</h2><p>Consulta os documentos, as condições de utilização e as opções oficiais da plataforma.</p><div class="actions"><a class="btn secondary" href="/desktop/terms">Termos e Regras</a><a class="btn secondary" href="/desktop/ai-terms">Regras e Termos AI</a><a class="btn secondary" href="/desktop/download">Download AERON</a></div><h2>Experiência AERON</h2><p>Cria a tua conta, personaliza o teu perfil, acompanha publicações e descobre as funcionalidades disponíveis na plataforma.</p><h2>Site oficial</h2><p>Consulta o espaço informativo e os canais oficiais da AERON.</p><div class="actions"><a class="btn" href="https://aeron7.webnode.pt/" target="_blank" rel="noopener">Visitar Site AERON ↗</a></div>"""
     return aeron_info_page("Site Informativo", "Informação sobre a plataforma e os seus canais oficiais.", conteudo, "/desktop/info")
 
 
@@ -20624,39 +20629,23 @@ def aeron_desktop_home():
     html = html.replace("'/suporte/new?user_id=' + encodeURIComponent(utilizador.id)", "'/suporte/new'")
     html = html.replace('<title>AERON | Mobile</title>', '<title>AERON | Site oficial</title>')
     html = html.replace('window.location.replace("/mobile");', 'window.location.replace("/desktop");')
-    download_url = (os.environ.get("AERON_WINDOWS_DOWNLOAD_URL") or "").strip()
-    if download_url.startswith(("https://", "http://")):
-        home_download = '<a href="' + escape(download_url) + '" target="_blank" rel="noopener" download>↓ AERON</a>'
-    else:
-        home_download = '<span class="download-disabled">↓ AERON · Em breve para Windows</span>'
-
-    desktop_panel = """
-    <aside class="aeron-desktop-actions" aria-label="AERON para computador">
-        <div><strong>Baixar AERON</strong><small>Aplicação exclusiva para Windows</small></div>
-        __HOME_DOWNLOAD__
-        <a class="official" href="https://aeron7.webnode.pt/" target="_blank" rel="noopener">Site AERON ↗</a>
-    </aside>
-    <style>
-      .aeron-desktop-actions{position:fixed;left:18px;bottom:18px;z-index:9998;display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:#111827;border:1px solid #334155;border-radius:15px;padding:12px 14px;box-shadow:0 12px 35px #0009;color:#f8fafc;font-family:Arial,sans-serif}
-      .aeron-desktop-actions strong,.aeron-desktop-actions small{display:block}
-      .aeron-desktop-actions small{font-size:11px;color:#94a3b8;margin-top:3px}
-      .aeron-desktop-actions a,.aeron-desktop-actions .download-disabled{display:inline-flex;padding:10px 13px;border-radius:9px;background:#d6b65b;color:#080d18;font-weight:800;text-decoration:none;font-size:12px}
-      .aeron-desktop-actions .official{background:#273449;color:#e2e8f0}
-      @media(max-width:700px){.aeron-desktop-actions{left:10px;right:10px;bottom:10px;justify-content:center}}
-    </style>
-    """.replace("__HOME_DOWNLOAD__", home_download)
     html = html.replace('Queres guardar a tua conta neste telemóvel?', 'Pretende guardar a sua conta neste PC?')
     html = html.replace('Podes abrir a AERON Web neste telemóvel.', 'Podes abrir a AERON no seu PC.')
     desktop_menu_links = """
-    <div class="aeron-desktop-menu-links">
-      <button onclick="abrirLink('/desktop/terms')">📄 Termos e Regras</button>
-      <button onclick="abrirLink('/desktop/ai-terms')">✦ Regras e Termos AI</button>
-      <button onclick="abrirLink('/desktop/download')">↓ Download AERON</button>
-      <button onclick="abrirLink('/desktop/info')">🌐 Site Informativo</button>
+    <div class="aeron-desktop-more-info">
+      <button type="button" onclick="window.location.href='/desktop/info'">Mais informações</button>
     </div>
-    <style>.aeron-desktop-menu-links{display:grid;gap:3px;padding:5px 0;border-bottom:1px solid #334155;margin-bottom:5px}.aeron-desktop-menu-links button{width:100%;background:transparent;color:#e2e8f0;text-align:left;padding:12px;border:0;border-radius:9px;cursor:pointer;font-size:13px}.aeron-desktop-menu-links button:hover{background:#263449}</style>
+    <style>
+      .aeron-desktop-more-info{border-top:1px solid #334155;margin-top:8px;padding-top:8px}
+      .aeron-desktop-more-info button{width:100%;background:#263449;color:#f2d77e;text-align:left;padding:12px 14px;border:0;border-radius:9px;cursor:pointer;font-size:13px;font-weight:800}
+      .aeron-desktop-more-info button:hover{background:#344967}
+    </style>
     """
-    html = html.replace('<div class="menu" id="menu">', '<div class="menu" id="menu">' + desktop_menu_links, 1)
+    # A opção única fica no fim do menu, depois das ações normais já existentes.
+    html = html.replace('</div>\n', '</div>\n', 1)
+    menu_close = html.find('</div>', html.find('<div class="menu" id="menu">'))
+    if menu_close != -1:
+        html = html[:menu_close] + desktop_menu_links + html[menu_close:]
 
     html = html.replace('</body>', '''<style>
       /* O computador conserva o sistema visual AERON, com área de trabalho larga. */
