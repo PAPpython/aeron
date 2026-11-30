@@ -15977,86 +15977,281 @@ def mobile_messages_unblock(other_id):
         return jsonify(status="error", msg="Não foi possível desbloquear."), 500
 
 
+
 @app.route("/mobile/ai/chat", methods=["POST"])
 def mobile_ai_chat():
+
     user = mobile_user_atual()
+
     if not user:
-        return jsonify(status="error", msg="Inicia sessão para utilizar a AERON AI."), 401
+        return jsonify(
+            status="error",
+            msg="Inicia sessão para utilizar a AERON AI."
+        ), 401
+
     if getattr(user, "ia_banido", False):
-        return jsonify(status="error", msg="A tua utilização da AERON AI foi bloqueada."), 403
+        return jsonify(
+            status="error",
+            msg="A tua utilização da AERON AI foi bloqueada."
+        ), 403
+
     suspenso_ate = getattr(user, "ia_suspenso_ate", None)
+
     if suspenso_ate and suspenso_ate > datetime.utcnow():
-        segundos = int((suspenso_ate - datetime.utcnow()).total_seconds())
-        return jsonify(status="error", msg="A AERON AI está suspensa na tua conta.", remaining=segundos), 403
+        segundos = int(
+            (suspenso_ate - datetime.utcnow()).total_seconds()
+        )
+
+        return jsonify(
+            status="error",
+            msg="A AERON AI está suspensa na tua conta.",
+            remaining=segundos
+        ), 403
 
     data = request.get_json(silent=True) or {}
-    pergunta = data.get("question", "")
-    if not isinstance(pergunta, str) or not pergunta.strip():
-        return jsonify(status="error", msg="Escreve uma pergunta."), 400
-    pergunta = pergunta.strip()
-    if len(pergunta) > 4000:
-        return jsonify(status="error", msg="A pergunta é demasiado longa (máximo 4000 caracteres)."), 413
 
-    # GROQ_API_KEY é o nome correto. Mantém-se também compatibilidade
-    # com GROP_API_KEY caso essa tenha sido a variável criada no Render.
+    pergunta = data.get("question", "")
+
+    if not isinstance(pergunta, str) or not pergunta.strip():
+        return jsonify(
+            status="error",
+            msg="Escreve uma pergunta."
+        ), 400
+
+    pergunta = pergunta.strip()
+
+    if len(pergunta) > 4000:
+        return jsonify(
+            status="error",
+            msg="A pergunta é demasiado longa (máximo 4000 caracteres)."
+        ), 413
+
+    # ==========================================
+    # CONFIGURAÇÃO GROQ
+    # ==========================================
+
     api_key = (
         os.environ.get("GROQ_API_KEY")
         or os.environ.get("GROP_API_KEY")
     )
-    if not api_key:
+
+    if not api_key or not api_key.strip():
         return jsonify(
             status="error",
             msg="A AERON AI ainda não está configurada no servidor. Adiciona GROQ_API_KEY nas Environment Variables do Render."
         ), 503
 
-    historico = data.get("history", [])
+    api_key = api_key.strip()
+
+    endpoint = os.environ.get(
+        "GROQ_API_URL",
+        "https://api.groq.com/openai/v1/chat/completions"
+    ).strip()
+
+    modelo = os.environ.get(
+        "GROQ_MODEL",
+        "openai/gpt-oss-120b"
+    ).strip()
+
+    # ==========================================
+    # HISTÓRICO E MENSAGENS
+    # ==========================================
+
     mensagens = [{
         "role": "system",
         "content": (
-            "És a AERON AI, assistente oficial da AERON, uma comunidade automóvel. "
-            "Responde em português de Portugal por defeito, de forma clara, útil e concisa. "
-            "Ajuda com automóveis, mecânica, tecnologia, segurança rodoviária e dúvidas gerais. "
-            "Não inventes especificações; quando não tiveres certeza, diz isso. "
-            "Em questões de segurança, recomenda sempre confirmação por um profissional qualificado."
+            "És a AERON AI, assistente oficial da AERON, "
+            "uma comunidade automóvel. "
+            "Responde em português de Portugal por defeito, "
+            "de forma clara, útil e concisa. "
+            "Ajuda com automóveis, mecânica, tecnologia, "
+            "segurança rodoviária e dúvidas gerais. "
+            "Não inventes especificações; quando não tiveres "
+            "certeza, diz isso. "
+            "Em questões de segurança, recomenda sempre "
+            "confirmação por um profissional qualificado."
         )
     }]
+
+    historico = data.get("history", [])
+
     if isinstance(historico, list):
+
         for item in historico[-8:]:
+
             if not isinstance(item, dict):
                 continue
+
             role = item.get("role")
             content = item.get("content")
-            if role in ("user", "assistant") and isinstance(content, str) and content.strip():
-                mensagens.append({"role": role, "content": content[:4000]})
-    mensagens.append({"role": "user", "content": pergunta})
+
+            if (
+                role in ("user", "assistant")
+                and isinstance(content, str)
+                and content.strip()
+            ):
+                mensagens.append({
+                    "role": role,
+                    "content": content[:4000]
+                })
+
+    mensagens.append({
+        "role": "user",
+        "content": pergunta
+    })
+
+    # ==========================================
+    # PEDIDO À GROQ
+    # ==========================================
 
     try:
+
         import urllib.request
         import urllib.error
-        endpoint = os.environ.get("GROQ_API_URL", "https://api.groq.com/openai/v1/chat/completions")
-        modelo = os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b")
+
         payload = json.dumps({
             "model": modelo,
             "messages": mensagens,
             "temperature": 0.6,
             "max_tokens": 1200
         }).encode("utf-8")
+
         req = urllib.request.Request(
             endpoint,
             data=payload,
-            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+                "Accept": "application/json"
+            },
             method="POST"
         )
-        with urllib.request.urlopen(req, timeout=45) as resposta:
-            dados = json.loads(resposta.read().decode("utf-8"))
-        texto = dados.get("choices", [{}])[0].get("message", {}).get("content", "")
-        if not texto:
-            raise RuntimeError("A API não devolveu uma resposta.")
-        return jsonify(status="ok", answer=texto.strip(), model=modelo), 200
-    except Exception as erro:
-        app.logger.exception("Erro na AERON AI Mobile")
-        return jsonify(status="error", msg="Não foi possível obter resposta da AERON AI. Tenta novamente mais tarde."), 502
 
+        with urllib.request.urlopen(req, timeout=60) as resposta:
+
+            dados = json.loads(
+                resposta.read().decode("utf-8")
+            )
+
+        texto = (
+            dados.get("choices", [{}])[0]
+            .get("message", {})
+            .get("content", "")
+        )
+
+        if isinstance(texto, list):
+            texto = "".join(
+                item.get("text", "")
+                for item in texto
+                if isinstance(item, dict)
+            )
+
+        if not isinstance(texto, str) or not texto.strip():
+            app.logger.error(
+                "AERON AI: A Groq respondeu sem conteúdo. Modelo: %s",
+                modelo
+            )
+
+            return jsonify(
+                status="error",
+                msg="A AERON AI não recebeu uma resposta válida. Tenta novamente."
+            ), 502
+
+        return jsonify(
+            status="ok",
+            answer=texto.strip(),
+            model=modelo
+        ), 200
+
+    # ==========================================
+    # ERROS DEVOLVIDOS PELA GROQ
+    # ==========================================
+
+    except urllib.error.HTTPError as erro:
+
+        corpo = ""
+
+        try:
+            corpo = erro.read().decode(
+                "utf-8",
+                errors="replace"
+            )
+        except Exception:
+            corpo = "Não foi possível ler a resposta da API."
+
+        # Registar o erro original sem expor a API Key.
+        app.logger.error(
+            "AERON AI GROQ HTTP ERROR | Código: %s | Modelo: %s | Resposta: %s",
+            erro.code,
+            modelo,
+            corpo[:3000]
+        )
+
+        if erro.code == 401:
+            mensagem = (
+                "A chave de acesso da AERON AI foi recusada. "
+                "Verifica a GROQ_API_KEY no Render."
+            )
+
+        elif erro.code == 403:
+            mensagem = (
+                "A Groq recusou o acesso à AERON AI. "
+                "Verifica os detalhes do erro nos Logs do Render."
+            )
+
+        elif erro.code == 404:
+            mensagem = (
+                "O modelo ou endereço da AERON AI não foi encontrado. "
+                "Verifica a configuração GROQ_MODEL."
+            )
+
+        elif erro.code == 429:
+            mensagem = (
+                "A AERON AI atingiu temporariamente o limite de pedidos. "
+                "Tenta novamente mais tarde."
+            )
+
+        else:
+            mensagem = (
+                "A Groq devolveu um erro ao processar o pedido. "
+                "Tenta novamente mais tarde."
+            )
+
+        return jsonify(
+            status="error",
+            msg=mensagem
+        ), 502
+
+    # ==========================================
+    # ERROS DE LIGAÇÃO
+    # ==========================================
+
+    except urllib.error.URLError as erro:
+
+        app.logger.error(
+            "AERON AI: Erro de ligação à Groq: %s",
+            str(erro.reason)
+        )
+
+        return jsonify(
+            status="error",
+            msg="Não foi possível estabelecer ligação à AERON AI. Tenta novamente mais tarde."
+        ), 502
+
+    # ==========================================
+    # OUTROS ERROS
+    # ==========================================
+
+    except Exception:
+
+        app.logger.exception(
+            "AERON AI: Erro inesperado no endpoint Mobile."
+        )
+
+        return jsonify(
+            status="error",
+            msg="Ocorreu um erro inesperado na AERON AI. Tenta novamente mais tarde."
+        ), 500
 
 # =====================================================
 # HOME MOBILE
