@@ -32,6 +32,7 @@ import hmac
 import base64
 
 from collections import OrderedDict
+from functools import wraps
 from markupsafe import escape
 
 from sqlalchemy import inspect, text
@@ -130,10 +131,12 @@ def servir_avatar(filename):
     
 # ================= CONFIG =================
 
-app.config["SECRET_KEY"] = os.environ.get(
-    "SECRET_KEY",
-    "recuperar-secret"
-)
+# Em produção, define SECRET_KEY nas variáveis de ambiente do servidor.
+# O fallback aleatório evita uma chave fixa e previsível em desenvolvimento.
+app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["SESSION_COOKIE_SECURE"] = os.environ.get("FLASK_HTTPS", "1") == "1"
 
 DATABASE_URL = os.environ.get("DATABASE_URL")
 
@@ -2046,8 +2049,12 @@ def friend_zone_bloqueados_ids(user_id):
 # ================= ROTAS PÁGINAS =================
 @app.route("/")
 def home():
-    # A página principal passa a abrir a experiência AERON Mobile responsiva.
-    return redirect("/mobile")
+    # O site oficial escolhe a experiência pelo dispositivo.
+    user_agent = (request.headers.get("User-Agent") or "").lower()
+    mobile_device = any(token in user_agent for token in (
+        "android", "iphone", "ipad", "ipod", "mobile", "windows phone"
+    ))
+    return redirect("/mobile" if mobile_device else "/desktop")
 
 
 @app.route("/site-original")
@@ -15600,6 +15607,7 @@ def aeron_mobile():
             const form = document.getElementById("login-form");
             const message = document.getElementById("message");
             const button = document.getElementById("login-button");
+            const desktopMode = new URLSearchParams(window.location.search).get("layout") === "desktop";
 
             form.addEventListener("submit", async function(event) {
 
@@ -15659,7 +15667,7 @@ def aeron_mobile():
                         }
                     }
 
-                    window.location.replace("/mobile/home");
+                    window.location.replace(desktopMode ? "/mobile/home?layout=desktop" : "/mobile/home");
 
                 } catch (error) {
 
@@ -16877,7 +16885,7 @@ def mobile_ai_chat():
 def aeron_desktop():
     # Usa a mesma aplicação e sessão AERON, preparada para ecrã largo.
     if not mobile_user_atual():
-        return redirect("/mobile")
+        return redirect("/mobile?layout=desktop")
     return redirect("/mobile/home?layout=desktop")
 
 
@@ -17631,9 +17639,12 @@ def aeron_mobile_home():
                         <button type="button" class="publish-button" style="padding:8px 12px" onclick="aplicarFormatacaoPost('bold')"><strong>B</strong></button>
                         <button type="button" class="publish-button" style="padding:8px 12px" onclick="aplicarFormatacaoPost('italic')"><em>I</em></button>
                         <button type="button" class="publish-button" style="padding:8px 12px" onclick="aplicarFormatacaoPost('underline')"><u>U</u></button>
-                        <span style="color:#94a3b8;font-size:12px;align-self:center">Seleciona o texto e aplica a formatação.</span>
+                        <span style="color:#94a3b8;font-size:12px;align-self:center">Clica para formatar a palavra atual ou o texto escrito.</span>
                     </div>
                     <textarea id="post-text" maxlength="500" placeholder="O que gostarias de partilhar?" style="min-height:150px"></textarea>
+                    <div id="post-format-preview" class="post-text" style="display:none;margin-top:10px;padding:12px;border:1px dashed #475569;border-radius:10px;background:#080d18">
+                        Pré-visualização da formatação
+                    </div>
 
                     <div class="counter">
                         <span id="char-count">0</span>/500
@@ -17744,10 +17755,6 @@ def aeron_mobile_home():
                     <div id="avatar-edit-box" class="post" style="display:none;margin-top:14px">
                         <h3 style="margin-bottom:12px">Loja de avatares</h3>
                         <div id="avatar-options" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:10px"></div>
-                        <hr style="border:0;border-top:1px solid #263247;margin:15px 0">
-                        <label class="profile-field-label" for="custom-avatar-file">Ou carregar uma imagem personalizada (máx. 5 MB)</label>
-                        <input id="custom-avatar-file" type="file" accept="image/png,image/jpeg,image/webp" style="width:100%;margin-top:8px;color:#cbd5e1">
-                        <button class="publish-button" type="button" onclick="carregarAvatarPersonalizado()" style="margin-top:10px">Carregar imagem</button>
                         <button class="publish-button" type="button" style="background:#334155;color:white;margin-left:6px" onclick="fecharEditorAvatar()">Fechar</button>
                     </div>
 
@@ -18444,6 +18451,43 @@ def aeron_mobile_home():
             // CARTÃO DE PUBLICAÇÃO
             // =============================================
 
+            function renderizarTextoFormatado(elemento, textoOriginal, formatacaoOriginal) {
+                const texto = String(textoOriginal || "");
+                let formatos = formatacaoOriginal || [];
+                if (typeof formatos === "string") {
+                    try { formatos = JSON.parse(formatos || "[]"); } catch (_) { formatos = []; }
+                }
+                if (!Array.isArray(formatos)) formatos = [];
+
+                const validos = formatos.filter(f =>
+                    f && ["bold", "italic", "underline"].includes(f.tag) &&
+                    Number.isInteger(f.inicio) && Number.isInteger(f.fim) &&
+                    f.inicio >= 0 && f.fim > f.inicio && f.fim <= texto.length
+                );
+                const limites = new Set([0, texto.length]);
+                validos.forEach(f => { limites.add(f.inicio); limites.add(f.fim); });
+                const pontos = Array.from(limites).sort((a,b) => a-b);
+                elemento.textContent = "";
+
+                for (let i = 0; i < pontos.length - 1; i++) {
+                    const inicio = pontos[i], fim = pontos[i+1];
+                    if (fim <= inicio) continue;
+                    const trecho = document.createTextNode(texto.slice(inicio, fim));
+                    const ativos = validos.filter(f => f.inicio <= inicio && f.fim >= fim);
+                    let no = trecho;
+                    if (ativos.some(f => f.tag === "underline")) {
+                        const u = document.createElement("u"); u.appendChild(no); no = u;
+                    }
+                    if (ativos.some(f => f.tag === "italic")) {
+                        const em = document.createElement("em"); em.appendChild(no); no = em;
+                    }
+                    if (ativos.some(f => f.tag === "bold")) {
+                        const strong = document.createElement("strong"); strong.appendChild(no); no = strong;
+                    }
+                    elemento.appendChild(no);
+                }
+            }
+
             function criarCartaoPost(post, permitirApagar) {
 
                 const card = document.createElement("article");
@@ -18493,7 +18537,7 @@ def aeron_mobile_home():
                 const texto = document.createElement("div");
 
                 texto.className = "post-text";
-                texto.textContent = post.texto || "";
+                renderizarTextoFormatado(texto, post.texto || "", post.formatacao || []);
 
                 card.appendChild(texto);
 
@@ -18733,22 +18777,60 @@ def aeron_mobile_home():
             const postFiles = document.getElementById("post-files");
             let formatacaoPost = [];
 
+            function atualizarPrevisualizacaoFormatacao() {
+                const preview = document.getElementById("post-format-preview");
+                if (!preview) return;
+                const temTexto = Boolean((postText.value || "").length);
+                preview.style.display = temTexto ? "block" : "none";
+                if (temTexto) renderizarTextoFormatado(preview, postText.value, formatacaoPost);
+            }
+
             function aplicarFormatacaoPost(tag) {
-                const inicio = postText.selectionStart;
-                const fim = postText.selectionEnd;
-                if (inicio === fim) { alert("Seleciona primeiro o texto que queres formatar."); postText.focus(); return; }
+                let inicio = postText.selectionStart;
+                let fim = postText.selectionEnd;
+                const textoAtual = postText.value || "";
+
+                // Sem seleção manual: escolhe automaticamente a palavra sob o cursor.
+                if (inicio === fim && textoAtual.length) {
+                    let cursor = Math.min(inicio, textoAtual.length);
+                    if (cursor === textoAtual.length && cursor > 0) cursor--;
+                    while (cursor < textoAtual.length && /\\s/.test(textoAtual[cursor])) cursor++;
+                    if (cursor >= textoAtual.length) {
+                        cursor = Math.max(0, textoAtual.length - 1);
+                        while (cursor > 0 && /\\s/.test(textoAtual[cursor])) cursor--;
+                    }
+                    inicio = cursor;
+                    fim = cursor;
+                    while (inicio > 0 && !/\\s/.test(textoAtual[inicio - 1])) inicio--;
+                    while (fim < textoAtual.length && !/\\s/.test(textoAtual[fim])) fim++;
+                }
+
+                // Se ainda não houver texto, deixa o cursor pronto para escrever;
+                // o utilizador pode clicar novamente depois de escrever a palavra.
+                if (inicio === fim) {
+                    document.getElementById("publish-message").style.color = "#d6b65b";
+                    document.getElementById("publish-message").textContent =
+                        "Escreve a palavra e clica novamente no botão de formatação.";
+                    postText.focus();
+                    return;
+                }
+
+                formatacaoPost = formatacaoPost.filter(item =>
+                    !(item.tag === tag && item.inicio === inicio && item.fim === fim)
+                );
                 formatacaoPost.push({tag: tag, inicio: inicio, fim: fim});
                 const nomes = {bold:"negrito", italic:"itálico", underline:"sublinhado"};
                 document.getElementById("publish-message").style.color = "#d6b65b";
-                document.getElementById("publish-message").textContent = "Formatação aplicada: " + nomes[tag] + ".";
+                document.getElementById("publish-message").textContent =
+                    "Formatação aplicada à palavra/texto: " + nomes[tag] + ".";
                 postText.focus();
+                postText.setSelectionRange(fim, fim);
+                atualizarPrevisualizacaoFormatacao();
             }
 
             postText.addEventListener("input", function() {
-
-                document.getElementById("char-count").textContent =
-                    this.value.length;
-
+                document.getElementById("char-count").textContent = this.value.length;
+                atualizarPrevisualizacaoFormatacao();
             });
 
 
@@ -18862,6 +18944,7 @@ def aeron_mobile_home():
                     postText.value = "";
                     formatacaoPost = [];
                     document.getElementById("char-count").textContent = "0";
+                    atualizarPrevisualizacaoFormatacao();
                     removerImagem();
 
                     mensagem.style.color = "#4ade80";
@@ -20232,12 +20315,46 @@ def aeron_mobile_home():
     </html>
     """
 
-    response = app.make_response(
-        render_template_string(html_home)
-    )
+    pagina_home = render_template_string(html_home)
 
+    if _aeron_admin_flag := (getattr(user, "role", None) == "admin" or user.id == 1):
+        admin_shortcut = """
+        <a href="/admin" id="aeron-admin-shortcut"
+           style="position:fixed;right:18px;bottom:18px;z-index:9999;
+           display:block;padding:12px 16px;border-radius:12px;
+           background:#d6b65b;color:#080d18;font-weight:800;
+           text-decoration:none;box-shadow:0 8px 28px #0008">
+           🛡️ Painel de Administração
+        </a>
+        """
+        pagina_home = pagina_home.replace("</body>", admin_shortcut + "\\n</body>", 1)
+
+    if request.args.get("layout") == "desktop":
+        desktop_script = """
+        <style>
+          @media (min-width: 900px) {
+            body { padding-bottom: 30px !important; }
+            main, .main, .content, .container { max-width: 1500px !important; }
+          }
+        </style>
+        <script>
+        document.addEventListener("DOMContentLoaded", function () {
+          const qr = document.getElementById("qr-reader-section");
+          if (qr) qr.remove();
+          document.querySelectorAll('a[href*="qr"],button[onclick*="QR"],[data-section*="qr"]').forEach(el => {
+            if (el.closest("#qr-reader-section")) return;
+            const label = (el.innerText || el.textContent || "").toLowerCase();
+            if (label.includes("qr") || label.includes("código")) el.remove();
+          });
+          document.title = "AERON | Site oficial";
+          document.body.classList.add("aeron-desktop");
+        });
+        </script>
+        """
+        pagina_home = pagina_home.replace("</body>", desktop_script + "\\n</body>", 1)
+
+    response = app.make_response(pagina_home)
     response.headers["Cache-Control"] = "no-store"
-
     return response
 
 
@@ -21929,6 +22046,137 @@ def rate_ticket(ticket_id):
         db.session.rollback()
         print("ERRO AO SUBMETER AVALIAÇÃO:", str(e))
         return "Ocorreu um erro ao guardar a avaliação.", 500
+
+#================= START =================
+if __name__ == "__main__":
+    with app.app_context():
+        db.create_all()
+
+    port = int(os.environ.get("PORT", 10000))
+    app.run(host="0.0.0.0", port=port)
+
+# =====================================================================
+# AERON SECURITY PATCH — server-side authorization and official routing
+# =====================================================================
+from functools import wraps as _aeron_wraps
+from flask import abort as _aeron_abort
+
+def _aeron_current_user():
+    uid = session.get("user_id") or session.get("admin_ticket_id")
+    if not uid:
+        return None
+    try:
+        user = db.session.get(User, int(uid))
+    except (TypeError, ValueError):
+        return None
+    if not user:
+        return None
+    if (getattr(user, "apagado", False) or getattr(user, "banido", False)
+            or getattr(user, "bloqueado", False)
+            or not getattr(user, "ativo", True)
+            or getattr(user, "desativado_em", None) is not None):
+        return None
+    return user
+
+def _aeron_is_admin(user):
+    # Compatibilidade com o primeiro administrador legado e com a role admin.
+    return bool(user and (getattr(user, "role", None) == "admin" or user.id == 1))
+
+def _aeron_ticket_access(ticket_id, user):
+    ticket = db.session.get(Ticket, ticket_id)
+    if not ticket:
+        return False, None
+    return bool(_aeron_is_admin(user) or ticket.user_id == user.id), ticket
+
+@app.before_request
+def _aeron_enforce_authorization():
+    path = request.path or ""
+    user = _aeron_current_user()
+
+    # Páginas e APIs administrativas: não basta esconder os botões no frontend.
+    if path.startswith("/admin/") or path == "/admin":
+        if path == "/admin/tickets/login":
+            return None
+        if not _aeron_is_admin(user):
+            if request.is_json or path.startswith("/admin/"):
+                return jsonify(status="error", error="Acesso reservado a administradores."), 403
+            return redirect("/mobile" if not user else "/mobile/home")
+
+    # Todas as operações de ticket são verificadas contra o proprietário.
+    # Administradores podem consultar e responder a qualquer ticket.
+    match = re.match(r"^/ticket/([0-9]+)(?:/|$)", path)
+    if match:
+        if not user:
+            return jsonify(status="error", error="Inicia sessão para continuar."), 401
+        allowed, ticket = _aeron_ticket_access(int(match.group(1)), user)
+        if ticket is None:
+            return jsonify(status="error", error="Ticket não encontrado."), 404
+        if not allowed:
+            return jsonify(status="error", error="Não tens acesso a este ticket."), 403
+
+        # O cliente nunca pode escolher fazer-se passar por administrador.
+        if request.method == "POST":
+            data = request.get_json(silent=True) or {}
+            sender = (data.get("sender") or request.form.get("sender") or "user").lower()
+            if sender == "admin" and not _aeron_is_admin(user):
+                return jsonify(status="error", error="Não podes enviar mensagens como administrador."), 403
+
+    # As páginas /admin/ticket/<id> são exclusivamente administrativas.
+    admin_ticket_match = re.match(r"^/admin/ticket/([0-9]+)(?:/|$)", path)
+    if admin_ticket_match and not _aeron_is_admin(user):
+        return jsonify(status="error", error="Acesso reservado a administradores."), 403
+
+    # Impedir que um utilizador comum altere o seu user_id por query string
+    # para consultar tickets de outra conta em páginas de suporte.
+    if path.startswith("/suporte") and request.method == "GET" and request.args.get("user_id"):
+        if not user:
+            return redirect("/mobile")
+        try:
+            requested_id = int(request.args.get("user_id"))
+        except (TypeError, ValueError):
+            return "ID inválido.", 400
+        if requested_id != user.id and not _aeron_is_admin(user):
+            return "Não tens autorização para consultar estes tickets.", 403
+
+@app.route("/admin", methods=["GET"])
+def aeron_admin_dashboard():
+    user = _aeron_current_user()
+    if not _aeron_is_admin(user):
+        return jsonify(status="error", error="Acesso reservado a administradores."), 403
+    return render_template_string("""
+    <!doctype html><html lang="pt"><head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>AERON | Administração</title>
+    <style>
+      *{box-sizing:border-box;font-family:Arial,sans-serif}
+      body{margin:0;background:#080d18;color:#f8fafc;padding:28px}
+      main{max-width:1100px;margin:auto}
+      h1{color:#d6b65b}p{color:#94a3b8}
+      .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px;margin-top:24px}
+      a{display:block;padding:20px;border:1px solid #334155;border-radius:14px;background:#111827;color:#f8fafc;text-decoration:none}
+      a:hover{border-color:#d6b65b}small{display:block;color:#94a3b8;margin-top:8px}
+    </style></head><body><main>
+      <h1>🛡️ Painel de Administração AERON</h1>
+      <p>Área privada. Apenas contas com permissões administrativas podem aceder.</p>
+      <div class="grid">
+        <a href="/admin/tickets">🎫 Tickets e suporte<small>Consultar tickets, responder e acompanhar pedidos.</small></a>
+        <a href="/admin/stats">📊 Estatísticas<small>Consultar indicadores administrativos.</small></a>
+        <a href="/admin/admins">👑 Administradores<small>Consultar a gestão de contas administrativas.</small></a>
+        <a href="/admins">👥 Lista de administradores<small>Consultar administradores registados.</small></a>
+      </div>
+      <p style="margin-top:24px"><a href="/mobile/home">Voltar à AERON</a></p>
+    </main></body></html>
+    """)
+
+# No-cache for authenticated pages; security headers for all responses.
+@app.after_request
+def _aeron_security_headers(response):
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    if session.get("user_id"):
+        response.headers["Cache-Control"] = "no-store, private"
+    return response
 
 #================= START =================
 if __name__ == "__main__":
