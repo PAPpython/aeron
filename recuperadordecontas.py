@@ -5397,19 +5397,18 @@ def adicionar_moedas():
         "moedas": user.moedas
     })
 
-@app.route('/banner/<filename>')
+@app.route('/banner/<path:filename>')
 def servir_banner(filename):
-    base_dir = os.path.dirname(os.path.abspath(__file__))
-    path = os.path.join(base_dir, 'static', 'banners')
-
+    """Serve banners quer a BD guarde o nome com extensão quer sem ela."""
+    pasta = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static', 'banners')
+    filename = os.path.basename(filename.replace('\\', '/'))
     print("A SERVIR BANNER:", filename)
 
-    for ext in [".png", ".jpg", ".jpeg"]:
-        file = filename + ext
-        full_path = os.path.join(path, file)
-
-        if os.path.exists(full_path):
-            return send_from_directory(path, file)
+    candidatos = [filename] if os.path.splitext(filename)[1] else [filename + ext for ext in ('.png', '.jpg', '.jpeg', '.webp')]
+    for nome in candidatos:
+        caminho = os.path.join(pasta, nome)
+        if os.path.isfile(caminho):
+            return send_from_directory(pasta, nome, conditional=True, max_age=300)
 
     return "Banner não encontrado", 404
 
@@ -18440,8 +18439,12 @@ def aeron_mobile_home():
                 } catch (error) {
 
                     console.error("Erro ao carregar perfil:", error);
+                    const nomeEl = document.getElementById("welcome-name");
+                    const userEl = document.getElementById("welcome-user");
+                    if (nomeEl) nomeEl.textContent = "Não foi possível carregar o utilizador";
+                    if (userEl) userEl.textContent = "Atualiza a página ou inicia sessão novamente.";
 
-                    window.location.replace("/mobile");
+                    window.location.replace(window.location.pathname.startsWith("/desktop") ? "/desktop" : "/mobile");
 
                     return false;
                 }
@@ -20380,10 +20383,9 @@ def aeron_desktop_home():
         r"\s*<!--\s*LEITOR QR\s*-->\s*<section\b[^>]*id=[\"']qr-reader-section[\"'][^>]*>.*?</section>",
         "", html, count=1, flags=re.IGNORECASE | re.DOTALL
     )
-    html = re.sub(
-        r"\s*<button\b(?=[^>]*onclick=[\"']abrirLink\(\s*[\"']\/mobile\/authorized)[^>]*>.*?</button>",
-        "", html, count=1, flags=re.IGNORECASE | re.DOTALL
-    )
+    # Mantém "Entradas autorizadas por QR" como área de gestão separada.
+    # Apenas o leitor/câmara QR é removido da versão de computador.
+    html = html.replace("abrirLink('/mobile/authorized')", "abrirLink('/mobile/authorized?layout=desktop')")
     # A navegação comum não pode tentar alterar .style de painéis removidos.
     html = html.replace(
         'document.getElementById(id).style.display = "none";',
@@ -20632,9 +20634,13 @@ def mobile_sessions_data():
             msg="Sessão inválida."
         ), 401
 
+    # Esta lista é exclusivamente para sessões normais (login direto, Google, etc.).
+    # As sessões criadas através de QR são apresentadas separadamente em /mobile/authorized.
     sessoes = UserSession.query.filter_by(
         user_id=user.id,
         active=True
+    ).filter(
+        ~UserSession.platform.ilike("%QR%")
     ).order_by(
         UserSession.id.desc()
     ).all()
@@ -20889,7 +20895,7 @@ def mobile_authorized():
 
         <main>
 
-            <a class="back" href="/mobile/home">
+            <a class="back" id="back-aeron" href="/mobile/home">
                 ← Voltar à AERON
             </a>
 
@@ -20994,6 +21000,11 @@ def mobile_authorized():
 
                     container.textContent = "Erro de ligação.";
                 }
+            }
+
+            // Se a página foi aberta a partir do site de PC, regressa ao PC.
+            if (new URLSearchParams(window.location.search).get("layout") === "desktop") {
+                document.getElementById("back-aeron").href = "/desktop/home";
             }
 
             carregarSessoes();
