@@ -12,3 +12,4 @@ argon2-cffi
 Flask-Mail
 deep-translator
 groq
+openai
