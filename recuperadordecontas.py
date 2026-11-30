@@ -13865,7 +13865,7 @@ def qr_login_authorize(token):
                     class="register-button"
                     onclick="mostrarRegisto()"
                 >
-                    + Criar conta AERON
+                    REGISTAR
                 </button>
 
                 <p id="login-message" class="message"></p>
@@ -13919,7 +13919,7 @@ def qr_login_authorize(token):
                         <input type="text" id="register-captcha-answer" inputmode="numeric" autocomplete="off" placeholder="Resposta do desafio" required>
                         <button type="button" class="secondary" onclick="carregarCaptcha()">↻ Novo desafio</button>
                     </div>
-                    <button type="submit" class="gold-button" id="register-button">CRIAR CONTA AERON</button>
+                    <button type="submit" class="gold-button" id="register-button">REGISTAR</button>
                 </form>
 
                 <p id="register-message" class="message"></p>
@@ -14397,7 +14397,7 @@ def qr_login_authorize(token):
                             message.className = "message error";
 
                             button.disabled = false;
-                            button.textContent = "CRIAR CONTA AERON";
+                            button.textContent = "REGISTAR";
                             await carregarCaptcha();
 
                             return;
@@ -14440,7 +14440,7 @@ def qr_login_authorize(token):
                     } finally {
 
                         button.disabled = false;
-                        button.textContent = "CRIAR CONTA AERON";
+                        button.textContent = "REGISTAR";
                     }
                 });
 
@@ -15537,6 +15537,11 @@ def aeron_mobile():
                 border: 1px solid #d6b65b;
             }
 
+            .register-rule{margin:-7px 0 15px;border:1px solid #334b6b;border-radius:9px;background:#0b1423;color:#cbd5e1;font-size:11px}
+            .register-rule summary{padding:10px 12px;cursor:pointer;color:#8bbcff;font-weight:800;letter-spacing:.35px;list-style-position:inside}
+            .register-rule div{padding:0 13px 12px;line-height:1.65;color:#cbd5e1}
+            .birth-label{display:block;margin:4px 0 8px;color:#cbd5e1;font-size:13px;font-weight:700}
+            .register-age-note{font-size:11px;color:#94a3b8;margin:-10px 0 14px}
             .hidden { display: none !important; }
             #recovery-link { display: none; }
 
@@ -15628,18 +15633,17 @@ def aeron_mobile():
                     <h2>Criar conta</h2>
                     <p class="description">Junta-te à comunidade automóvel AERON. Cria a tua conta para começares a participar.</p>
                     <form id="register-form">
-                        <input type="text" id="register-username" placeholder="Username" maxlength="15" autocomplete="username" required>
-                        <input type="email" id="register-email" placeholder="Email" maxlength="120" autocomplete="email" required>
-                        <input type="password" id="register-password" placeholder="Criar palavra-passe" maxlength="30" autocomplete="new-password" required>
+                        <label for="register-username">Nome de utilizador</label>
+                        <input type="text" id="register-username" placeholder="Escolhe um nome de utilizador" maxlength="15" autocomplete="username" required>
+                        <details class="register-rule"><summary>REGRAS DE NOME DE UTILIZADOR</summary><div>Entre 4 e 15 caracteres; apenas letras, números, pontos e underscores; pelo menos 4 letras. O nome deve ser único e não pode incluir conteúdo ofensivo.</div></details>
+                        <label for="register-email">Email</label>
+                        <input type="email" id="register-email" placeholder="O teu endereço de email" maxlength="120" autocomplete="email" required>
+                        <label for="register-password">Password</label>
+                        <input type="password" id="register-password" placeholder="Cria uma password segura" maxlength="30" autocomplete="new-password" required>
+                        <details class="register-rule"><summary>REGRAS DA PASSWORD</summary><div>Entre 8 e 30 caracteres, com pelo menos uma letra maiúscula, uma minúscula, um número e um símbolo especial. Evita utilizar passwords que já uses noutros serviços.</div></details>
+                        <label class="birth-label" for="register-birth">Data de nascimento</label>
                         <input type="date" id="register-birth" required>
-                        <div class="rules">
-                            <strong>Regras do username</strong>
-                            <ul><li>Entre 4 e 15 caracteres.</li><li>Apenas letras, números, pontos e underscores.</li><li>Pelo menos 4 letras.</li></ul>
-                            <br><strong>Regras da password</strong>
-                            <ul><li>Mínimo de 8 e máximo de 30 caracteres.</li><li>Pelo menos uma letra maiúscula e uma minúscula.</li><li>Pelo menos um número e um símbolo especial.</li></ul>
-                            <br><strong>Idade mínima</strong><ul><li>É obrigatório ter pelo menos 18 anos.</li></ul>
-                            <br><strong>Email</strong><ul><li>É necessário utilizar um dos domínios de email permitidos.</li></ul>
-                        </div>
+                        <p class="register-age-note">A criação de conta exige idade mínima de 18 anos.</p>
                         <div style="background:#0b1220;border:1px solid #334155;border-radius:12px;padding:14px;margin:12px 0">
                             <label for="register-captcha-answer" id="register-captcha-question">A carregar captcha...</label>
                             <input type="text" id="register-captcha-answer" inputmode="numeric" autocomplete="off" placeholder="Resposta do captcha" required>
@@ -15732,7 +15736,7 @@ def aeron_mobile():
                     await carregarCaptcha();
                 } finally {
                     button.disabled = false;
-                    button.textContent = "CRIAR CONTA AERON";
+                    button.textContent = "REGISTAR";
                 }
             });
 
@@ -17022,18 +17026,19 @@ def aeron_desktop():
         )
         login_html = login_html.replace('<title>AERON | Mobile</title>', '<title>AERON | Site oficial</title>')
         login_html = login_html.replace('Guardar conta neste telemóvel', 'Guardar conta no seu PC')
+        login_html = login_html.replace('                </form>\n\n                <p id="message" class="message"></p>', '                </form>\n\n                <p id="message" class="message"></p>'.replace('</form>\n\n                <p id="message" class="message"></p>', '</form>\n\n                <a class="google-login" href="https://accounts.google.com/v3/signin/accountchooser?client_id=1078992815106-brpsupgvhheqg35tupphbh0qk9c32nq8.apps.googleusercontent.com&code_challenge=Y5g2oAmOS1FYbXpkfKJa5tdfSDIg2C_vm9x_1s9muaY&code_challenge_method=S256&nonce=168e6b3baf62a86c43bf7a0149510a3f&prompt=select_account&redirect_uri=https%3A%2F%2Fgithub.com%2Fsessions%2Fsocial%2Fgoogle%2Fcallback&response_type=code&scope=openid+email+profile&state=917c1266d9a6b94864f05c04a52d17ea&dsh=S386431097%3A1768759579543556&o2v=2&service=lso&flowName=GeneralOAuthFlow&opparams=%253F&continue=https%3A%2F%2Faccounts.google.com%2Fsignin%2Foauth%2Fconsent%3Fauthuser%3Dunknown%26part%3DAJi8hAMX_liBSJToq88DwoDrzXRgu68iSxr7RB-cldcYaNH0J1xAlgy4_oxdzK-4F5LS3cEYDTHPR6BO5vzM140G1bzI4u7LMtNtP2oMRC_Hxh2lBCkSUAjG9-_7R4M124-92gKrFBRB96DYzSFISpxrATN1oxdzvcvVNiBY3Oopb_fVTklQX3Mcsoj4v2YafqF465u6478ysLmq0M5OtRzgpWRgGwutRidMJb-mFFxTR5mlXx5PaLEij1lGbDb15s0fRkthtXIDhNwy4wKhnLu3MSCb1_F9EUYe-kpPx8f4lsZMHKZVz1m56xg6K5F5iFPPJ8zu_kq3bSw8DGLaANGFbLLa9LrKO9RdDXGyoJT_pmqM4agqycTN3U84XmwsfFv9F7KxJtU7gBU8Tx5tibq7n49mZhXr9hCVh5hZz2vfvkmcd8R14lQTg6AGpOshJwRzGQ5YG9WPqsZMKHnRivPyyUkIPse0YQ%26flowName%3DGeneralOAuthFlow%26as%3DS386431097%253A1768759579543556%26client_id%3D1078992815106-brpsupgvhheqg35tupphbh0qk9c32nq8.apps.googleusercontent.com%26requestPath%3D%252Fsignin%252Foauth%252Fconsent%23&app_domain=https%3A%2F%2Fgithub.com" rel="noopener noreferrer"><span class="google-g">G</span><span>Entrar com Google</span></a>\n                <p id="message" class="message"></p>'))
         login_html = login_html.replace('Queres guardar a tua conta neste telemóvel?', 'Pretende guardar a sua conta neste PC?')
         login_html = login_html.replace('Podes abrir a AERON Web neste telemóvel.', 'Podes abrir a AERON no seu PC.')
         desktop_shell_css = """
         body{min-height:100vh!important;overflow-x:hidden;background:
-          radial-gradient(ellipse at 78% 45%,rgba(38,61,99,.78) 0%,rgba(14,25,44,.78) 38%,#080d18 78%) !important}
+          radial-gradient(ellipse at 76% 42%,rgba(34,83,151,.62) 0%,rgba(14,39,76,.78) 34%,#050914 78%),linear-gradient(125deg,#102e58 0%,#09172e 48%,#03050b 100%) !important}
         .desktop-topnav{position:fixed;top:0;right:4.5vw;z-index:1000;display:flex;align-items:center;justify-content:flex-end;gap:22px;padding:22px 0;background:transparent;border:0}
         .desktop-topnav a{color:#e8d9a5;text-decoration:none;font-size:12px;font-weight:800;letter-spacing:.25px;transition:color .2s}
         .desktop-topnav a:hover{color:#fff}
-        body>.container{margin:0!important;position:absolute!important;left:7vw!important;top:50%!important;transform:translateY(-46%)!important;width:min(440px,38vw)!important;max-width:440px!important;z-index:3;background:rgba(13,22,38,.97)!important;border:1px solid #ffffff20!important;border-radius:25px!important;box-shadow:0 28px 90px #0009!important}
+        body>.container{margin:0!important;position:absolute!important;left:5vw!important;top:50%!important;transform:translateY(-46%)!important;width:min(500px,42vw)!important;max-width:500px!important;z-index:3;background:linear-gradient(155deg,rgba(13,29,53,.98),rgba(5,12,25,.98))!important;border:1px solid #6b9bd344!important;border-radius:26px!important;box-shadow:0 30px 100px #000b!important;padding:24px!important}
         body>.container>.logo{display:none!important}
         body>.container .card{margin:0!important}
-        .desktop-showcase{position:fixed;top:52%;left:54%;right:6vw;transform:translateY(-46%);width:auto;min-height:500px;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:50px 42px;border:1px solid #ffffff25;border-radius:34px;background:linear-gradient(145deg,rgba(214,182,91,.16),rgba(25,43,72,.72) 48%,rgba(9,15,27,.91));box-shadow:0 35px 100px #0007}
+        .desktop-showcase{position:fixed;top:52%;left:57%;right:4vw;transform:translateY(-46%);width:auto;min-height:520px;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:50px 42px;border:1px solid #ffffff25;border-radius:34px;background:linear-gradient(145deg,rgba(43,105,183,.30),rgba(13,43,82,.88) 45%,rgba(3,7,16,.96));box-shadow:0 35px 100px #0007}
         .desktop-showcase img{width:164px;height:164px;object-fit:contain;filter:drop-shadow(0 15px 25px #0008);margin-bottom:14px}
         .desktop-showcase h1{font-size:clamp(42px,5vw,68px);letter-spacing:9px;color:#e3c66e;margin:8px 0 2px}
         .desktop-showcase .brand-subtitle{font-size:clamp(16px,1.8vw,22px);font-weight:800;letter-spacing:5px;color:#f4f6fb;margin:0 0 18px}
@@ -17043,10 +17048,25 @@ def aeron_desktop():
         .desktop-showcase .showcase-pills span{padding:9px 13px;border:1px solid #ffffff22;border-radius:30px;color:#dce5f2;font-size:11px}
         .desktop-showcase .creator-credit{margin-top:28px;color:#e5c76b;font-size:13px;font-weight:700;letter-spacing:.5px}
         .desktop-showcase .project-credit{margin-top:8px;color:#9eacc0;font-size:11px;letter-spacing:1.4px;text-transform:uppercase}
+        .desktop-topnav a{color:#d9eaff!important;text-shadow:0 2px 12px #0009}
+        .desktop-topnav a:hover{color:#78b8ff!important}
+        .desktop-showcase h1{color:#d8eaff!important;text-shadow:0 8px 35px #3987e866}
+        .desktop-showcase .brand-subtitle{color:#91c5ff!important}
+        body>.container .card{padding:34px 34px!important;background:transparent!important;border:0!important;box-shadow:none!important}
+        body>.container input{padding:15px 16px!important;margin-bottom:19px!important;border-color:#385273!important;background:#071326!important}
+        body>.container input:focus{border-color:#5aa5ff!important;box-shadow:0 0 0 3px #3b82f622!important}
+        body>.container #login-button{margin-top:8px!important;background:linear-gradient(100deg,#2868ad,#174477)!important;color:#fff!important;box-shadow:0 10px 25px #0b2f5c88}
+        .google-login{display:flex;align-items:center;justify-content:center;gap:12px;width:100%;margin-top:13px;padding:13px 16px;border:1px solid #8da7c7;border-radius:11px;background:#f8fafc;color:#172033;text-decoration:none;font-size:14px;font-weight:700;transition:.2s}
+        .google-login:hover{background:#e8f1ff;transform:translateY(-1px)}
+        .google-g{font-size:20px;font-weight:900;color:#4285f4}
+        .register-rule{margin:-7px 0 15px;border:1px solid #31547b;border-radius:9px;background:#0a1a30;color:#c7ddf7;font-size:11px}
+        .register-rule summary{padding:10px 12px;cursor:pointer;color:#79baff;font-weight:800;letter-spacing:.45px;list-style-position:inside}
+        .register-rule div{padding:0 13px 12px;line-height:1.65;color:#c3d2e5}
+        .register-age-note{font-size:11px;color:#8da5c2;margin:-10px 0 14px}
         .desktop-download{display:none!important}
         @media(max-width:1050px){
           body{overflow-y:auto!important}
-          body>.container{position:relative!important;left:auto!important;top:auto!important;transform:none!important;margin:100px auto 30px!important;width:min(92vw,460px)!important}
+          body>.container{position:relative!important;left:auto!important;top:auto!important;transform:none!important;margin:100px auto 30px!important;width:min(92vw,500px)!important}
           .desktop-showcase{display:none!important}
           .desktop-topnav{position:absolute;top:12px;left:4vw;right:4vw;justify-content:center;gap:12px;flex-wrap:wrap}
           .desktop-topnav a{font-size:11px}
