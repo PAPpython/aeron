@@ -2767,13 +2767,40 @@ def listar_posts():
         # ======================================
         imagens = []
 
-        for img in PostImage.query.filter_by(
-            post_id=p.id
-        ).all():
+        # As imagens podem estar associadas à publicação original
+        # (no caso de uma republicação) ou guardadas no campo legado
+        # Post.imagem em versões anteriores da AERON.
+        ids_posts_imagens = [p.id]
+        if p.original_post_id and p.original_post_id not in ids_posts_imagens:
+            ids_posts_imagens.append(p.original_post_id)
 
-            imagens.append(
-                request.host_url.rstrip("/") + img.caminho
-            )
+        registos_imagem = PostImage.query.filter(
+            PostImage.post_id.in_(ids_posts_imagens)
+        ).all()
+
+        for img in registos_imagem:
+            caminho_img = (img.caminho or "").strip()
+            if not caminho_img:
+                continue
+            if caminho_img.startswith(("http://", "https://")):
+                url_img = caminho_img
+            else:
+                url_img = request.host_url.rstrip("/") + "/" + caminho_img.lstrip("/")
+            if url_img not in imagens:
+                imagens.append(url_img)
+
+        # Compatibilidade com publicações antigas que usavam Post.imagem.
+        imagem_legada = (p.imagem or "").strip()
+        if not imagem_legada and p.original_post_id:
+            post_original = db.session.get(Post, p.original_post_id)
+            imagem_legada = (post_original.imagem or "").strip() if post_original else ""
+        if imagem_legada:
+            if imagem_legada.startswith(("http://", "https://")):
+                url_legada = imagem_legada
+            else:
+                url_legada = request.host_url.rstrip("/") + "/" + imagem_legada.lstrip("/")
+            if url_legada not in imagens:
+                imagens.append(url_legada)
 
         # ======================================
         # FICHEIROS
@@ -2850,6 +2877,7 @@ def listar_posts():
             "mencoes": mencoes,
 
             "imagens": imagens,
+            "imagem": imagens[0] if imagens else None,
             "ficheiros": ficheiros,
 
             "data": (
@@ -3203,6 +3231,7 @@ def criar_post():
         # GUARDAR IMAGENS
         # --------------------------------------
         pasta_posts = os.path.join(
+            BASE_DIR,
             "static",
             "posts"
         )
@@ -3239,6 +3268,7 @@ def criar_post():
         # GUARDAR OUTROS FICHEIROS
         # --------------------------------------
         pasta_ficheiros = os.path.join(
+            BASE_DIR,
             "static",
             "files"
         )
@@ -3359,53 +3389,93 @@ def criar_post():
 
 
 #================= DELETE POST =================
-@app.route("/posts/<post_id>", methods=["DELETE"])
-def apagar_post(post_id):
-    data = request.get_json(force=True)
-    user_id = data.get("user_id")
-
-    if not user_id:
-        return jsonify(error="Utilizador inválido"), 400
-
-    post = Post.query.get(post_id)
-    if not post:
-        return jsonify(error="Post não encontrado"), 404
-
-    # 🔒 Apenas o autor pode apagar
-    if post.autor_id != user_id:
-        return jsonify(error="Sem permissão"), 403
-
-    # ID real (caso seja repost)
+def _apagar_publicacao_completa(post, user_id):
+    """Apaga a publicação e os respetivos registos/ficheiros sem alterar modelos."""
     real_id = post.original_post_id or post.id
 
-    # 🧹 Apagar reposts
-    Post.query.filter_by(
-        original_post_id=real_id
-    ).delete(synchronize_session=False)
+    # Mantém o comportamento existente: ao apagar a publicação original,
+    # também são removidas as respetivas republicações.
+    ids_apagar = [post.id]
+    if post.id == real_id:
+        ids_apagar = [x[0] for x in db.session.query(Post.id).filter(
+            db.or_(Post.id == real_id, Post.original_post_id == real_id)
+        ).all()]
+    if not ids_apagar:
+        ids_apagar = [post.id]
 
-    # 🧹 Apagar likes do post original
-    Like.query.filter_by(
-        post_id=real_id
-    ).delete(synchronize_session=False)
+    comentarios = Comment.query.filter(Comment.post_id.in_(ids_apagar)).all()
+    ids_comentarios = [c.id for c in comentarios]
 
-    # 🧹 Apagar comentários do post original
-    Comment.query.filter_by(
-        post_id=real_id
-    ).delete(synchronize_session=False)
+    # Guardar caminhos para apagar ficheiros físicos depois do commit.
+    caminhos_fisicos = []
+    for registo in PostImage.query.filter(PostImage.post_id.in_(ids_apagar)).all():
+        caminhos_fisicos.append(registo.caminho)
+    for registo in PostFile.query.filter(PostFile.post_id.in_(ids_apagar)).all():
+        caminhos_fisicos.append(registo.caminho)
 
-    # 🧹 Apagar notificações associadas
-    Notification.query.filter(
-        db.or_(
-            Notification.post_id == real_id,
-            Notification.post_id == post_id
-        )
-    ).delete(synchronize_session=False)
+    if ids_comentarios:
+        CommentLike.query.filter(CommentLike.comment_id.in_(ids_comentarios)).delete(synchronize_session=False)
 
-    # 🗑 Apagar o próprio post
-    db.session.delete(post)
+    # Limpar tabelas dependentes antes de remover os posts.
+    Like.query.filter(Like.post_id.in_(ids_apagar)).delete(synchronize_session=False)
+    Comment.query.filter(Comment.post_id.in_(ids_apagar)).delete(synchronize_session=False)
+    PostImage.query.filter(PostImage.post_id.in_(ids_apagar)).delete(synchronize_session=False)
+    PostFile.query.filter(PostFile.post_id.in_(ids_apagar)).delete(synchronize_session=False)
+    PostHashtag.query.filter(PostHashtag.post_id.in_(ids_apagar)).delete(synchronize_session=False)
+    PostLink.query.filter(PostLink.post_id.in_(ids_apagar)).delete(synchronize_session=False)
+    PostMention.query.filter(PostMention.post_id.in_(ids_apagar)).delete(synchronize_session=False)
+    Notification.query.filter(Notification.post_id.in_(ids_apagar)).delete(synchronize_session=False)
+
+    Post.query.filter(Post.id.in_(ids_apagar)).delete(synchronize_session=False)
     db.session.commit()
 
-    return jsonify(status="ok")
+    # Só remover ficheiros locais dentro de static/posts ou static/files.
+    base = os.path.abspath(BASE_DIR)
+    for caminho in caminhos_fisicos:
+        if not caminho:
+            continue
+        relativo = str(caminho).replace("\\", "/").lstrip("/")
+        if relativo.startswith("static/"):
+            absoluto = os.path.abspath(os.path.join(base, relativo))
+        else:
+            absoluto = os.path.abspath(os.path.join(base, relativo))
+        if not (absoluto.startswith(os.path.join(base, "static", "posts") + os.sep)
+                or absoluto.startswith(os.path.join(base, "static", "files") + os.sep)):
+            continue
+        try:
+            if os.path.isfile(absoluto):
+                os.remove(absoluto)
+        except OSError:
+            app.logger.warning("Não foi possível remover ficheiro da publicação: %s", absoluto)
+
+
+@app.route("/posts/<post_id>", methods=["DELETE"])
+def apagar_post(post_id):
+    data = request.get_json(silent=True) or {}
+    user_id = data.get("user_id") or session.get("user_id")
+
+    if user_id is None:
+        return jsonify(status="error", error="Utilizador inválido"), 401
+
+    post = db.session.get(Post, post_id)
+    if not post:
+        return jsonify(status="error", error="Post não encontrado"), 404
+
+    try:
+        # IDs de utilizador são inteiros na base de dados; comparar como inteiros
+        # evita falhas quando o site envia o ID como texto JSON.
+        if int(post.autor_id) != int(user_id):
+            return jsonify(status="error", error="Sem permissão"), 403
+    except (TypeError, ValueError):
+        return jsonify(status="error", error="Utilizador inválido"), 400
+
+    try:
+        _apagar_publicacao_completa(post, user_id)
+        return jsonify(status="ok", msg="Publicação apagada."), 200
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Erro ao apagar publicação pelo site web")
+        return jsonify(status="error", error="Não foi possível apagar a publicação."), 500
 
 
 # ================= LIKE / DESCURTIR =================
@@ -15560,6 +15630,89 @@ def mobile_profile_update():
         return jsonify(status="error", msg="Não foi possível guardar o perfil."), 500
 
 
+@app.route("/mobile/banners/list", methods=["GET"])
+def mobile_banner_list():
+    user = mobile_user_atual()
+    if not user:
+        return jsonify(status="error", msg="Sessão inválida."), 401
+
+    try:
+        comprados = json.loads(user.banners_comprados or "[]")
+        if not isinstance(comprados, list):
+            comprados = []
+    except (TypeError, ValueError):
+        comprados = []
+
+    banners = []
+    pasta = os.path.join(BASE_DIR, "static", "banners")
+    for banner_id in BANNERS_LOJA:
+        existe = any(
+            os.path.isfile(os.path.join(pasta, banner_id + ext))
+            for ext in (".png", ".jpg", ".jpeg")
+        )
+        banners.append({
+            "id": banner_id,
+            "url": "/banner/" + quote(banner_id),
+            "owned": banner_id in comprados,
+            "available": existe,
+            "selected": str(user.banner or "") == banner_id
+        })
+
+    return jsonify(
+        status="ok",
+        banners=banners,
+        current=user.banner or "bannerdefault",
+        price=PRECO_BANNER,
+        coins=int(getattr(user, "moedas", 0) or 0)
+    ), 200
+
+
+@app.route("/mobile/banner/select", methods=["POST"])
+def mobile_banner_select():
+    user = mobile_user_atual()
+    if not user:
+        return jsonify(status="error", msg="Sessão inválida."), 401
+
+    data = request.get_json(silent=True) or {}
+    banner_id = str(data.get("banner", "")).strip()
+    if banner_id not in BANNERS_LOJA:
+        return jsonify(status="error", msg="Banner inválido."), 400
+
+    pasta = os.path.join(BASE_DIR, "static", "banners")
+    if not any(os.path.isfile(os.path.join(pasta, banner_id + ext)) for ext in (".png", ".jpg", ".jpeg")):
+        return jsonify(status="error", msg="Este banner não está disponível no servidor."), 404
+
+    try:
+        comprados = json.loads(user.banners_comprados or "[]")
+        if not isinstance(comprados, list):
+            comprados = []
+    except (TypeError, ValueError):
+        comprados = []
+
+    try:
+        if banner_id not in comprados:
+            preco = 250 if not comprados else PRECO_BANNER
+            if int(getattr(user, "moedas", 0) or 0) < preco:
+                return jsonify(status="error", msg=f"Precisas de {preco} moedas para desbloquear este banner."), 403
+            user.moedas = int(user.moedas or 0) - preco
+            comprados.append(banner_id)
+            user.banners_comprados = json.dumps(comprados)
+
+        user.banner = banner_id
+        db.session.commit()
+        return jsonify(
+            status="ok",
+            banner=mobile_url_banner(user.banner),
+            banner_id=banner_id,
+            coins=int(user.moedas or 0),
+            msg="Banner aplicado com sucesso."
+        ), 200
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Erro ao alterar banner mobile")
+        return jsonify(status="error", msg="Não foi possível alterar o banner."), 500
+
+
 @app.route("/mobile/avatars/list", methods=["GET"])
 def mobile_avatar_list():
     user = mobile_user_atual()
@@ -15844,9 +15997,17 @@ def mobile_ai_chat():
     if len(pergunta) > 4000:
         return jsonify(status="error", msg="A pergunta é demasiado longa (máximo 4000 caracteres)."), 413
 
-    api_key = os.environ.get("GROQ_API_KEY")
+    # GROQ_API_KEY é o nome correto. Mantém-se também compatibilidade
+    # com GROP_API_KEY caso essa tenha sido a variável criada no Render.
+    api_key = (
+        os.environ.get("GROQ_API_KEY")
+        or os.environ.get("GROP_API_KEY")
+    )
     if not api_key:
-        return jsonify(status="error", msg="A AERON AI ainda não está configurada no servidor (GROQ_API_KEY)."), 503
+        return jsonify(
+            status="error",
+            msg="A AERON AI ainda não está configurada no servidor. Adiciona GROQ_API_KEY nas Environment Variables do Render."
+        ), 503
 
     historico = data.get("history", [])
     mensagens = [{
@@ -16743,7 +16904,15 @@ def aeron_mobile_home():
 
                         <div class="profile-actions" style="display:flex;gap:9px;flex-wrap:wrap;margin-top:15px">
                         <button class="publish-button" type="button" onclick="abrirEditorAvatar()">🖼 Alterar avatar</button>
+                        <button class="publish-button" type="button" onclick="abrirEditorBanner()">🎨 Alterar banner</button>
                         <button class="publish-button" type="button" onclick="abrirEditorPerfil()">✏️ Alterar nome e biografia</button>
+                    </div>
+
+                    <div id="banner-edit-box" class="post" style="display:none;margin-top:14px">
+                        <h3 style="margin-bottom:8px">Escolher banner</h3>
+                        <p style="color:#94a3b8;font-size:12px;margin-bottom:12px">Os banners são desbloqueados com moedas. O primeiro custa 250 moedas e os seguintes 500 moedas.</p>
+                        <div id="banner-options" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px"></div>
+                        <button class="publish-button" type="button" style="background:#334155;color:white;margin-top:12px" onclick="fecharEditorBanner()">Fechar</button>
                     </div>
 
                     <div id="profile-edit-box" class="post" style="display:none;margin-top:14px">
@@ -18132,6 +18301,81 @@ def aeron_mobile_home():
                     alert("Perfil atualizado com sucesso.");
                 } catch (e) { alert("Erro de ligação ao servidor."); }
             }
+
+            function fecharEditorBanner() {
+                const box = document.getElementById("banner-edit-box");
+                if (box) box.style.display = "none";
+            }
+
+            async function abrirEditorBanner() {
+                const box = document.getElementById("banner-edit-box");
+                const area = document.getElementById("banner-options");
+                if (!box || !area) return;
+                box.style.display = "block";
+                area.innerHTML = '<div class="empty">A carregar banners...</div>';
+                try {
+                    const r = await fetch("/mobile/banners/list", {credentials:"same-origin", cache:"no-store"});
+                    const d = await r.json();
+                    if (!r.ok || d.status !== "ok") throw new Error(d.msg || "Não foi possível carregar os banners.");
+                    area.innerHTML = "";
+                    (d.banners || []).forEach(b => {
+                        const card = document.createElement("div");
+                        card.style.cssText = "background:#080d18;border:1px solid #334155;border-radius:10px;padding:8px;overflow:hidden";
+                        const preview = document.createElement("div");
+                        preview.style.cssText = "height:76px;border-radius:7px;background:#1e293b center/cover no-repeat;margin-bottom:8px";
+                        preview.style.backgroundImage = 'url("' + b.url + '")';
+                        card.appendChild(preview);
+                        const label = document.createElement("div");
+                        label.style.cssText = "font-size:11px;color:#cbd5e1;margin-bottom:7px";
+                        label.textContent = b.selected ? "Em utilização" : (b.owned ? "Desbloqueado" : (b.available ? (d.banners.filter(x=>x.owned).length ? "500 moedas" : "250 moedas") : "Indisponível"));
+                        card.appendChild(label);
+                        const btn = document.createElement("button");
+                        btn.type = "button";
+                        btn.className = "publish-button";
+                        btn.style.cssText = "width:100%;padding:8px;font-size:11px";
+                        btn.disabled = !b.available || b.selected;
+                        btn.textContent = b.selected ? "Aplicado" : (b.owned ? "Aplicar" : "Desbloquear e aplicar");
+                        btn.onclick = () => selecionarBannerMobile(b.id, btn);
+                        card.appendChild(btn);
+                        area.appendChild(card);
+                    });
+                    if (!(d.banners || []).length) area.textContent = "Não existem banners disponíveis.";
+                } catch (e) {
+                    area.textContent = e.message || "Erro ao carregar banners.";
+                }
+            }
+
+            async function selecionarBannerMobile(bannerId, botao) {
+                if (botao) botao.disabled = true;
+                try {
+                    const r = await fetch("/mobile/banner/select", {
+                        method:"POST", credentials:"same-origin",
+                        headers:{"Content-Type":"application/json"},
+                        body:JSON.stringify({banner:bannerId})
+                    });
+                    const d = await r.json();
+                    if (!r.ok || d.status !== "ok") {
+                        alert(d.msg || "Não foi possível aplicar o banner.");
+                        return;
+                    }
+                    if (utilizador) {
+                        utilizador.banner = d.banner;
+                        utilizador.moedas = d.coins;
+                    }
+                    aplicarBanner(d.banner);
+                    const coins = document.getElementById("profile-coins");
+                    if (coins) coins.textContent = "🪙 " + d.coins;
+                    const welcomeCoins = document.getElementById("welcome-coins");
+                    if (welcomeCoins) welcomeCoins.textContent = "🪙 " + d.coins + " moedas";
+                    await abrirEditorBanner();
+                    alert(d.msg || "Banner aplicado.");
+                } catch (e) {
+                    alert("Erro de ligação ao servidor.");
+                } finally {
+                    if (botao) botao.disabled = false;
+                }
+            }
+
 
             async function abrirEditorAvatar() {
                 document.getElementById("avatar-edit-box").style.display = "block";
