@@ -2050,12 +2050,20 @@ def friend_zone_bloqueados_ids(user_id):
 # ================= ROTAS PÁGINAS =================
 @app.route("/")
 def home():
-    # O site oficial escolhe a experiência pelo dispositivo.
+    # URL principal do site para computador: /?layout=desktop.
+    if request.args.get("layout", "").lower() == "desktop":
+        return redirect("/desktop")
     user_agent = (request.headers.get("User-Agent") or "").lower()
     mobile_device = any(token in user_agent for token in (
         "android", "iphone", "ipad", "ipod", "mobile", "windows phone"
     ))
-    return redirect("/mobile" if mobile_device else "/desktop")
+    return redirect("/mobile/" if mobile_device else "/desktop")
+
+
+@app.route("/layout=desktop")
+def aeron_desktop_alias():
+    # Alias para quem escreve o exemplo /layout=desktop como caminho.
+    return redirect("/desktop")
 
 
 @app.route("/site-original")
@@ -15385,12 +15393,13 @@ def mobile_remember():
 # =====================================================
 
 @app.route("/mobile", methods=["GET"])
+@app.route("/mobile/", methods=["GET"])
 def aeron_mobile():
 
     user = mobile_user_atual()
 
     if user:
-        return redirect("/mobile/home")
+        return redirect("/desktop/home" if request.args.get("layout") == "desktop" else "/mobile/home")
 
     if session.get("user_id"):
         session.clear()
@@ -15630,7 +15639,7 @@ def aeron_mobile():
                             username: document.getElementById("username").value.trim(),
                             password: document.getElementById("password").value,
                             remember_me: false,
-                            platform: "AERON Mobile"
+                            platform: desktopMode ? "AERON Web" : "AERON Mobile"
                         })
                     });
 
@@ -15668,7 +15677,7 @@ def aeron_mobile():
                         }
                     }
 
-                    window.location.replace(desktopMode ? "/mobile/home?layout=desktop" : "/mobile/home");
+                    window.location.replace(desktopMode ? "/desktop/home" : "/mobile/home");
 
                 } catch (error) {
 
@@ -16884,15 +16893,29 @@ def mobile_ai_chat():
 @app.route("/aeron", methods=["GET"])
 @app.route("/desktop", methods=["GET"])
 def aeron_desktop():
-    # Usa a mesma aplicação e sessão AERON, preparada para ecrã largo.
+    # Entrada e login próprios do site de computador; o visual partilha a identidade AERON.
     if not mobile_user_atual():
-        return redirect("/mobile?layout=desktop")
-    return redirect("/mobile/home?layout=desktop")
+        login_response = aeron_mobile()
+        if not hasattr(login_response, "get_data"):
+            return login_response
+        login_html = login_response.get_data(as_text=True)
+        login_html = login_html.replace(
+            'const desktopMode = new URLSearchParams(window.location.search).get("layout") === "desktop";',
+            'const desktopMode = true;'
+        )
+        login_html = login_html.replace('<title>AERON | Mobile</title>', '<title>AERON | Site oficial</title>')
+        response = app.make_response(login_html)
+        response.headers["Cache-Control"] = "no-store, private"
+        response.headers["X-AERON-Experience"] = "desktop-login"
+        return response
+    return redirect("/desktop/home")
 
 
 @app.route("/mobile/home", methods=["GET"])
 def aeron_mobile_home():
 
+    if request.args.get("layout") == "desktop":
+        return redirect("/desktop/home")
     user = mobile_user_atual()
 
     if not user:
@@ -17530,7 +17553,7 @@ def aeron_mobile_home():
 
         <div class="menu" id="menu">
 
-            <button onclick="abrirLink('/suporte/new?user_id=' + encodeURIComponent(utilizador.id))">
+            <button onclick="abrirLink('/suporte/new')">
                 🎧 Suporte
             </button>
 
@@ -20320,7 +20343,7 @@ def aeron_mobile_home():
 
     if _aeron_admin_flag := (getattr(user, "role", None) == "admin" or user.id == 1):
         admin_shortcut = """
-        <a href="/admin" id="aeron-admin-shortcut"
+        <a href="/admin/tickets" id="aeron-admin-shortcut"
            style="position:fixed;right:18px;bottom:18px;z-index:9999;
            display:block;padding:12px 16px;border-radius:12px;
            background:#d6b65b;color:#080d18;font-weight:800;
@@ -20330,32 +20353,57 @@ def aeron_mobile_home():
         """
         pagina_home = pagina_home.replace("</body>", admin_shortcut + "\\n</body>", 1)
 
-    if request.args.get("layout") == "desktop":
-        desktop_script = """
-        <style>
-          @media (min-width: 900px) {
-            body { padding-bottom: 30px !important; }
-            main, .main, .content, .container { max-width: 1500px !important; }
-          }
-        </style>
-        <script>
-        document.addEventListener("DOMContentLoaded", function () {
-          const qr = document.getElementById("qr-reader-section");
-          if (qr) qr.remove();
-          document.querySelectorAll('a[href*="qr"],button[onclick*="QR"],[data-section*="qr"]').forEach(el => {
-            if (el.closest("#qr-reader-section")) return;
-            const label = (el.innerText || el.textContent || "").toLowerCase();
-            if (label.includes("qr") || label.includes("código")) el.remove();
-          });
-          document.title = "AERON | Site oficial";
-          document.body.classList.add("aeron-desktop");
-        });
-        </script>
-        """
-        pagina_home = pagina_home.replace("</body>", desktop_script + "\\n</body>", 1)
-
     response = app.make_response(pagina_home)
     response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.route("/desktop/home", methods=["GET"])
+def aeron_desktop_home():
+    '''Versão web independente: mantém o design AERON, sem leitor/ações QR.'''
+    user = mobile_user_atual()
+    if not user:
+        return redirect("/mobile?layout=desktop")
+
+    original_response = aeron_mobile_home()
+    if not hasattr(original_response, "get_data"):
+        return original_response
+    html = original_response.get_data(as_text=True)
+
+    # Retirar o botão do menu que abre o leitor QR.
+    html = re.sub(
+        r"\s*<button\b(?=[^>]*onclick=[\"']abrirLeitorQR\(\)[\"'])[^>]*>.*?</button>",
+        "", html, count=1, flags=re.IGNORECASE | re.DOTALL
+    )
+    # Retirar toda a secção do leitor QR do HTML entregue ao computador.
+    html = re.sub(
+        r"\s*<!--\s*LEITOR QR\s*-->\s*<section\b[^>]*id=[\"']qr-reader-section[\"'][^>]*>.*?</section>",
+        "", html, count=1, flags=re.IGNORECASE | re.DOTALL
+    )
+    html = re.sub(
+        r"\s*<button\b(?=[^>]*onclick=[\"']abrirLink\(\s*[\"']\/mobile\/authorized)[^>]*>.*?</button>",
+        "", html, count=1, flags=re.IGNORECASE | re.DOTALL
+    )
+    # A navegação comum não pode tentar alterar .style de painéis removidos.
+    html = html.replace(
+        'document.getElementById(id).style.display = "none";',
+        'const painel = document.getElementById(id); if (painel) painel.style.display = "none";'
+    )
+    # Substituir links com ID de utilizador por endpoints que usam a sessão.
+    html = html.replace("'/suporte/new?user_id=' + encodeURIComponent(utilizador.id)", "'/suporte/new'")
+    html = html.replace('<title>AERON | Mobile</title>', '<title>AERON | Site oficial</title>')
+    html = html.replace('window.location.replace("/mobile");', 'window.location.replace("/mobile?layout=desktop");')
+    html = html.replace('</body>', '''<style>
+      /* O computador conserva o sistema visual AERON, com área de trabalho larga. */
+      @media (min-width: 900px) {
+        body.aeron-desktop { min-width: 760px; }
+        body.aeron-desktop .container, body.aeron-desktop main { max-width: 1500px; }
+      }
+    </style><script>document.body.classList.add("aeron-desktop");</script></body>''', 1)
+
+    response = app.make_response(html)
+    response.headers["Cache-Control"] = "no-store, private"
+    response.headers["X-AERON-Experience"] = "desktop"
     return response
 
 
@@ -21089,9 +21137,17 @@ def mobile_authorized_revoke(sessao_id):
 @app.route("/suporte")
 def user_tickets():
 
-    user_id = request.args.get("user_id")
+    session_user_id = session.get("user_id")
+    if not session_user_id:
+        return redirect("/mobile")
+    user_id = int(session_user_id)
+    requested_user_id = request.args.get("user_id")
+    if requested_user_id and str(requested_user_id) != str(user_id):
+        return "Não tens autorização para consultar estes tickets.", 403
+    if requested_user_id:
+        return redirect("/suporte")
 
-    user = User.query.get(user_id)
+    user = db.session.get(User, user_id)
     if not user:
         return f"""
         <!DOCTYPE html>
@@ -21164,7 +21220,7 @@ def user_tickets():
 
         <h2>🎫 Os teus tickets</h2>
 
-        <a href="/suporte/new?user_id={user_id}"
+        <a href="/suporte/new"
            style="display:inline-block;margin-bottom:15px;padding:10px 12px;background:#22c55e;color:black;border-radius:8px;text-decoration:none;">
            + Criar novo ticket
         </a>
@@ -21180,9 +21236,17 @@ def user_tickets():
 @app.route("/suporte/new", methods=["GET", "POST"])
 def create_user_ticket():
 
-    user_id = request.args.get("user_id")
+    session_user_id = session.get("user_id")
+    if not session_user_id:
+        return redirect("/mobile")
+    user_id = int(session_user_id)
+    requested_user_id = request.args.get("user_id")
+    if requested_user_id and str(requested_user_id) != str(user_id):
+        return "Não tens autorização para criar tickets nesta conta.", 403
+    if requested_user_id and request.method == "GET":
+        return redirect("/suporte/new")
 
-    user = User.query.get(user_id)
+    user = db.session.get(User, user_id)
 
     # Reutiliza o estilo se o user_id for inválido aqui também
     if not user:
@@ -21310,7 +21374,7 @@ def create_user_ticket():
                 🎫 Enviar Ticket
             </button>
         </form>
-        <a href="/suporte?user_id={user_id}" style="display:block;margin-top:15px;text-align:center;color:white;">Voltar</a>
+        <a href="/suporte" style="display:block;margin-top:15px;text-align:center;color:white;">Voltar</a>
     </div>
     </body>
     </html>
@@ -21318,6 +21382,16 @@ def create_user_ticket():
 
 @app.route("/suporte/sucesso/<int:ticket_id>")
 def ticket_success(ticket_id):
+
+    current_user_id = session.get("user_id")
+    if not current_user_id:
+        return redirect("/mobile")
+    ticket = db.session.get(Ticket, ticket_id)
+    if not ticket:
+        return "Ticket não encontrado.", 404
+    current_user = db.session.get(User, int(current_user_id))
+    if not current_user or (ticket.user_id != current_user.id and not _aeron_is_admin(current_user)):
+        return "Não tens autorização para consultar este ticket.", 403
 
     return f"""
     <html>
@@ -21334,7 +21408,7 @@ def ticket_success(ticket_id):
                🔎 Abrir Ticket
             </a>
 
-            <a href="/suporte?user_id=1"
+            <a href="/suporte"
                style="display:block;margin-top:10px;color:white;">
                ← Voltar
             </a>
@@ -21985,7 +22059,7 @@ def rate_ticket(ticket_id):
     if ticket.rating is not None:
         return """
         <h2>Este ticket já foi avaliado.</h2>
-        <a href="/suporte?user_id={}">Voltar aos meus tickets</a>
+        <a href="/suporte">Voltar aos meus tickets</a>
         """.format(ticket.user_id)
 
     # Guardar avaliação
@@ -22028,7 +22102,7 @@ def rate_ticket(ticket_id):
                     Obrigado por avaliares o atendimento da AERON.
                 </p>
                 <p style="font-size:25px;">{}</p>
-                <a href="/suporte?user_id={}" style="
+                <a href="/suporte" style="
                     display:inline-block;
                     margin-top:15px;
                     padding:12px 22px;
@@ -22055,6 +22129,7 @@ from functools import wraps as _aeron_wraps
 from flask import abort as _aeron_abort
 
 def _aeron_current_user():
+    # A sessão de administração de tickets usa admin_ticket_id no fluxo legado.
     uid = session.get("user_id") or session.get("admin_ticket_id")
     if not uid:
         return None
@@ -22119,47 +22194,28 @@ def _aeron_enforce_authorization():
     if admin_ticket_match and not _aeron_is_admin(user):
         return jsonify(status="error", error="Acesso reservado a administradores."), 403
 
-    # Impedir que um utilizador comum altere o seu user_id por query string
-    # para consultar tickets de outra conta em páginas de suporte.
-    if path.startswith("/suporte") and request.method == "GET" and request.args.get("user_id"):
+    # O suporte usa sempre a identidade da sessão; user_id na URL nunca concede acesso.
+    if path in ("/suporte", "/suporte/new"):
         if not user:
             return redirect("/mobile")
-        try:
-            requested_id = int(request.args.get("user_id"))
-        except (TypeError, ValueError):
-            return "ID inválido.", 400
-        if requested_id != user.id and not _aeron_is_admin(user):
-            return "Não tens autorização para consultar estes tickets.", 403
+        requested_id = request.args.get("user_id")
+        if requested_id:
+            try:
+                requested_id = int(requested_id)
+            except (TypeError, ValueError):
+                return "ID inválido.", 400
+            if requested_id != user.id and not _aeron_is_admin(user):
+                return "Não tens autorização para consultar estes tickets.", 403
 
-@app.route("/admin", methods=["GET"])
-def aeron_admin_dashboard():
-    user = _aeron_current_user()
-    if not _aeron_is_admin(user):
-        return jsonify(status="error", error="Acesso reservado a administradores."), 403
-    return render_template_string("""
-    <!doctype html><html lang="pt"><head><meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>AERON | Administração</title>
-    <style>
-      *{box-sizing:border-box;font-family:Arial,sans-serif}
-      body{margin:0;background:#080d18;color:#f8fafc;padding:28px}
-      main{max-width:1100px;margin:auto}
-      h1{color:#d6b65b}p{color:#94a3b8}
-      .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px;margin-top:24px}
-      a{display:block;padding:20px;border:1px solid #334155;border-radius:14px;background:#111827;color:#f8fafc;text-decoration:none}
-      a:hover{border-color:#d6b65b}small{display:block;color:#94a3b8;margin-top:8px}
-    </style></head><body><main>
-      <h1>🛡️ Painel de Administração AERON</h1>
-      <p>Área privada. Apenas contas com permissões administrativas podem aceder.</p>
-      <div class="grid">
-        <a href="/admin/tickets">🎫 Tickets e suporte<small>Consultar tickets, responder e acompanhar pedidos.</small></a>
-        <a href="/admin/stats">📊 Estatísticas<small>Consultar indicadores administrativos.</small></a>
-        <a href="/admin/admins">👑 Administradores<small>Consultar a gestão de contas administrativas.</small></a>
-        <a href="/admins">👥 Lista de administradores<small>Consultar administradores registados.</small></a>
-      </div>
-      <p style="margin-top:24px"><a href="/mobile/home">Voltar à AERON</a></p>
-    </main></body></html>
-    """)
+    success_match = re.match(r"^/suporte/sucesso/([0-9]+)$", path)
+    if success_match:
+        if not user:
+            return redirect("/mobile")
+        ticket = db.session.get(Ticket, int(success_match.group(1)))
+        if not ticket:
+            return "Ticket não encontrado.", 404
+        if ticket.user_id != user.id and not _aeron_is_admin(user):
+            return "Não tens autorização para consultar este ticket.", 403
 
 # No-cache for authenticated pages; security headers for all responses.
 @app.after_request
