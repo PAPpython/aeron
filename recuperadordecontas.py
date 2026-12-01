@@ -2811,7 +2811,7 @@ def check_recovery_email():
 def listar_posts():
 
     # ID do utilizador que está a consultar o feed
-    meu_id = request.args.get("user_id", type=int)
+    meu_id = session.get("user_id") or request.args.get("user_id", type=int)
 
     # ==========================================
     # IDENTIFICAR UTILIZADORES BLOQUEADOS
@@ -7816,12 +7816,86 @@ def edit_user(user_id):
 @app.route("/admin")
 @app.route("/admin/dashboard")
 def aeron_admin_dashboard():
-    admin_id = session.get("admin_ticket_id") or session.get("user_id")
-    if not admin_id or not is_admin(admin_id):
-        return redirect("/admin/tickets/login")
-    admin = User.query.get(int(admin_id))
-    nome = escape(admin.username if admin else "Administrador")
-    return f"""<!doctype html><html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Painel AERON</title><style>*{{box-sizing:border-box}}body{{margin:0;background:radial-gradient(circle at 20% 0%,#1d3b64,#070d18 65%);color:#edf4ff;font-family:Arial,sans-serif;padding:35px 18px}}main{{max-width:1000px;margin:auto}}.top{{display:flex;justify-content:space-between;align-items:center;gap:15px;flex-wrap:wrap}}h1{{letter-spacing:3px;color:#a8d1ff}}.muted{{color:#9baec7}}.grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;margin-top:28px}}a.card{{display:block;padding:24px;border:1px solid #ffffff20;border-radius:18px;background:linear-gradient(145deg,#172b47,#0c1729);color:#eef6ff;text-decoration:none;transition:.2s}}a.card:hover{{transform:translateY(-3px);border-color:#6aa9ed}}.card b{{display:block;font-size:17px;margin-bottom:8px;color:#b8d9ff}}.card span{{font-size:13px;color:#aabbd0;line-height:1.6}}.back{{color:#a8d1ff;text-decoration:none}}</style></head><body><main><div class="top"><div><div class="muted">AERON · MASTERING PERFORMANCE</div><h1>PAINEL DE ADMINISTRAÇÃO</h1><p class="muted">Sessão de administrador: <b>{nome}</b></p></div><a class="back" href="/desktop/home">Voltar à AERON ↗</a></div><div class="grid"><a class="card" href="/admin/tickets"><b>Tickets de suporte</b><span>Consultar, responder e acompanhar pedidos de suporte.</span></a><a class="card" href="/admin/tickets?section=reports"><b>Denúncias</b><span>Aceder à área de moderação e análise de denúncias disponível no painel.</span></a><a class="card" href="/admin/stats"><b>Estatísticas</b><span>Consultar os indicadores administrativos disponíveis.</span></a><a class="card" href="/admin/admin-stats"><b>Estatísticas de administradores</b><span>Consultar informação e atividade administrativa.</span></a></div></main></body></html>"""
+    user = mobile_user_atual()
+    if not user or not _aeron_is_admin(user):
+        return redirect("/desktop" if not user else "/desktop/home")
+    nome = escape(user.username or "Administrador")
+    return f'''<!doctype html>
+<html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AERON · Painel Admin</title><style>
+*{{box-sizing:border-box}}body{{margin:0;background:#0f172a;color:#e5e7eb;font-family:Arial,sans-serif;padding:28px 18px 45px}}
+main{{max-width:1120px;margin:auto}}.top{{display:flex;justify-content:space-between;align-items:center;gap:15px;flex-wrap:wrap;text-align:left}}
+h1{{font-size:clamp(25px,4vw,34px);color:#ef4444;margin:8px 0}}.muted{{color:#9ca3af}}.back{{color:#fca5a5;text-decoration:none;font-weight:bold}}
+.grid{{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin-top:30px}}
+.card{{min-height:112px;border:2px solid #7f1d1d;border-radius:14px;background:#111827;padding:8px}}
+.card button{{width:100%;height:100%;min-height:92px;border:0;border-radius:9px;background:#b91c1c;color:white;font-size:15px;font-weight:700;cursor:pointer;white-space:pre-line;padding:12px;transition:background .15s}}
+.card button:hover{{background:#dc2626}}.card button:focus-visible{{outline:3px solid #fca5a5;outline-offset:3px}}
+.notice{{margin-top:22px;color:#cbd5e1;font-size:13px;min-height:20px}}@media(max-width:760px){{.grid{{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}}}}
+@media(max-width:430px){{.grid{{grid-template-columns:1fr}}body{{padding:18px 12px}}}}
+</style></head><body><main><div class="top"><div><div class="muted">AERON · FERRAMENTAS DO SISTEMA</div><h1>🛡 PAINEL ADMIN</h1><p class="muted">Sessão de administrador: <b>{nome}</b></p></div><a class="back" href="/desktop/home">← Voltar à AERON</a></div>
+<div class="grid">
+<div class="card"><button onclick="acao('ban')">🚫
+Banir Utilizador</button></div>
+<div class="card"><button onclick="acao('unban')">✅
+Desbanir Utilizador</button></div>
+<div class="card"><button onclick="acao('warning')">⚠
+Enviar Aviso</button></div>
+<div class="card"><button onclick="acao('delete-post')">📄
+Apagar Post</button></div>
+<div class="card"><button onclick="acao('delete-comment')">💬
+Apagar Comentário</button></div>
+<div class="card"><button onclick="acao('block')">🔒
+Bloquear Utilizador</button></div>
+<div class="card"><button onclick="acao('unblock')">🔓
+Desbloquear Utilizador</button></div>
+<div class="card"><button onclick="acao('suspend-ia')">⏳
+Suspender IA</button></div>
+<div class="card"><button onclick="acao('ban-ia')">☠
+Banir IA Permanente</button></div>
+<div class="card"><button onclick="acao('promote')">👑
+Promover Admin</button></div>
+<div class="card"><button onclick="acao('demote')">⬇
+Remover Admin</button></div>
+<div class="card"><button onclick="acao('delete-user')">🗑
+Apagar Conta</button></div>
+<div class="card"><button onclick="location.href='/admin/tickets'">🎫
+Tickets</button></div>
+<div class="card"><button onclick="location.href='/admin/tickets?section=reports'">🚨
+Denúncias</button></div>
+<div class="card"><button onclick="location.href='/admin/admins'">👮
+Admins</button></div>
+<div class="card"><button onclick="location.href='/admin/stats'">📊
+Estatísticas Admin</button></div>
+</div><div id="notice" class="notice" role="status"></div></main>
+<script>
+async function enviar(url, method, dados){{
+ const r=await fetch(url,{{method:method,credentials:'same-origin',headers:{{'Content-Type':'application/json'}},body:JSON.stringify(dados||{{}})}});
+ let d={{}};try{{d=await r.json()}}catch(e){{}}
+ if(!r.ok)throw new Error(d.error||d.msg||('Pedido recusado (HTTP '+r.status+').'));
+ return d;
+}}
+async function acao(tipo){{
+ const n=document.getElementById('notice');let id,extra={{}};
+ try{{
+  if(['ban','unban','warning','block','unblock','suspend-ia','ban-ia','promote','demote','delete-user'].includes(tipo)){{
+   id=prompt('Indica o ID do utilizador:');if(!id)return;if(!/^[0-9]+$/.test(id))throw new Error('ID inválido.');
+  }}
+  if(tipo==='ban'){{extra.motivo=prompt('Motivo do banimento:')||'Violação das regras';await enviar('/admin/ban/'+id,'POST',{{admin_id:{user.id},...extra}})}}
+  else if(tipo==='unban')await enviar('/admin/unban/'+id,'POST',{{admin_id:{user.id}}});
+  else if(tipo==='warning'){{extra.motivo=prompt('Escreve o aviso:');if(!extra.motivo)return;await enviar('/admin/avisar-user','POST',{{user_id:id,...extra}})}}
+  else if(tipo==='block'){{let dias=prompt('Durante quantos dias?','7');if(!dias)return;await enviar('/admin/block/'+id,'POST',{{admin_id:{user.id},dias:Number(dias)}})}}
+  else if(tipo==='unblock')await enviar('/admin/unblock/'+id,'POST',{{admin_id:{user.id}}});
+  else if(tipo==='suspend-ia'){{let horas=prompt('Duração (ex.: 3 horas, 2 dias ou 1 semana):','3 horas');if(!horas)return;await enviar('/admin/suspend-ia/'+id,'POST',{{admin_id:{user.id},horas}})}}
+  else if(tipo==='ban-ia')await enviar('/admin/ban-ia/'+id,'POST',{{}});
+  else if(tipo==='promote')await enviar('/admin/promote','POST',{{admin_id:{user.id},user_id:id}});
+  else if(tipo==='demote')await enviar('/admin/demote','POST',{{admin_id:{user.id},user_id:id}});
+  else if(tipo==='delete-user'){{if(!confirm('Tens a certeza que queres apagar a conta '+id+'?'))return;await enviar('/admin/delete-user/'+id,'DELETE',{{}})}}
+  else if(tipo==='delete-post'){{id=prompt('ID do post a apagar:');if(!id)return;await enviar('/admin/posts/'+encodeURIComponent(id),'DELETE',{{admin_id:{user.id}}})}}
+  else if(tipo==='delete-comment'){{id=prompt('ID do comentário a apagar:');if(!id)return;await enviar('/admin/comments/'+encodeURIComponent(id),'DELETE',{{admin_id:{user.id}}})}}
+  n.textContent='Operação concluída com sucesso.';
+ }}catch(e){{n.textContent='Não foi possível concluir: '+e.message;}}
+}}
+</script></body></html>'''
 
 
 @app.route("/admin/tickets")
@@ -17970,10 +18044,10 @@ def aeron_mobile_home():
 
             /* Layout desktop: mesma identidade AERON, com conteúdo mais largo. */
             @media(min-width:900px) {
-                body { padding-bottom: 28px; }
+                body { padding-bottom: 108px; }
                 main { max-width: 1180px; margin: 0 auto; padding: 24px 28px; }
                 header { padding: 0 max(28px, calc((100vw - 1180px)/2)); }
-                .bottom-nav { position: sticky; bottom: auto; max-width: 1180px; margin: 18px auto 0; border: 1px solid #263247; border-radius: 16px; }
+                .bottom-nav { position: fixed; left: 50%; transform: translateX(-50%); bottom: 18px; width: min(1180px, calc(100% - 56px)); max-width: 1180px; margin: 0; border: 1px solid #263247; border-radius: 16px; box-shadow: 0 12px 35px #0009; }
                 .bottom-nav button { min-height: 58px; flex-direction: row; font-size: 13px; }
                 .bottom-nav button span { font-size: 19px; }
                 .menu { right: max(24px, calc((100vw - 1180px)/2)); }
@@ -19164,24 +19238,27 @@ def aeron_mobile_home():
                 try {
 
                     const response = await fetch(
-                        "/posts?user_id=" + encodeURIComponent(utilizador.id),
+                        "/posts",
                         {
                             credentials: "same-origin",
-                            cache: "no-store"
+                            cache: "no-store",
+                            headers: { "Accept": "application/json" }
                         }
                     );
 
                     if (!response.ok) {
-
-                        feed.textContent =
-                            "Não foi possível carregar o feed.";
-
+                        const detalhe = await response.text().catch(() => "");
+                        console.error("AERON feed: HTTP", response.status, detalhe);
+                        feed.textContent = "Não foi possível carregar o feed (HTTP " + response.status + ").";
                         return;
                     }
 
                     const posts = await response.json();
-
-                    publicacoes = Array.isArray(posts) ? posts : [];
+                    if (!Array.isArray(posts)) {
+                        console.error("AERON feed: resposta inesperada", posts);
+                        throw new Error("O servidor não devolveu uma lista de publicações.");
+                    }
+                    publicacoes = posts;
 
                     feed.innerHTML = "";
 
@@ -19208,9 +19285,8 @@ def aeron_mobile_home():
 
                 } catch (error) {
 
-                    console.error(error);
-
-                    feed.textContent = "Erro ao carregar publicações.";
+                    console.error("AERON feed: erro ao carregar publicações", error);
+                    feed.textContent = "Erro ao carregar publicações. Atualiza a página e tenta novamente.";
                 }
             }
 
@@ -20809,8 +20885,8 @@ def aeron_mobile_home():
 
     if _aeron_admin_flag := (getattr(user, "role", None) == "admin" or user.id == 1):
         admin_shortcut = """
-        <a href="/admin/tickets" id="aeron-admin-shortcut"
-           style="position:fixed;right:18px;bottom:18px;z-index:9999;
+        <a href="/admin/dashboard" id="aeron-admin-shortcut"
+           style="position:fixed;right:18px;bottom:112px;z-index:9999;
            display:block;padding:12px 16px;border-radius:12px;
            background:#d6b65b;color:#080d18;font-weight:800;
            text-decoration:none;box-shadow:0 8px 28px #0008">
