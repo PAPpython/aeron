@@ -15511,19 +15511,26 @@ def aeron_mobile():
                     <h2>Registar</h2>
                     <p class="description">Junta-te à comunidade automóvel AERON. Cria a tua conta para começares a participar.</p>
                     <form id="register-form">
-                        <label for="register-username">Nome de utilizador</label>
-                        <input type="text" id="register-username" placeholder="Escolhe um nome de utilizador" maxlength="15" autocomplete="username" required>
-                        <details class="register-rule"><summary>REGRAS DE NOME DE UTILIZADOR</summary><div>Entre 4 e 15 caracteres; apenas letras, números, pontos e underscores; pelo menos 4 letras. O nome deve ser único e não pode incluir conteúdo ofensivo.</div></details>
-                        <label for="register-email">Email</label>
-                        <input type="email" id="register-email" placeholder="O teu endereço de email" maxlength="120" autocomplete="email" required>
-                        <label for="register-password">Password</label>
-                        <div class="password-field"><input type="password" id="register-password" placeholder="Cria uma password segura" maxlength="30" autocomplete="new-password" required><button type="button" class="password-eye" aria-label="Mostrar password" onclick="toggleAeronPassword('register-password',this)">◉</button></div>
-                        <details class="register-rule"><summary>REGRAS DA PASSWORD</summary><div>Entre 8 e 30 caracteres, com pelo menos uma letra maiúscula, uma minúscula, um número e um símbolo especial. Evita utilizar passwords que já uses noutros serviços.</div></details>
-                        <div class="register-doc-links"><a href="/documentos/termos.pdf" target="_blank">Termos e Condições (PDF)</a><a href="/documentos/regras-comunidade.pdf" target="_blank">Regras da Comunidade (PDF)</a></div>
-                    <label class="birth-label" for="register-birth">Data de nascimento</label>
-                        <input type="date" id="register-birth" required>
-                        <p class="register-age-note">A criação de conta exige idade mínima de 18 anos.</p>
-                        <div style="background:#0b1220;border:1px solid #334155;border-radius:12px;padding:14px;margin:12px 0">
+                        <div class="register-field">
+                            <label for="register-username">Nome de utilizador</label>
+                            <input type="text" id="register-username" placeholder="Escolhe um nome de utilizador" maxlength="15" autocomplete="username" required>
+                            <details class="register-rule"><summary>REGRAS DE NOME DE UTILIZADOR</summary><div>Entre 4 e 15 caracteres; apenas letras, números, pontos e underscores; pelo menos 4 letras. O nome deve ser único e não pode incluir conteúdo ofensivo.</div></details>
+                        </div>
+                        <div class="register-field">
+                            <label for="register-email">Email</label>
+                            <input type="email" id="register-email" placeholder="O teu endereço de email" maxlength="120" autocomplete="email" required>
+                        </div>
+                        <div class="register-field">
+                            <label for="register-password">Password</label>
+                            <div class="password-field"><input type="password" id="register-password" placeholder="Cria uma password segura" maxlength="30" autocomplete="new-password" required><button type="button" class="password-eye" aria-label="Mostrar password" onclick="toggleAeronPassword('register-password',this)">◉</button></div>
+                            <details class="register-rule"><summary>REGRAS DA PASSWORD</summary><div>Entre 8 e 30 caracteres, com pelo menos uma letra maiúscula, uma minúscula, um número e um símbolo especial. Evita utilizar passwords que já uses noutros serviços.</div></details>
+                        </div>
+                        <div class="register-field">
+                            <label class="birth-label" for="register-birth">Data de nascimento</label>
+                            <input type="date" id="register-birth" required>
+                            <p class="register-age-note">A criação de conta exige idade mínima de 18 anos.</p>
+                        </div>
+                        <div class="register-captcha" style="background:#0b1220;border:1px solid #334155;border-radius:12px;padding:14px;margin:12px 0">
                             <label for="register-captcha-answer" id="register-captcha-question">A carregar captcha...</label>
                             <input type="text" id="register-captcha-answer" inputmode="numeric" autocomplete="off" placeholder="Resposta do captcha" required>
                             <button type="button" class="secondary" onclick="carregarCaptcha()">↻ Atualizar captcha</button>
@@ -16962,6 +16969,36 @@ def aeron_desktop():
         .rule-details{padding:12px 14px;margin:6px 0 12px;border:1px solid #334155;border-radius:10px;background:#0b1423;color:#b9c5d6;font-size:12px;line-height:1.7}
         .rule-details ul{padding-left:18px;margin-top:5px}
         .birth-label{display:block;margin:14px 0 7px;color:#cbd5e1;font-size:12px;font-weight:700}
+        /* Registo desktop: formulário largo, organizado e sem elementos sobrepostos */
+        body:has(#register-card:not(.hidden)){overflow-y:auto!important;align-items:flex-start!important;padding:0!important}
+        body:has(#register-card:not(.hidden))>.container{position:relative!important;left:auto!important;top:auto!important;transform:none!important;width:min(92vw,1180px)!important;max-width:1180px!important;margin:28px auto 24px!important;padding:22px 30px!important;max-height:calc(100vh - 42px)!important;overflow-y:auto!important;overflow-x:hidden!important;background:linear-gradient(145deg,rgba(10,25,46,.94),rgba(4,11,23,.94))!important;border:1px solid #47709b66!important;border-radius:24px!important;box-shadow:0 24px 80px #0009!important}
+        body:has(#register-card:not(.hidden)) .desktop-topnav{display:none!important}
+        body:has(#register-card:not(.hidden)) .desktop-showcase{position:fixed!important;inset:0!important;left:0!important;right:0!important;top:0!important;transform:none!important;min-height:0!important;width:100%!important;padding:0!important;display:flex!important;justify-content:center!important;align-items:center!important;pointer-events:none!important;border:0!important;border-radius:0!important;background:transparent!important;box-shadow:none!important;opacity:.13!important;filter:blur(1.7px)!important;z-index:0!important}
+        body:has(#register-card:not(.hidden)) .desktop-showcase img{width:190px!important;height:190px!important;margin:0!important}
+        body:has(#register-card:not(.hidden)) .desktop-showcase h1{font-size:clamp(72px,12vw,150px)!important;letter-spacing:16px!important;margin:0!important}
+        body:has(#register-card:not(.hidden)) .desktop-showcase .eyebrow,body:has(#register-card:not(.hidden)) .desktop-showcase .brand-subtitle,body:has(#register-card:not(.hidden)) .desktop-showcase p,body:has(#register-card:not(.hidden)) .desktop-showcase .showcase-pills,body:has(#register-card:not(.hidden)) .desktop-showcase .creator-credit,body:has(#register-card:not(.hidden)) .desktop-showcase .project-credit{display:none!important}
+        body:has(#register-card:not(.hidden))>.container>.logo{display:none!important}
+        body:has(#register-card:not(.hidden)) #register-card{display:block!important;position:relative!important;z-index:2!important;margin:0!important;background:rgba(8,19,35,.76)!important;border:1px solid #385b80!important;border-radius:20px!important;padding:22px 30px!important;backdrop-filter:blur(12px)!important}
+        body:has(#register-card:not(.hidden)) #register-card h2{font-size:27px!important;margin-bottom:5px!important;color:#e8f2ff!important}
+        body:has(#register-card:not(.hidden)) #register-card .description{margin-bottom:18px!important}
+        body:has(#register-card:not(.hidden)) #register-form{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;column-gap:28px!important;row-gap:2px!important;align-items:start!important}
+        body:has(#register-card:not(.hidden)) #register-form .register-field{min-width:0!important;display:flex!important;flex-direction:column!important}
+        body:has(#register-card:not(.hidden)) #register-form label{margin:5px 0 6px!important}
+        body:has(#register-card:not(.hidden)) #register-form input{margin:0 0 7px!important;padding:12px 14px!important;min-height:43px!important}
+        body:has(#register-card:not(.hidden)) #register-form .register-rule{margin:0 0 7px!important}
+        body:has(#register-card:not(.hidden)) #register-form .register-rule summary{padding:8px 10px!important}
+        body:has(#register-card:not(.hidden)) #register-form .register-rule div{padding:0 11px 9px!important}
+        body:has(#register-card:not(.hidden)) #register-form .password-field{width:100%!important;margin-bottom:7px!important}
+        body:has(#register-card:not(.hidden)) #register-form .password-field input{padding-right:48px!important;margin:0!important}
+        body:has(#register-card:not(.hidden)) #register-form .password-eye{position:absolute!important;right:8px!important;top:50%!important;transform:translateY(-50%)!important;width:auto!important;min-width:38px!important;height:36px!important;padding:6px!important;margin:0!important;z-index:4!important;background:transparent!important;border:0!important;color:#a9d2ff!important}
+        body:has(#register-card:not(.hidden)) #register-form .register-captcha{grid-column:1/-1!important;display:grid!important;grid-template-columns:1fr minmax(220px,1fr) auto!important;gap:12px!important;align-items:center!important;margin:8px 0 10px!important;padding:11px 14px!important}
+        body:has(#register-card:not(.hidden)) #register-form .register-captcha label{margin:0!important}
+        body:has(#register-card:not(.hidden)) #register-form .register-captcha input{margin:0!important}
+        body:has(#register-card:not(.hidden)) #register-form .register-captcha button{width:auto!important;white-space:nowrap!important;margin:0!important;padding:11px 14px!important}
+        body:has(#register-card:not(.hidden)) #register-form #register-button{grid-column:1/-1!important;margin-top:3px!important;padding:14px!important}
+        body:has(#register-card:not(.hidden)) #register-card #register-message,body:has(#register-card:not(.hidden)) #register-card>button.secondary{max-width:520px!important;margin-left:auto!important;margin-right:auto!important}
+        @media(max-width:760px){body:has(#register-card:not(.hidden))>.container{width:96vw!important;margin:10px auto!important;padding:10px!important;max-height:calc(100vh - 20px)!important}body:has(#register-card:not(.hidden)) #register-card{padding:16px!important}body:has(#register-card:not(.hidden)) #register-form{grid-template-columns:1fr!important}body:has(#register-card:not(.hidden)) #register-form .register-captcha{grid-template-columns:1fr!important}body:has(#register-card:not(.hidden)) #register-form #register-button{grid-column:1!important}}
+        @media(min-width:761px) and (max-height:760px){body:has(#register-card:not(.hidden))>.container{margin:10px auto!important;padding:12px 20px!important;max-height:calc(100vh - 20px)!important}body:has(#register-card:not(.hidden)) #register-card{padding:12px 20px!important}body:has(#register-card:not(.hidden)) #register-card .description{margin-bottom:8px!important}body:has(#register-card:not(.hidden)) #register-form input{min-height:37px!important;padding:9px 12px!important}body:has(#register-card:not(.hidden)) #register-form .register-rule summary{padding:6px 9px!important}body:has(#register-card:not(.hidden)) #register-form .register-captcha{padding:7px 10px!important;margin:4px 0!important}}
         """
         desktop_nav = """<nav class="desktop-topnav">
           <a href="/desktop/terms">Termos e Condições</a>
