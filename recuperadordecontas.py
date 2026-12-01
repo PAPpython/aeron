@@ -15793,7 +15793,9 @@ def aeron_mobile():
 
         <meta name="theme-color" content="#080d18">
 
-        <title>AERON | Mobile</title>
+        <link rel="icon" type="image/png" href="/static/LOGO/AERON.png">
+
+        <title>AERON</title>
 
         <style>
 
@@ -17409,7 +17411,7 @@ def aeron_desktop():
             'const desktopMode = new URLSearchParams(window.location.search).get("layout") === "desktop";',
             'const desktopMode = true;'
         )
-        login_html = login_html.replace('<title>AERON | Mobile</title>', '<title>AERON | Site oficial</title>')
+        login_html = login_html.replace('<title>AERON | Mobile</title>', '<title>AERON</title>')
         login_html = login_html.replace('href="/login/google?next=/mobile/home"', 'href="/login/google?next=/desktop/home"')
         login_html = login_html.replace('Guardar conta neste telemóvel', 'Guardar conta no seu PC')
         login_html = login_html.replace('Queres guardar a tua conta neste telemóvel?', 'Pretende guardar a sua conta neste PC?')
@@ -17689,7 +17691,9 @@ def aeron_mobile_home():
 
         <meta name="theme-color" content="#080d18">
 
-        <title>AERON | Mobile</title>
+        <link rel="icon" type="image/png" href="/static/LOGO/AERON.png">
+
+        <title>AERON</title>
 
         <style>
 
@@ -21197,7 +21201,7 @@ def aeron_desktop_home():
     )
     # Substituir links com ID de utilizador por endpoints que usam a sessão.
     html = html.replace("'/suporte/new?user_id=' + encodeURIComponent(utilizador.id)", "'/suporte/new'")
-    html = html.replace('<title>AERON | Mobile</title>', '<title>AERON | Site oficial</title>')
+    html = html.replace('<title>AERON | Mobile</title>', '<title>AERON</title>')
     html = html.replace('window.location.replace("/mobile");', 'window.location.replace("/desktop");')
     html = html.replace('Queres guardar a tua conta neste telemóvel?', 'Pretende guardar a sua conta neste PC?')
     html = html.replace('Podes abrir a AERON Web neste telemóvel.', 'Podes abrir a AERON no seu PC.')
