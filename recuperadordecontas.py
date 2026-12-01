@@ -1360,6 +1360,9 @@ class Ticket(db.Model):
     status = db.Column(db.String(20), default="open")
 
     rating = db.Column(db.Integer, nullable=True)
+    # Momento exato em que o utilizador submeteu a avaliação.
+    # Permite filtrar avaliações por mês sem inferir a data a partir de updated_at.
+    rating_at = db.Column(db.DateTime, nullable=True, index=True)
 
     close_pending = db.Column(db.Boolean, default=False)
     close_requested_by = db.Column(db.String(20), nullable=True)
@@ -1752,6 +1755,20 @@ class GoogleLogin(db.Model):
 # ================= CRIAR TABELAS =================
 with app.app_context():
     db.create_all()
+
+# Migração compatível: acrescenta apenas a coluna de data da avaliação,
+# preservando todos os tickets e avaliações já existentes.
+with app.app_context():
+    inspector = inspect(db.engine)
+    if "tickets" in inspector.get_table_names():
+        ticket_columns = {
+            coluna["name"] for coluna in inspector.get_columns("tickets")
+        }
+        if "rating_at" not in ticket_columns:
+            with db.engine.begin() as connection:
+                connection.execute(
+                    text("ALTER TABLE tickets ADD COLUMN rating_at TIMESTAMP")
+                )
 
 
 # ============================================================
@@ -6063,6 +6080,14 @@ def ban_ia(user_id):
 
     db.session.commit()
 
+    registar_acao_admin(
+        admin_id=admin_id,
+        action="ban_ia",
+        target_type="user",
+        target_id=user.id,
+        description=f"IA banida permanentemente para {user.username}"
+    )
+
     return jsonify(status="banido")
 
 # =========================================================
@@ -6090,6 +6115,14 @@ def admin_unban_ia(user_id):
 
     db.session.commit()
 
+    registar_acao_admin(
+        admin_id=admin_id,
+        action="unban_ia",
+        target_type="user",
+        target_id=user.id,
+        description=f"Banimento da IA removido para {user.username}"
+    )
+
     return jsonify(status="ok")
 
 @app.route("/admin/add-moedas", methods=["POST"])
@@ -6112,6 +6145,14 @@ def admin_add_moedas():
     user.moedas += moedas
 
     db.session.commit()
+
+    registar_acao_admin(
+        admin_id=admin_id,
+        action="coins_adjusted",
+        target_type="user",
+        target_id=user.id,
+        description=f"Saldo de moedas de {user.username} ajustado em {moedas}"
+    )
 
     return jsonify(
         status="ok",
@@ -6190,7 +6231,7 @@ def listar_admins_admin():
             linhas.append(
                 f"<tr><td>#{admin.id}</td><td>{username}</td><td>{codigo}</td>"
                 f"<td>{total_tickets}</td><td>{media:.2f} / 5 ({avaliacoes})</td>"
-                f"<td><a href='/admin/admin/{admin.id}/stats'>Ver estatísticas</a></td></tr>"
+                f"<td><a href='/admin/stats?admin_id={admin.id}'>Ver estatísticas</a></td></tr>"
             )
         tabela = "".join(linhas) or "<tr><td colspan='6'>Ainda não existem administradores.</td></tr>"
         return f'''<!doctype html><html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Administradores</title>
@@ -6297,9 +6338,18 @@ def admin_delete_user(user_id):
         )
     ).delete()
 
-    # 🗑 apagar user
+    # 🗑 apagar user e registar a ação antes de perder o nome de utilizador.
+    username_apagado = user.username or f"utilizador #{user.id}"
     db.session.delete(user)
     db.session.commit()
+
+    registar_acao_admin(
+        admin_id=admin_id,
+        action="user_deleted",
+        target_type="user",
+        target_id=user_id,
+        description=f"Conta {username_apagado} apagada pelo administrador"
+    )
 
     return jsonify(status="ok")
 
@@ -6342,6 +6392,14 @@ def avisar_user():
     ))
 
     db.session.commit()
+
+    registar_acao_admin(
+        admin_id=admin_id,
+        action="warning",
+        target_type="user",
+        target_id=user.id,
+        description=f"Aviso enviado a {user.username}. Motivo: {motivo}"
+    )
 
     return jsonify(
         status="ok",
@@ -8730,59 +8788,161 @@ def admin_tickets():
     </html>
     """
 
+@app.route("/admin/report/<int:report_id>/resolve", methods=["POST"])
+def resolver_denuncia_report(report_id):
+    admin_id = session.get("admin_ticket_id") or session.get("user_id")
+    if not is_admin(admin_id):
+        return jsonify(status="error", error="Sem permissão."), 403
+
+    denuncia = db.session.get(Report, report_id)
+    if not denuncia:
+        return "Denúncia não encontrada.", 404
+
+    estado_atual = str(denuncia.estado or "").strip().lower()
+    if estado_atual in ("resolvido", "resolvida", "resolved", "closed", "fechado", "fechada"):
+        return redirect("/admin/tickets?section=reports")
+
+    try:
+        denuncia.estado = "resolvido"
+        denuncia.resolvido_por = int(admin_id)
+        denuncia.resolvido_em = datetime.utcnow()
+        db.session.commit()
+
+        registar_acao_admin(
+            admin_id=admin_id,
+            action="report_resolved",
+            target_type="report",
+            target_id=denuncia.id,
+            description=f"Denúncia de conteúdo #{denuncia.id} resolvida"
+        )
+        return redirect("/admin/tickets?section=reports")
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Erro ao resolver denúncia %s", report_id)
+        return "Não foi possível resolver a denúncia.", 500
+
+
+def _render_admin_login_page(error_title=None, error_message=None, status_code=200, username=""):
+    """Ecrã de login e mensagens de acesso do painel AERON."""
+    titulo = escape(error_title or "Acesso administrativo")
+    mensagem = escape(error_message or "Inicia sessão para gerir os tickets de suporte.")
+    nome = escape(username or "")
+    erro_html = ""
+    if error_title:
+        erro_html = f"""
+        <section class="error-card" role="alert">
+            <div class="warning">⚠️</div>
+            <h1>{titulo}</h1>
+            <p>{mensagem}</p>
+            <a class="retry" href="/admin/tickets/login">Voltar ao login</a>
+        </section>
+        """
+    else:
+        erro_html = f"""
+        <section class="login-card">
+            <h1>Área administrativa</h1>
+            <p class="subtitle">Entra com a tua conta AERON de administrador.</p>
+            <form method="POST" action="/admin/tickets/login">
+                <label for="username">Nome de utilizador</label>
+                <input id="username" name="username" autocomplete="username"
+                       value="{nome}" placeholder="O teu username" required>
+                <label for="password">Palavra-passe</label>
+                <input id="password" name="password" type="password"
+                       autocomplete="current-password" placeholder="A tua palavra-passe" required>
+                <button type="submit">Entrar no painel</button>
+            </form>
+            <a class="back" href="/">← Voltar ao início</a>
+        </section>
+        """
+    html = f"""<!doctype html>
+<html lang="pt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0b1224">
+<title>AERON · {titulo if error_title else 'Login administrativo'}</title>
+<style>
+*{{box-sizing:border-box}}
+body{{margin:0;min-height:100vh;font-family:Arial,Helvetica,sans-serif;color:#f8fafc;
+background:linear-gradient(90deg,#080d1b 0%,#101a32 24%,#101a32 75%,#2455b7 100%);
+display:flex;align-items:center;justify-content:center;padding:24px}}
+.shell{{width:min(700px,100%);min-height:590px;background:#0e172c;
+border-left:1px solid rgba(245,190,65,.2);border-right:1px solid rgba(245,190,65,.2);
+display:flex;flex-direction:column;align-items:center;justify-content:center;
+padding:34px 28px;text-align:center;box-shadow:0 24px 80px #0008}}
+.logo{{width:150px;height:150px;object-fit:contain;margin:0 auto 28px}}
+h1{{font-size:clamp(25px,4vw,36px);margin:0 0 18px;font-weight:800}}
+.subtitle{{color:#cbd5e1;line-height:1.7;margin:0 0 25px}}
+.login-card,.error-card{{width:min(100%,440px)}}
+.login-card form{{display:flex;flex-direction:column;text-align:left;gap:10px}}
+label{{font-size:13px;color:#cbd5e1;font-weight:700;margin-top:8px}}
+input{{width:100%;padding:14px 15px;border-radius:10px;border:1px solid #334155;
+background:#091225;color:white;outline:none;font-size:15px}}
+input:focus{{border-color:#eabf43;box-shadow:0 0 0 3px #eabf4322}}
+button,.retry{{display:inline-block;margin-top:18px;padding:14px 20px;border:0;border-radius:10px;
+background:linear-gradient(135deg,#f6cf55,#e7a92b);color:#111827;font-weight:800;
+font-size:15px;text-decoration:none;cursor:pointer}}
+.back{{display:inline-block;margin-top:22px;color:#cbd5e1;text-decoration:none;font-size:14px}}
+.warning{{font-size:58px;margin-bottom:20px}}
+.error-card p{{font-size:16px;line-height:1.7;color:#cbd5e1;margin:0}}
+.error-card .retry{{margin-top:28px}}
+@media(max-width:600px){{body{{padding:0;background:#0e172c}}.shell{{min-height:100vh;border:0;padding:28px 22px;box-shadow:none}}.logo{{width:125px;height:125px}}}}
+</style>
+</head>
+<body><main class="shell">
+<img class="logo" src="/static/LOGO/AERON.png" alt="Logótipo AERON"
+     onerror="this.style.display='none'">
+{erro_html}
+</main></body></html>"""
+    return html, status_code
+
+
 @app.route("/admin/tickets/login", methods=["GET", "POST"])
 def admin_ticket_login():
-
     if request.method == "POST":
-        username = request.form.get("username")
-        password = request.form.get("password")
+        username = (request.form.get("username") or "").strip()
+        password = request.form.get("password") or ""
 
-        # 1. procura user normal
-        user = User.query.filter_by(username=username).first()
+        user = User.query.filter(
+            func.lower(User.username) == username.lower()
+        ).first()
 
         if not user:
-            return "❌ Login inválido"
+            html, code = _render_admin_login_page(
+                "Conta inexistente",
+                "Não encontrámos nenhuma conta AERON com esse nome de utilizador. Confirma os dados e tenta novamente.",
+                404,
+                username
+            )
+            return html, code
 
-        # 2. verifica password
-        if user.password != hash_password(password):
-            return "❌ Login inválido"
+        if not user.password or not hmac.compare_digest(
+            str(user.password), str(hash_password(password))
+        ):
+            html, code = _render_admin_login_page(
+                "Dados de acesso inválidos",
+                "A palavra-passe introduzida não está correta. Verifica os teus dados e tenta novamente.",
+                401,
+                username
+            )
+            return html, code
 
-        # 3. verifica se é admin
-        if user.role != "admin":
-            return "❌ Sem permissão (não és admin)"
+        if not is_admin(user.id):
+            html, code = _render_admin_login_page(
+                "Acesso restrito",
+                "Esta conta existe, mas não possui permissões de administrador para aceder ao painel de tickets.",
+                403,
+                username
+            )
+            return html, code
 
-        # 4. login OK
         session["admin_ticket_id"] = user.id
-
         return redirect("/admin/tickets")
 
-    return """
-    <html>
-    <body style="background:#0f172a;color:white;font-family:Arial;display:flex;justify-content:center;align-items:center;height:100vh;">
+    html, code = _render_admin_login_page()
+    return html, code
 
-        <div style="background:#111827;padding:25px;border-radius:12px;width:350px;">
 
-            <h2>🔐 Admin Tickets Login</h2>
-
-            <form method="POST">
-
-                <input name="username" placeholder="Username"
-                    style="width:100%;padding:10px;margin:10px 0;border-radius:8px;">
-
-                <input name="password" type="password" placeholder="Password"
-                    style="width:100%;padding:10px;margin:10px 0;border-radius:8px;">
-
-                <button style="width:100%;padding:12px;background:#22c55e;color:black;border:none;border-radius:8px;">
-                    Entrar
-                </button>
-
-            </form>
-
-        </div>
-
-    </body>
-    </html>
-    """
 @app.route("/ticket/<int:ticket_id>/request-close/user", methods=["POST"])
 def request_close_user(ticket_id):
 
@@ -8858,35 +9018,117 @@ def confirm_close(ticket_id):
     if not ticket:
         return "Ticket não encontrado", 404
 
+    ja_estava_fechado = str(ticket.status or "").lower() in {
+        "closed", "fechado", "fechada", "resolved", "resolvido", "resolvida"
+    }
+    actor = _aeron_current_user()
+    if _aeron_is_admin(actor) and not ticket.admin_id:
+        ticket.admin_id = actor.id
+
     ticket.status = "closed"
     ticket.close_pending = False
 
-    db.session.commit()
+    try:
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Erro ao fechar ticket %s", ticket_id)
+        return "Não foi possível fechar o ticket.", 500
+
+    if _aeron_is_admin(actor) and not ja_estava_fechado:
+        registar_acao_admin(
+            admin_id=actor.id,
+            action="ticket_resolved",
+            target_type="ticket",
+            target_id=ticket.id,
+            description=f"Ticket #{ticket.id} fechado pelo administrador"
+        )
 
     return redirect(f"/ticket/{ticket_id}")
 
 @app.route("/ticket/<int:ticket_id>/rate", methods=["POST"])
 def rate_admin(ticket_id):
+    """
+    Endpoint único de avaliação do cliente.
+    Aceita application/x-www-form-urlencoded (form HTML) e JSON,
+    valida sessão/propriedade/fecho/nota e impede avaliações duplicadas.
+    """
+    raw_user_id = session.get("user_id")
+    if not raw_user_id:
+        if request.is_json:
+            return jsonify(status="error", error="Inicia sessão para avaliar este ticket."), 401
+        return "Sessão não encontrada. Inicia sessão novamente.", 401
 
-    admin_id = session.get("admin_ticket_id")
+    try:
+        user_id = int(raw_user_id)
+    except (TypeError, ValueError):
+        return jsonify(status="error", error="Sessão inválida."), 401
 
-    if not is_admin(admin_id):
-        return jsonify(error="Sem permissão"), 403
+    user = db.session.get(User, user_id)
+    if (
+        not user
+        or getattr(user, "apagado", False)
+        or getattr(user, "banido", False)
+        or getattr(user, "bloqueado", False)
+        or not getattr(user, "ativo", True)
+        or getattr(user, "desativado_em", None) is not None
+    ):
+        return jsonify(status="error", error="A sessão já não é válida."), 401
 
-    ticket = Ticket.query.get_or_404(ticket_id)
+    ticket = db.session.get(Ticket, ticket_id)
+    if not ticket:
+        return ("Ticket não encontrado.", 404)
 
-    data = request.get_json(force=True)
+    if int(ticket.user_id) != user_id:
+        return ("Não tens autorização para avaliar este ticket.", 403)
 
-    rating = int(data.get("rating", 0))
+    # A avaliação só pode ser submetida depois de o atendimento estar fechado.
+    if str(ticket.status or "").strip().lower() not in {
+        "closed", "fechado", "fechada", "resolved", "resolvido", "resolvida"
+    }:
+        return ("Só podes avaliar um ticket depois de estar fechado.", 409)
+
+    if ticket.rating is not None:
+        return ("Este ticket já foi avaliado.", 409)
+
+    data = request.get_json(silent=True) if request.is_json else request.form
+    data = data or {}
+    raw_rating = data.get("rating")
+
+    try:
+        # Não aceitar floats, strings vazias, booleanos nem valores fora do intervalo.
+        if isinstance(raw_rating, bool) or raw_rating is None:
+            raise ValueError
+        rating = int(str(raw_rating).strip())
+    except (TypeError, ValueError, OverflowError):
+        if request.is_json:
+            return jsonify(status="error", error="Avaliação inválida. Escolhe de 1 a 5 estrelas."), 400
+        return ("Avaliação inválida. Escolhe de 1 a 5 estrelas.", 400)
 
     if rating < 1 or rating > 5:
-        return jsonify(error="Avaliação inválida"), 400
+        if request.is_json:
+            return jsonify(status="error", error="A avaliação deve estar entre 1 e 5 estrelas."), 400
+        return ("A avaliação deve estar entre 1 e 5 estrelas.", 400)
 
-    ticket.rating = rating
+    # Só se contabilizam avaliações que possam ser associadas ao administrador
+    # responsável. O ticket recebe admin_id quando um administrador o abre.
+    if not ticket.admin_id:
+        return ("Este ticket ainda não tem um administrador responsável atribuído.", 409)
 
-    db.session.commit()
+    try:
+        ticket.rating = rating
+        ticket.rating_at = datetime.utcnow()
+        ticket.updated_at = datetime.utcnow()
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Erro ao guardar avaliação do ticket %s", ticket_id)
+        return ("Não foi possível guardar a avaliação. Tenta novamente.", 500)
 
-    return jsonify(status="ok")
+    if request.is_json:
+        return jsonify(status="ok", rating=rating, ticket_id=ticket.id), 200
+    return redirect("/suporte", code=303)
+
 
 @app.route("/ticket/<int:ticket_id>/messages")
 def get_messages(ticket_id):
@@ -8939,35 +9181,250 @@ def get_messages(ticket_id):
     
 @app.route("/admin/stats", methods=["GET"])
 def admin_stats():
-    requester = mobile_user_atual()
+    requester = _aeron_current_user()
     if not requester or not _aeron_is_admin(requester):
-        return "Acesso reservado a administradores.", 403
+        return redirect("/admin/tickets/login")
+
+    html = r"""<!doctype html>
+<html lang="pt">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b1224">
+<title>AERON · Estatísticas administrativas</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<style>
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at top left,#172b55 0,#0b1224 48%,#070b15 100%);color:#e5e7eb;font-family:Arial,Helvetica,sans-serif;padding:26px}
+main{max-width:1280px;margin:auto}.top{display:flex;align-items:center;justify-content:space-between;gap:18px;flex-wrap:wrap}
+.back{color:#f5c84b;text-decoration:none;font-weight:700}.eyebrow{color:#f5c84b;font-size:12px;letter-spacing:2px;font-weight:800}
+h1{font-size:clamp(25px,4vw,36px);margin:8px 0}.muted{color:#94a3b8;line-height:1.6}
+.filters,.card,.panel{background:rgba(17,27,48,.94);border:1px solid #293953;border-radius:17px;box-shadow:0 12px 35px #0003}
+.filters{display:flex;gap:12px;align-items:end;flex-wrap:wrap;padding:16px;margin:24px 0}
+.filters label{display:flex;flex-direction:column;gap:7px;color:#aebbd0;font-size:12px;font-weight:700}
+select{min-width:130px;padding:11px 12px;border:1px solid #3a4b67;border-radius:9px;background:#0b1426;color:white}
+button{padding:12px 17px;border:0;border-radius:9px;background:linear-gradient(135deg,#f5d35f,#dba52b);font-weight:800;color:#111827;cursor:pointer}
+.cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin:18px 0}
+.card{padding:18px}.metric-label{color:#9eabc0;font-size:13px}.metric{font-size:30px;font-weight:800;color:#f5c84b;margin-top:8px}
+.grid{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(280px,1fr);gap:16px;margin-top:16px}
+.panel{padding:19px;min-width:0}.panel h2{font-size:18px;margin:0 0 7px}.chart-wrap{height:320px;position:relative;margin-top:14px}
+.table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;min-width:650px;margin-top:12px}
+th,td{text-align:left;padding:12px;border-bottom:1px solid #293953;font-size:13px}th{color:#f5c84b}
+.status{color:#93c5fd;font-size:13px;min-height:20px}.stars{color:#f5c84b;white-space:nowrap}
+.empty{padding:24px;text-align:center;color:#94a3b8}
+@media(max-width:850px){.cards{grid-template-columns:repeat(2,minmax(0,1fr))}.grid{grid-template-columns:1fr}}
+@media(max-width:520px){body{padding:15px}.cards{gap:9px}.card{padding:14px}.metric{font-size:24px}.filters{align-items:stretch}.filters label,select,button{width:100%}.chart-wrap{height:280px}}
+</style>
+</head>
+<body><main>
+<div class="top"><div><div class="eyebrow">AERON · PAINEL DE CONTROLO</div><h1>Estatísticas dos administradores</h1><p class="muted">Atividade administrativa e avaliações reais dos tickets.</p></div><a class="back" href="/admin/tickets">← Voltar ao painel</a></div>
+<section class="filters">
+<label>Mês<select id="month"></select></label>
+<label>Ano<select id="year"></select></label>
+<label>Administrador<select id="admin"><option value="">Todos os administradores</option></select></label>
+<button id="apply">Atualizar estatísticas</button>
+</section>
+<div class="status" id="status" role="status"></div>
+<section class="cards">
+<div class="card"><div class="metric-label">Administradores</div><div class="metric" id="mAdmins">—</div></div>
+<div class="card"><div class="metric-label">Ações concluídas no mês</div><div class="metric" id="mActions">—</div></div>
+<div class="card"><div class="metric-label">Avaliações no mês</div><div class="metric" id="mRatings">—</div></div>
+<div class="card"><div class="metric-label">Média de estrelas</div><div class="metric" id="mAverage">—</div></div>
+</section>
+<section class="grid">
+<div class="panel"><h2>Atividade diária</h2><p class="muted">Cada dia do mês aparece no gráfico, incluindo dias sem ações.</p><div class="chart-wrap"><canvas id="activityChart"></canvas></div></div>
+<div class="panel"><h2>Distribuição das avaliações</h2><p class="muted">Quantidade de avaliações por número de estrelas.</p><div class="chart-wrap"><canvas id="ratingChart"></canvas></div></div>
+</section>
+<section class="panel" style="margin-top:16px"><h2>Comparação dos administradores</h2><p class="muted">A média é calculada separadamente para cada administrador responsável pelo ticket.</p>
+<div class="table-wrap"><table><thead><tr><th>Administrador</th><th>Ações no mês</th><th>Tickets atribuídos</th><th>Avaliações</th><th>Média</th><th>1★</th><th>2★</th><th>3★</th><th>4★</th><th>5★</th></tr></thead><tbody id="adminRows"><tr><td colspan="10" class="empty">A carregar…</td></tr></tbody></table></div></section>
+</main>
+<script>
+const monthNames=['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
+const monthEl=document.getElementById('month'),yearEl=document.getElementById('year'),adminEl=document.getElementById('admin');
+const now=new Date();
+monthNames.forEach((m,i)=>{const o=document.createElement('option');o.value=i+1;o.textContent=m;monthEl.appendChild(o)});
+monthEl.value=now.getMonth()+1;
+for(let y=now.getFullYear()-5;y<=now.getFullYear()+1;y++){const o=document.createElement('option');o.value=y;o.textContent=y;yearEl.appendChild(o)}
+yearEl.value=now.getFullYear();
+let activityChart=null,ratingChart=null,adminOptionsLoaded=false;
+function number(v){return new Intl.NumberFormat('pt-PT').format(v||0)}
+async function loadStats(){
+ const status=document.getElementById('status');status.textContent='A carregar dados reais da base de dados…';
+ const params=new URLSearchParams({month:monthEl.value,year:yearEl.value});
+ if(adminEl.value)params.set('admin_id',adminEl.value);
+ try{
+  const response=await fetch('/admin/stats/data?'+params.toString(),{credentials:'same-origin'});
+  const data=await response.json();
+  if(!response.ok)throw new Error(data.error||'Não foi possível carregar as estatísticas.');
+  if(!adminOptionsLoaded){
+   data.admins.forEach(a=>{const o=document.createElement('option');o.value=a.id;o.textContent=a.username+' (#'+a.id+')';adminEl.appendChild(o)});
+   adminOptionsLoaded=true;
+  }
+  document.getElementById('mAdmins').textContent=number(data.summary.admins);
+  document.getElementById('mActions').textContent=number(data.summary.actions);
+  document.getElementById('mRatings').textContent=number(data.summary.ratings);
+  document.getElementById('mAverage').textContent=data.summary.average.toFixed(2)+' / 5';
+  const labels=data.labels;
+  const colors=['#60a5fa','#fbbf24','#34d399','#f472b6','#a78bfa','#fb923c','#22d3ee','#f87171'];
+  const datasets=data.activity.map((a,i)=>({label:a.username,data:a.values,backgroundColor:colors[i%colors.length]+'bb',borderColor:colors[i%colors.length],borderWidth:1,borderRadius:4}));
+  if(activityChart)activityChart.destroy();
+  activityChart=new Chart(document.getElementById('activityChart'),{type:'bar',data:{labels,datasets},options:{responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},scales:{x:{ticks:{color:'#aebbd0'},grid:{color:'#26364f'}},y:{beginAtZero:true,ticks:{precision:0,color:'#aebbd0'},grid:{color:'#26364f'}}},plugins:{legend:{labels:{color:'#dbe5f4'}},tooltip:{enabled:true}}}});
+  if(ratingChart)ratingChart.destroy();
+  ratingChart=new Chart(document.getElementById('ratingChart'),{type:'bar',data:{labels:['1 estrela','2 estrelas','3 estrelas','4 estrelas','5 estrelas'],datasets:[{label:'Avaliações',data:data.summary.distribution,backgroundColor:['#ef4444','#f97316','#eab308','#84cc16','#22c55e']}]},options:{responsive:true,maintainAspectRatio:false,scales:{x:{ticks:{color:'#aebbd0'},grid:{display:false}},y:{beginAtZero:true,ticks:{precision:0,color:'#aebbd0'},grid:{color:'#26364f'}}},plugins:{legend:{display:false}}}});
+  const body=document.getElementById('adminRows');body.replaceChildren();
+  if(!data.admins.length){const tr=document.createElement('tr');const td=document.createElement('td');td.colSpan=10;td.className='empty';td.textContent='Ainda não existem administradores.';tr.appendChild(td);body.appendChild(tr)}
+  data.admins.forEach(a=>{
+   const tr=document.createElement('tr');
+   [a.username+' (#'+a.id+')',number(a.actions),number(a.tickets),number(a.rating_count),a.average.toFixed(2)+' / 5',...a.distribution.map(number)].forEach((v,i)=>{const td=document.createElement('td');td.textContent=v;if(i===4)td.className='stars';tr.appendChild(td)});
+   body.appendChild(tr);
+  });
+  status.textContent='Dados atualizados para '+monthNames[Number(monthEl.value)-1]+' de '+yearEl.value+'.';
+ }catch(e){status.textContent=e.message}
+}
+document.getElementById('apply').addEventListener('click',loadStats);
+loadStats();
+</script>
+</body></html>"""
+    return html
+
+
+@app.route("/admin/stats/data", methods=["GET"])
+def admin_stats_data():
+    requester = _aeron_current_user()
+    if not requester or not _aeron_is_admin(requester):
+        return jsonify(status="error", error="Acesso reservado a administradores."), 403
 
     try:
-        admins = User.query.filter_by(role="admin").order_by(User.id.asc()).all()
-        rows = []
-        total_tickets = total_acoes = total_denuncias = 0
+        now = datetime.utcnow()
+        month = request.args.get("month", type=int) or now.month
+        year = request.args.get("year", type=int) or now.year
+        if month < 1 or month > 12 or year < 2000 or year > now.year + 1:
+            return jsonify(status="error", error="Mês ou ano inválido."), 400
+
+        selected_admin_id = request.args.get("admin_id", type=int)
+        start = datetime(year, month, 1)
+        if month == 12:
+            end = datetime(year + 1, 1, 1)
+        else:
+            end = datetime(year, month + 1, 1)
+
+        import calendar
+        days_in_month = calendar.monthrange(year, month)[1]
+        labels = [str(day) for day in range(1, days_in_month + 1)]
+
+        admins_query = User.query.filter(
+            db.or_(User.role == "admin", User.id == 1)
+        ).order_by(User.id.asc())
+        admins = admins_query.all()
+        if selected_admin_id is not None:
+            selected = next((a for a in admins if a.id == selected_admin_id), None)
+            if selected is None:
+                return jsonify(status="error", error="Administrador não encontrado."), 404
+            admins = [selected]
+
+        result_admins = []
+        activity_datasets = []
+        total_actions = 0
+        total_ratings = 0
+        total_rating_sum = 0
+        total_distribution = [0, 0, 0, 0, 0]
+        total_tickets = 0
+
         for admin in admins:
-            tickets = Ticket.query.filter_by(admin_id=admin.id).count()
-            acoes = AdminAction.query.filter_by(admin_id=admin.id).count()
-            denuncias = Report.query.filter_by(resolvido_por=admin.id).count()
-            rating = db.session.query(func.avg(Ticket.rating)).filter(
-                Ticket.admin_id == admin.id, Ticket.rating.isnot(None)
-            ).scalar()
-            media = float(rating) if rating is not None else 0
-            total_tickets += tickets
-            total_acoes += acoes
-            total_denuncias += denuncias
-            rows.append(
-                f"<tr><td>#{admin.id}</td><td>{escape(str(admin.username or '—'))}</td>"
-                f"<td>{tickets}</td><td>{acoes}</td><td>{denuncias}</td><td>{media:.2f} / 5</td></tr>"
+            actions = (
+                AdminAction.query
+                .filter(
+                    AdminAction.admin_id == admin.id,
+                    AdminAction.created_at >= start,
+                    AdminAction.created_at < end
+                )
+                .order_by(AdminAction.created_at.asc(), AdminAction.id.asc())
+                .all()
             )
-        corpo = "".join(rows) or "<tr><td colspan='6'>Sem dados administrativos.</td></tr>"
-        return f'''<!doctype html><html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Estatísticas</title>
-<style>*{{box-sizing:border-box}}body{{margin:0;padding:28px;background:#0f172a;color:#e5e7eb;font-family:Arial}}main{{max-width:1100px;margin:auto}}h1{{color:#f87171}}.cards{{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin:22px 0}}.card,.panel{{background:#111827;border:1px solid #334155;border-radius:15px;padding:18px}}.num{{font-size:28px;font-weight:bold;color:#fbbf24}}.muted{{color:#94a3b8}}table{{width:100%;border-collapse:collapse;min-width:650px}}th,td{{padding:13px;text-align:left;border-bottom:1px solid #334155}}th{{color:#fca5a5}}.back{{display:inline-block;margin-bottom:20px;color:#fbbf24}}</style></head><body><main><a class="back" href="/admin">← Voltar ao painel</a><h1>📊 Estatísticas administrativas</h1><p class="muted">Resumo geral da atividade dos administradores.</p><section class="cards"><div class="card"><div class="muted">Administradores</div><div class="num">{len(admins)}</div></div><div class="card"><div class="muted">Tickets atribuídos</div><div class="num">{total_tickets}</div></div><div class="card"><div class="muted">Ações registadas</div><div class="num">{total_acoes}</div></div><div class="card"><div class="muted">Denúncias resolvidas</div><div class="num">{total_denuncias}</div></div></section><div class="panel"><h2>Atividade por administrador</h2><div style="overflow:auto"><table><thead><tr><th>ID</th><th>Administrador</th><th>Tickets</th><th>Ações</th><th>Denúncias</th><th>Avaliação</th></tr></thead><tbody>{corpo}</tbody></table></div></div></main></body></html>'''
+
+            daily = [0] * days_in_month
+            for action in actions:
+                if action.created_at:
+                    day_index = action.created_at.day - 1
+                    if 0 <= day_index < days_in_month:
+                        daily[day_index] += 1
+
+            rating_date = func.coalesce(Ticket.rating_at, Ticket.updated_at)
+            rated_tickets = (
+                Ticket.query
+                .filter(
+                    Ticket.admin_id == admin.id,
+                    Ticket.rating.isnot(None),
+                    rating_date >= start,
+                    rating_date < end
+                )
+                .all()
+            )
+
+            distribution = [0, 0, 0, 0, 0]
+            rating_sum = 0
+            for ticket in rated_tickets:
+                try:
+                    value = int(ticket.rating)
+                except (TypeError, ValueError):
+                    continue
+                if 1 <= value <= 5:
+                    distribution[value - 1] += 1
+                    rating_sum += value
+
+            rating_count = sum(distribution)
+            average = round(rating_sum / rating_count, 2) if rating_count else 0.0
+            ticket_count = Ticket.query.filter_by(admin_id=admin.id).count()
+
+            result_admins.append({
+                "id": admin.id,
+                "username": admin.username or ("Administrador #" + str(admin.id)),
+                "actions": len(actions),
+                "tickets": ticket_count,
+                "rating_count": rating_count,
+                "average": average,
+                "distribution": distribution
+            })
+            activity_datasets.append({
+                "id": admin.id,
+                "username": admin.username or ("Administrador #" + str(admin.id)),
+                "values": daily
+            })
+
+            total_actions += len(actions)
+            total_ratings += rating_count
+            total_rating_sum += rating_sum
+            total_tickets += ticket_count
+            total_distribution = [
+                total_distribution[i] + distribution[i] for i in range(5)
+            ]
+
+        summary_average = (
+            round(total_rating_sum / total_ratings, 2)
+            if total_ratings else 0.0
+        )
+
+        return jsonify({
+            "status": "ok",
+            "month": month,
+            "year": year,
+            "selected_admin_id": selected_admin_id,
+            "labels": labels,
+            "admins": result_admins,
+            "activity": activity_datasets,
+            "summary": {
+                "admins": len(result_admins),
+                "actions": total_actions,
+                "tickets": total_tickets,
+                "ratings": total_ratings,
+                "average": summary_average,
+                "distribution": total_distribution
+            }
+        }), 200
+
     except Exception:
-        app.logger.exception("Erro ao abrir /admin/stats")
-        return "Não foi possível carregar as estatísticas. Consulta os logs do servidor.", 500
+        db.session.rollback()
+        app.logger.exception("Erro ao calcular estatísticas administrativas")
+        return jsonify(status="error", error="Não foi possível carregar as estatísticas."), 500
+
 
 @app.route("/ticket/<int:ticket_id>/messages/json")
 def messages_json(ticket_id):
@@ -9812,14 +10269,40 @@ def ticket_reply(ticket_id):
     if not message_text or not message_text.strip():
         return jsonify(status="error", message="Mensagem vazia"), 400
 
-    # Criar e guardar a nova mensagem
+    sender = str(sender or "user").strip().lower()
+    if sender not in ("user", "admin"):
+        return jsonify(status="error", error="Remetente inválido."), 400
+
+    actor = _aeron_current_user()
+    if sender == "admin":
+        if not _aeron_is_admin(actor):
+            return jsonify(status="error", error="Apenas administradores podem responder como admin."), 403
+        if not ticket.admin_id:
+            ticket.admin_id = actor.id
+
+    # Criar e guardar a nova mensagem.
     nova_msg = TicketMessage(
         ticket_id=ticket.id,
         sender=sender,
         message=message_text.strip()
     )
     db.session.add(nova_msg)
-    db.session.commit()
+    try:
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Erro ao guardar resposta do ticket %s", ticket_id)
+        return jsonify(status="error", error="Não foi possível guardar a mensagem."), 500
+
+    # Uma resposta administrativa concluída = uma única ação no histórico.
+    if sender == "admin" and actor:
+        registar_acao_admin(
+            admin_id=actor.id,
+            action="ticket_reply",
+            target_type="ticket",
+            target_id=ticket.id,
+            description=f"Resposta administrativa enviada no ticket #{ticket.id}"
+        )
 
     return jsonify(status="ok")
 
@@ -9848,8 +10331,9 @@ def ticket_confirm_close(ticket_id):
 # ==========================================
 # PROCESSAR AVALIAÇÃO DO TICKET
 # ==========================================
-@app.route("/ticket/<int:ticket_id>/rate", methods=["POST"])
-def ticket_rate(ticket_id):
+# Implementação antiga mantida como referência interna; a rota pública única
+# está definida acima para evitar conflito de registo.
+def _ticket_rate_legacy_form(ticket_id):
     ticket = Ticket.query.get_or_404(ticket_id)
     rating = request.form.get("rating", type=int)
     if rating:
@@ -11899,8 +12383,18 @@ def resolver_denuncia_mensagem(report_id):
         return "Denúncia não encontrada.", 404
 
     try:
+        ja_resolvida = str(denuncia.status or "").lower() in ("resolved", "closed", "resolvido", "resolvida")
         denuncia.status = "resolved"
         db.session.commit()
+
+        if not ja_resolvida:
+            registar_acao_admin(
+                admin_id=admin_id,
+                action="report_resolved",
+                target_type="message_report",
+                target_id=denuncia.id,
+                description=f"Denúncia de mensagem #{denuncia.id} resolvida"
+            )
 
         return redirect("/admin/tickets?section=reports")
 
@@ -22367,8 +22861,8 @@ def open_ticket(ticket_id):
 #          AVALIAR ATENDIMENTO DO TICKET
 # =====================================================
 
-@app.route("/ticket/<int:ticket_id>/rate", methods=["POST"])
-def rate_ticket(ticket_id):
+# Implementação antiga mantida como referência interna; não é registada como rota.
+def _rate_ticket_legacy(ticket_id):
 
     # Obter utilizador autenticado
     user_id = session.get("user_id")
