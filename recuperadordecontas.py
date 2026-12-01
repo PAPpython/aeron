@@ -162,6 +162,60 @@ app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 # ================= DB =================
 db = SQLAlchemy(app)
 
+class LoginThrottle(db.Model):
+    """Contador persistente partilhado pelo site e pelo cliente Tkinter."""
+    __tablename__ = "login_throttle"
+    id = db.Column(db.Integer, primary_key=True)
+    throttle_key = db.Column(db.String(128), unique=True, nullable=False, index=True)
+    failures = db.Column(db.Integer, nullable=False, default=0)
+    window_started = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    locked_until = db.Column(db.DateTime, nullable=True)
+    updated_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+LOGIN_MAX_FAILURES = 5
+LOGIN_WINDOW = timedelta(minutes=15)
+LOGIN_LOCK_TIME = timedelta(minutes=15)
+
+def _login_throttle_keys(identifier):
+    ip = (request.remote_addr or "unknown").strip()
+    # Guardar apenas hashes dos identificadores/IPs na tabela de segurança.
+    ident_hash = hashlib.sha256((identifier or "unknown").strip().lower().encode()).hexdigest()
+    ip_hash = hashlib.sha256(ip.encode()).hexdigest()
+    return ("account:" + ident_hash, "ip:" + ip_hash)
+
+def _login_is_locked(identifier):
+    now = datetime.utcnow()
+    for key in _login_throttle_keys(identifier):
+        row = LoginThrottle.query.filter_by(throttle_key=key).first()
+        if row and row.locked_until and row.locked_until > now:
+            seconds = max(1, int((row.locked_until-now).total_seconds()))
+            return seconds
+    return 0
+
+def _login_failure(identifier):
+    now = datetime.utcnow()
+    for key in _login_throttle_keys(identifier):
+        row = LoginThrottle.query.filter_by(throttle_key=key).first()
+        if row is None:
+            row = LoginThrottle(throttle_key=key, failures=0, window_started=now)
+            db.session.add(row)
+        if not row.window_started or now-row.window_started > LOGIN_WINDOW:
+            row.failures = 0
+            row.window_started = now
+            row.locked_until = None
+        row.failures = int(row.failures or 0) + 1
+        row.updated_at = now
+        limite = LOGIN_MAX_FAILURES if key.startswith("account:") else 20
+        if row.failures >= limite:
+            row.locked_until = now + LOGIN_LOCK_TIME
+    db.session.commit()
+    app.logger.warning("Tentativa de login inválida registada para identificador protegido")
+
+def _login_success(identifier):
+    for key in _login_throttle_keys(identifier):
+        LoginThrottle.query.filter_by(throttle_key=key).delete(synchronize_session=False)
+    db.session.commit()
+
 oauth = OAuth(app)
 
 google = oauth.register(
@@ -2365,10 +2419,11 @@ def login():
     )
 
     if not identificador or not password:
-        return jsonify(
-            status="error",
-            msg="Dados inválidos"
-        ), 400
+        return jsonify(status="error", msg="Dados de acesso inválidos"), 400
+
+    bloqueio = _login_is_locked(identificador)
+    if bloqueio:
+        return jsonify(status="error", msg=f"Demasiadas tentativas. Tenta novamente dentro de {max(1, (bloqueio + 59)//60)} minuto(s).", retry_after=bloqueio), 429
 
     user = (
         User.query.filter_by(username=identificador).first()
@@ -2377,10 +2432,8 @@ def login():
     )
 
     if not user:
-        return jsonify(
-            status="error",
-            msg="Utilizador não encontrado"
-        ), 404
+        _login_failure(identificador)
+        return jsonify(status="error", msg="Utilizador não encontrado"), 404
 
     # ================= VERIFICAR PASSWORD =================
 
@@ -2390,6 +2443,7 @@ def login():
     )
 
     if not password_valida:
+        _login_failure(identificador)
 
         if password_ja_utilizada(user.id, password):
             return jsonify(
@@ -2400,10 +2454,7 @@ def login():
                 )
             ), 401
 
-        return jsonify(
-            status="error",
-            msg="Palavra-passe incorreta."
-        ), 401
+        return jsonify(status="error", msg="Palavra-passe incorreta."), 401
 
     # ================= ESTADO DA CONTA =================
 
@@ -2418,6 +2469,9 @@ def login():
             status="error",
             msg="Conta banida"
         ), 403
+
+    # Credenciais válidas: limpar contadores partilhados entre PC, telemóvel e Tkinter.
+    _login_success(identificador)
 
     # ================= ATUALIZAR HASH ANTIGO =================
 
@@ -5591,6 +5645,7 @@ def admin_delete_post(post_id):
         post_id=post.id
     ).delete()
 
+    post_id_registo = post.id
     db.session.delete(post)
     db.session.commit()
 
@@ -5623,6 +5678,7 @@ def admin_delete_comment(comment_id):
     if not comment:
         return jsonify(error="Comentário não encontrado"), 404
 
+    comment_id_registo = comment.id
     CommentLike.query.filter_by(comment_id=comment.id).delete()
 
     db.session.delete(comment)
@@ -6662,6 +6718,10 @@ def apagar_comentario(comment_id):
 
 @app.route("/login/google")
 def login_google():
+    if not os.environ.get("GOOGLE_CLIENT_ID") or not os.environ.get("GOOGLE_CLIENT_SECRET"):
+        return "O login Google ainda não está configurado. Define GOOGLE_CLIENT_ID e GOOGLE_CLIENT_SECRET nas variáveis de ambiente do Render.", 503
+    next_url = request.args.get("next", "/desktop/home")
+    session["google_next"] = next_url if next_url in ("/desktop/home", "/mobile/home") else "/desktop/home"
     redirect_uri = url_for("google_callback", _external=True)
     return google.authorize_redirect(redirect_uri)
     
@@ -6677,9 +6737,16 @@ def google_callback():
     google_name = info.get("name")
     google_picture = info.get("picture")
 
+    if not info.get("email_verified"):
+        return "A Google não confirmou este endereço de email.", 403
+
     user = User.query.filter_by(email=email).first()
 
     session_token = None
+    next_url = session.get("google_next", "/desktop/home")
+
+    if user and (user.apagado or user.banido):
+        return "Esta conta não pode iniciar sessão.", 403
 
     if user and user.username:
 
@@ -6687,6 +6754,7 @@ def google_callback():
         session.clear()
         session["user_id"] = user.id
         session["security_user"] = user.id
+        session["google_next"] = next_url
         session.permanent = True
 
         # Atualizar último login
@@ -6742,6 +6810,14 @@ def google_callback():
         "session_token": session_token
     }
 
+    if not (user and user.username):
+        session["google_pending_email"] = email
+        session["google_pending_name"] = google_name or ""
+        session["google_pending_picture"] = google_picture or ""
+        return redirect("/google/complete")
+
+    return redirect(next_url)
+
     return f"""
 <!DOCTYPE html>
 <html lang="pt">
@@ -6794,6 +6870,34 @@ body {{
 </html>
 """
     
+@app.route("/google/complete", methods=["GET", "POST"])
+def google_complete():
+    email = session.get("google_pending_email")
+    if not email:
+        return redirect("/desktop")
+    if request.method == "POST":
+        username = (request.form.get("username") or "").strip().lower()
+        password = request.form.get("password") or ""
+        if not re.fullmatch(r"(?=.{4,15}$)(?=(?:.*[a-z]){4,})[a-z0-9._]+", username):
+            error = "O nome deve ter 4 a 15 caracteres e pelo menos 4 letras."
+        elif not re.search(r"[A-Z]", password) or not re.search(r"[a-z]", password) or not re.search(r"\d", password) or not re.search(r"[^A-Za-z0-9]", password) or not 8 <= len(password) <= 30:
+            error = "A password deve ter 8-30 caracteres, maiúscula, minúscula, número e símbolo."
+        elif User.query.filter_by(username=username).first():
+            error = "Esse nome de utilizador já está ocupado."
+        elif User.query.filter_by(email=email).first():
+            error = "Já existe uma conta com este email. Tenta iniciar sessão."
+        else:
+            user = User(username=username, email=email, password=hash_password(password), provider="google", google_name=session.get("google_pending_name"), google_picture=session.get("google_pending_picture"), avatar="default", banner="bannerdefault", avatares_comprados=json.dumps([]), banners_comprados=json.dumps([]), moedas=0, role="user")
+            db.session.add(user); db.session.commit()
+            if user.id == 1:
+                user.role = "admin"; db.session.commit()
+            next_url = session.get("google_next", "/desktop/home")
+            session.clear(); session["user_id"] = user.id; session["security_user"] = user.id; session.permanent = True
+            return redirect(next_url if next_url in ("/desktop/home", "/mobile/home") else "/desktop/home")
+    else:
+        error = ""
+    return f'''<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Concluir registo | AERON</title><body style="margin:0;min-height:100vh;display:grid;place-items:center;background:linear-gradient(135deg,#102d52,#071326,#02040a);font-family:Arial;color:#eef6ff"><form method="post" style="width:min(420px,90vw);padding:32px;background:#0d1b30;border:1px solid #38577b;border-radius:20px;box-shadow:0 25px 80px #0009"><h1 style="color:#a9d2ff">Concluir registo AERON</h1><p>Google confirmou o email <b>{escape(email)}</b>. Escolhe apenas o teu nome de utilizador e uma password para a AERON.</p><label>Nome de utilizador</label><input name="username" required minlength="4" maxlength="15" style="width:100%;padding:13px;margin:8px 0 16px;box-sizing:border-box"><label>Password</label><input name="password" type="password" required minlength="8" maxlength="30" style="width:100%;padding:13px;margin:8px 0 16px;box-sizing:border-box"><p style="color:#ffb4b4">{escape(error)}</p><button style="width:100%;padding:14px;background:#357bc2;color:white;border:0;border-radius:10px;font-weight:bold">REGISTAR NA AERON</button></form></body></html>'''
+
 @app.route("/google-login/status")
 def google_login_status():
     global google_login_state
@@ -7707,6 +7811,17 @@ def edit_user(user_id):
 """
 
 
+
+
+@app.route("/admin")
+@app.route("/admin/dashboard")
+def aeron_admin_dashboard():
+    admin_id = session.get("admin_ticket_id") or session.get("user_id")
+    if not admin_id or not is_admin(admin_id):
+        return redirect("/admin/tickets/login")
+    admin = User.query.get(int(admin_id))
+    nome = escape(admin.username if admin else "Administrador")
+    return f"""<!doctype html><html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Painel AERON</title><style>*{{box-sizing:border-box}}body{{margin:0;background:radial-gradient(circle at 20% 0%,#1d3b64,#070d18 65%);color:#edf4ff;font-family:Arial,sans-serif;padding:35px 18px}}main{{max-width:1000px;margin:auto}}.top{{display:flex;justify-content:space-between;align-items:center;gap:15px;flex-wrap:wrap}}h1{{letter-spacing:3px;color:#a8d1ff}}.muted{{color:#9baec7}}.grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;margin-top:28px}}a.card{{display:block;padding:24px;border:1px solid #ffffff20;border-radius:18px;background:linear-gradient(145deg,#172b47,#0c1729);color:#eef6ff;text-decoration:none;transition:.2s}}a.card:hover{{transform:translateY(-3px);border-color:#6aa9ed}}.card b{{display:block;font-size:17px;margin-bottom:8px;color:#b8d9ff}}.card span{{font-size:13px;color:#aabbd0;line-height:1.6}}.back{{color:#a8d1ff;text-decoration:none}}</style></head><body><main><div class="top"><div><div class="muted">AERON · MASTERING PERFORMANCE</div><h1>PAINEL DE ADMINISTRAÇÃO</h1><p class="muted">Sessão de administrador: <b>{nome}</b></p></div><a class="back" href="/desktop/home">Voltar à AERON ↗</a></div><div class="grid"><a class="card" href="/admin/tickets"><b>Tickets de suporte</b><span>Consultar, responder e acompanhar pedidos de suporte.</span></a><a class="card" href="/admin/tickets?section=reports"><b>Denúncias</b><span>Aceder à área de moderação e análise de denúncias disponível no painel.</span></a><a class="card" href="/admin/stats"><b>Estatísticas</b><span>Consultar os indicadores administrativos disponíveis.</span></a><a class="card" href="/admin/admin-stats"><b>Estatísticas de administradores</b><span>Consultar informação e atividade administrativa.</span></a></div></main></body></html>"""
 
 
 @app.route("/admin/tickets")
@@ -13876,7 +13991,7 @@ def qr_login_authorize(token):
 
             <section id="register-section" class="hidden">
 
-                <h2>Criar conta</h2>
+                <h2>Registar</h2>
 
                 <p class="description">
                     Junta-te à comunidade automóvel AERON.
@@ -13901,7 +14016,7 @@ def qr_login_authorize(token):
                         <label for="register-password">Palavra-passe</label>
                         <button type="button" class="rule-toggle" aria-expanded="false" onclick="toggleRegisterRules('password-rules',this)">Ver regras</button>
                     </div>
-                    <input type="password" id="register-password" placeholder="Cria uma palavra-passe segura" maxlength="30" autocomplete="new-password" required>
+                    <div class="password-field"><input type="password" id="register-password" placeholder="Cria uma palavra-passe segura" maxlength="30" autocomplete="new-password" required><button type="button" class="password-eye" aria-label="Mostrar password" onclick="toggleAeronPassword('register-password',this)">◉</button></div>
                     <div id="password-rules" class="rule-details hidden">
                         <strong>Regras da palavra-passe</strong>
                         <ul><li>Entre 8 e 30 caracteres.</li><li>Pelo menos uma letra maiúscula e uma minúscula.</li><li>Pelo menos um número e um símbolo especial.</li></ul>
@@ -15567,11 +15682,13 @@ def aeron_mobile():
                 .logo h1 { font-size: 42px; }
             }
 
-        </style>
+        .legal-start-links{position:fixed;top:12px;left:12px;right:12px;display:flex;justify-content:center;gap:12px;flex-wrap:wrap;z-index:10}.legal-start-links a{font-size:11px;color:#8fc5ff;text-decoration:none;padding:7px 9px;border:1px solid #29496b;border-radius:8px;background:#081629}.password-field{position:relative;display:flex;align-items:center}.password-field input{width:100%;padding-right:48px!important}.password-eye{position:absolute;right:9px;top:50%;transform:translateY(-50%);border:0;background:transparent;color:#9fcaff;cursor:pointer;font-size:18px;padding:8px}.register-doc-links{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0;font-size:12px}.register-doc-links a{color:#8fc5ff;text-decoration:underline}.google-login{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;margin-top:12px;padding:13px;border:1px solid #8da7c7;border-radius:10px;background:#f8fafc;color:#172033;text-decoration:none;font-size:14px;font-weight:700}.google-g{font-size:19px;font-weight:900;color:#4285f4}</style>
 
     </head>
 
     <body>
+
+        <nav class="legal-start-links" aria-label="Documentos AERON"><a href="/desktop/terms">Termos e Condições</a><a href="/desktop/community-rules">Regras da Comunidade</a><a href="/desktop/ai-terms">Regras e Termos AI</a></nav>
 
         <main class="container">
 
@@ -15621,16 +15738,17 @@ def aeron_mobile():
 
                 </form>
 
+                <a class="google-login" href="/login/google?next=/mobile/home" rel="noopener noreferrer"><span class="google-g">G</span><span>Continuar com Google</span></a>
                 <p id="message" class="message"></p>
                 <p id="recovery-link" style="text-align:center;margin-top:16px;font-size:13px">
                     <a href="/recuperacao" style="color:#d6b65b;text-decoration:none">Esqueceste-te do username ou da palavra-passe?</a>
                 </p>
-                <button type="button" id="open-register" class="register-button" onclick="mostrarRegisto()">+ Criar conta AERON</button>
+                <button type="button" id="open-register" class="register-button" onclick="mostrarRegisto()">REGISTAR</button>
             </div>
 
             <div class="card hidden" id="register-card" style="margin-top:16px">
                 <section id="register-section">
-                    <h2>Criar conta</h2>
+                    <h2>Registar</h2>
                     <p class="description">Junta-te à comunidade automóvel AERON. Cria a tua conta para começares a participar.</p>
                     <form id="register-form">
                         <label for="register-username">Nome de utilizador</label>
@@ -15639,9 +15757,10 @@ def aeron_mobile():
                         <label for="register-email">Email</label>
                         <input type="email" id="register-email" placeholder="O teu endereço de email" maxlength="120" autocomplete="email" required>
                         <label for="register-password">Password</label>
-                        <input type="password" id="register-password" placeholder="Cria uma password segura" maxlength="30" autocomplete="new-password" required>
+                        <div class="password-field"><input type="password" id="register-password" placeholder="Cria uma password segura" maxlength="30" autocomplete="new-password" required><button type="button" class="password-eye" aria-label="Mostrar password" onclick="toggleAeronPassword('register-password',this)">◉</button></div>
                         <details class="register-rule"><summary>REGRAS DA PASSWORD</summary><div>Entre 8 e 30 caracteres, com pelo menos uma letra maiúscula, uma minúscula, um número e um símbolo especial. Evita utilizar passwords que já uses noutros serviços.</div></details>
-                        <label class="birth-label" for="register-birth">Data de nascimento</label>
+                        <div class="register-doc-links"><a href="/documentos/termos.pdf" target="_blank">Termos e Condições (PDF)</a><a href="/documentos/regras-comunidade.pdf" target="_blank">Regras da Comunidade (PDF)</a></div>
+                    <label class="birth-label" for="register-birth">Data de nascimento</label>
                         <input type="date" id="register-birth" required>
                         <p class="register-age-note">A criação de conta exige idade mínima de 18 anos.</p>
                         <div style="background:#0b1220;border:1px solid #334155;border-radius:12px;padding:14px;margin:12px 0">
@@ -15649,7 +15768,7 @@ def aeron_mobile():
                             <input type="text" id="register-captcha-answer" inputmode="numeric" autocomplete="off" placeholder="Resposta do captcha" required>
                             <button type="button" class="secondary" onclick="carregarCaptcha()">↻ Atualizar captcha</button>
                         </div>
-                        <button type="submit" class="gold-button" id="register-button">CRIAR CONTA AERON</button>
+                        <button type="submit" class="gold-button" id="register-button">REGISTAR</button>
                     </form>
                     <p id="register-message" class="message"></p>
                     <button type="button" class="secondary" onclick="mostrarLogin()">← Voltar ao login</button>
@@ -15668,6 +15787,8 @@ def aeron_mobile():
             const message = document.getElementById("message");
             const button = document.getElementById("login-button");
             const desktopMode = new URLSearchParams(window.location.search).get("layout") === "desktop";
+
+            function toggleAeronPassword(id,btn){const el=document.getElementById(id);if(!el)return;const show=el.type==='password';el.type=show?'text':'password';btn.textContent=show?'◎':'◉';btn.setAttribute('aria-label',show?'Ocultar password':'Mostrar password');}
 
             function mostrarRegisto() {
                 document.getElementById("register-card").classList.remove("hidden");
@@ -17025,14 +17146,14 @@ def aeron_desktop():
             'const desktopMode = true;'
         )
         login_html = login_html.replace('<title>AERON | Mobile</title>', '<title>AERON | Site oficial</title>')
+        login_html = login_html.replace('href="/login/google?next=/mobile/home"', 'href="/login/google?next=/desktop/home"')
         login_html = login_html.replace('Guardar conta neste telemóvel', 'Guardar conta no seu PC')
-        login_html = login_html.replace('                </form>\n\n                <p id="message" class="message"></p>', '                </form>\n\n                <p id="message" class="message"></p>'.replace('</form>\n\n                <p id="message" class="message"></p>', '</form>\n\n                <a class="google-login" href="https://accounts.google.com/v3/signin/accountchooser?client_id=1078992815106-brpsupgvhheqg35tupphbh0qk9c32nq8.apps.googleusercontent.com&code_challenge=Y5g2oAmOS1FYbXpkfKJa5tdfSDIg2C_vm9x_1s9muaY&code_challenge_method=S256&nonce=168e6b3baf62a86c43bf7a0149510a3f&prompt=select_account&redirect_uri=https%3A%2F%2Fgithub.com%2Fsessions%2Fsocial%2Fgoogle%2Fcallback&response_type=code&scope=openid+email+profile&state=917c1266d9a6b94864f05c04a52d17ea&dsh=S386431097%3A1768759579543556&o2v=2&service=lso&flowName=GeneralOAuthFlow&opparams=%253F&continue=https%3A%2F%2Faccounts.google.com%2Fsignin%2Foauth%2Fconsent%3Fauthuser%3Dunknown%26part%3DAJi8hAMX_liBSJToq88DwoDrzXRgu68iSxr7RB-cldcYaNH0J1xAlgy4_oxdzK-4F5LS3cEYDTHPR6BO5vzM140G1bzI4u7LMtNtP2oMRC_Hxh2lBCkSUAjG9-_7R4M124-92gKrFBRB96DYzSFISpxrATN1oxdzvcvVNiBY3Oopb_fVTklQX3Mcsoj4v2YafqF465u6478ysLmq0M5OtRzgpWRgGwutRidMJb-mFFxTR5mlXx5PaLEij1lGbDb15s0fRkthtXIDhNwy4wKhnLu3MSCb1_F9EUYe-kpPx8f4lsZMHKZVz1m56xg6K5F5iFPPJ8zu_kq3bSw8DGLaANGFbLLa9LrKO9RdDXGyoJT_pmqM4agqycTN3U84XmwsfFv9F7KxJtU7gBU8Tx5tibq7n49mZhXr9hCVh5hZz2vfvkmcd8R14lQTg6AGpOshJwRzGQ5YG9WPqsZMKHnRivPyyUkIPse0YQ%26flowName%3DGeneralOAuthFlow%26as%3DS386431097%253A1768759579543556%26client_id%3D1078992815106-brpsupgvhheqg35tupphbh0qk9c32nq8.apps.googleusercontent.com%26requestPath%3D%252Fsignin%252Foauth%252Fconsent%23&app_domain=https%3A%2F%2Fgithub.com" rel="noopener noreferrer"><span class="google-g">G</span><span>Entrar com Google</span></a>\n                <p id="message" class="message"></p>'))
         login_html = login_html.replace('Queres guardar a tua conta neste telemóvel?', 'Pretende guardar a sua conta neste PC?')
         login_html = login_html.replace('Podes abrir a AERON Web neste telemóvel.', 'Podes abrir a AERON no seu PC.')
         desktop_shell_css = """
         body{min-height:100vh!important;overflow-x:hidden;background:
           radial-gradient(ellipse at 76% 42%,rgba(34,83,151,.62) 0%,rgba(14,39,76,.78) 34%,#050914 78%),linear-gradient(125deg,#102e58 0%,#09172e 48%,#03050b 100%) !important}
-        .desktop-topnav{position:fixed;top:0;right:4.5vw;z-index:1000;display:flex;align-items:center;justify-content:flex-end;gap:22px;padding:22px 0;background:transparent;border:0}
+        .legal-start-links{display:none!important}.desktop-topnav{position:fixed;top:0;right:4.5vw;z-index:1000;display:flex;align-items:center;justify-content:flex-end;gap:22px;padding:22px 0;background:transparent;border:0}
         .desktop-topnav a{color:#e8d9a5;text-decoration:none;font-size:12px;font-weight:800;letter-spacing:.25px;transition:color .2s}
         .desktop-topnav a:hover{color:#fff}
         body>.container{margin:0!important;position:absolute!important;left:5vw!important;top:50%!important;transform:translateY(-46%)!important;width:min(500px,42vw)!important;max-width:500px!important;z-index:3;background:linear-gradient(155deg,rgba(13,29,53,.98),rgba(5,12,25,.98))!important;border:1px solid #6b9bd344!important;border-radius:26px!important;box-shadow:0 30px 100px #000b!important;padding:24px!important}
@@ -17083,7 +17204,8 @@ def aeron_desktop():
         .birth-label{display:block;margin:14px 0 7px;color:#cbd5e1;font-size:12px;font-weight:700}
         """
         desktop_nav = """<nav class="desktop-topnav">
-          <a href="/desktop/terms">Termos e Regras</a>
+          <a href="/desktop/terms">Termos e Condições</a>
+          <a href="/desktop/community-rules">Regras da Comunidade</a>
           <a href="/desktop/ai-terms">Regras e Termos AI</a>
           <a href="/desktop/download">Download AERON</a>
           <a href="/desktop/info">Site Informativo</a>
@@ -17113,7 +17235,8 @@ def aeron_desktop():
 
 def aeron_info_page(titulo, subtitulo, conteudo, ativo=""):
     nav = [
-        ("/desktop/terms", "Termos e Regras"),
+        ("/desktop/terms", "Termos e Condições"),
+        ("/desktop/community-rules", "Regras da Comunidade"),
         ("/desktop/ai-terms", "Regras e Termos AI"),
         ("/desktop/download", "Download AERON"),
         ("/desktop/info", "Site Informativo"),
@@ -17127,10 +17250,96 @@ def aeron_info_page(titulo, subtitulo, conteudo, ativo=""):
     <body><header><a class="brand" href="/desktop">AERON</a><nav>{links}</nav></header><main><section class="panel"><div class="eyebrow">MASTERING PERFORMANCE</div><h1>{titulo}</h1><p class="sub">{subtitulo}</p><div class="content">{conteudo}</div><div class="actions"><a class="btn secondary" href="/desktop">Voltar ao início</a></div></section></main><footer>AERON © 2026 · MASTERING PERFORMANCE</footer></body></html>"""
 
 
+def _aeron_pdf_bytes(title, paragraphs):
+    """Gera PDF A4 simples sem dependência externa, usando Helvetica/WinAnsi."""
+    import textwrap as _tw
+    lines = [title, "AERON · MASTERING PERFORMANCE", ""]
+    for paragraph in paragraphs:
+        lines.extend(_tw.wrap(paragraph, width=88) or [""])
+        lines.append("")
+    pages = [lines[i:i+48] for i in range(0, len(lines), 48)] or [[]]
+    objects = []
+    def add(obj):
+        objects.append(obj)
+        return len(objects)
+    font_id = add(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>")
+    page_ids=[]
+    for page_lines in pages:
+        stream = ["BT", "/F1 10 Tf", "50 790 Td", "14 TL"]
+        for line in page_lines:
+            safe = line.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+            stream.append(f"({safe}) Tj")
+            stream.append("T*")
+        stream.append("ET")
+        raw = "\n".join(stream).encode("cp1252", "replace")
+        content_id = add(b"<< /Length %d >>\nstream\n" % len(raw) + raw + b"\nendstream")
+        page_id = add(f"<< /Type /Page /Parent PAGESREF 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 {font_id} 0 R >> >> /Contents {content_id} 0 R >>".encode())
+        page_ids.append(page_id)
+    kids = " ".join(f"{i} 0 R" for i in page_ids)
+    pages_id = add(f"<< /Type /Pages /Kids [{kids}] /Count {len(page_ids)} >>".encode())
+    catalog_id = add(f"<< /Type /Catalog /Pages {pages_id} 0 R >>".encode())
+    for idx in page_ids:
+        objects[idx-1] = objects[idx-1].replace(b"PAGESREF", str(pages_id).encode())
+    out = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+    offsets=[0]
+    for i,obj in enumerate(objects,1):
+        offsets.append(len(out)); out.extend(f"{i} 0 obj\n".encode()); out.extend(obj); out.extend(b"\nendobj\n")
+    xref=len(out); out.extend(f"xref\n0 {len(objects)+1}\n0000000000 65535 f \n".encode())
+    for off in offsets[1:]: out.extend(f"{off:010d} 00000 n \n".encode())
+    out.extend(f"trailer\n<< /Size {len(objects)+1} /Root {catalog_id} 0 R >>\nstartxref\n{xref}\n%%EOF".encode())
+    return bytes(out)
+
+TERMOS_AERON = [
+    "1. Conta e acesso: fornece dados corretos, mantém as credenciais privadas e és responsável pela atividade efetuada através da tua conta.",
+    "2. Utilização permitida: utiliza a plataforma de forma legal e respeitosa. Não tentes aceder a contas, sistemas ou áreas sem autorização.",
+    "3. Conteúdos: és responsável pelo conteúdo que publicas e deves possuir os direitos necessários para o partilhar.",
+    "4. Segurança: não partilhes palavras-passe, códigos de recuperação ou dados sensíveis. Comunica suspeitas de acesso indevido.",
+    "5. Moderação: a AERON pode remover conteúdos e limitar contas que violem as regras, aplicando medidas proporcionais e registando ações administrativas.",
+    "6. Privacidade: os dados são utilizados para disponibilizar e proteger as funcionalidades da plataforma. Consulta a informação de privacidade apresentada pela AERON.",
+    "7. Disponibilidade: funcionalidades podem ser alteradas, suspensas ou atualizadas para manutenção, segurança ou evolução do serviço.",
+    "8. Contacto: utiliza os canais oficiais de suporte da AERON para dúvidas, pedidos ou comunicação de problemas.",
+    "Este documento é uma versão inicial informativa para a PAP e deve ser revisto juridicamente antes de utilização comercial ou publicação definitiva."
+]
+REGRAS_COMUNIDADE_AERON = [
+    "1. Respeito: trata todos os membros com educação. Não são permitidos assédio, ameaças, discriminação ou perseguição.",
+    "2. Conteúdo: não publiques conteúdo ilegal, violento, fraudulento, enganador, sexual envolvendo menores ou que viole direitos de terceiros.",
+    "3. Spam: evita publicidade não autorizada, mensagens repetitivas, esquemas, phishing e ligações maliciosas.",
+    "4. Identidade: não te faças passar por outra pessoa, marca, administrador ou entidade oficial.",
+    "5. Segurança: não publiques dados pessoais teus ou de terceiros sem autorização. Nunca solicites palavras-passe ou códigos privados.",
+    "6. Denúncias: utiliza as ferramentas de denúncia de forma responsável e não faças denúncias falsas ou abusivas.",
+    "7. Moderação: violações podem resultar em aviso, remoção de conteúdo, suspensão temporária ou banimento, conforme a gravidade e reincidência.",
+    "8. Comunidade automóvel: partilha informação e experiências de forma responsável; não incentives condução perigosa ou atividades ilegais.",
+    "Estas regras são uma base inicial para a PAP e podem ser atualizadas para proteger a comunidade."
+]
+
+@app.route("/documentos/termos.pdf")
+@app.route("/termos-condicoes.pdf")
+def aeron_termos_pdf():
+    from flask import make_response
+    response = make_response(_aeron_pdf_bytes("Termos e Condições de Utilização", TERMOS_AERON))
+    response.headers["Content-Type"] = "application/pdf"
+    response.headers["Content-Disposition"] = 'attachment; filename="AERON_Termos_e_Condicoes.pdf"'
+    return response
+
+@app.route("/documentos/regras-comunidade.pdf")
+@app.route("/regras-comunidade.pdf")
+def aeron_regras_pdf():
+    from flask import make_response
+    response = make_response(_aeron_pdf_bytes("Regras da Comunidade AERON", REGRAS_COMUNIDADE_AERON))
+    response.headers["Content-Type"] = "application/pdf"
+    response.headers["Content-Disposition"] = 'attachment; filename="AERON_Regras_da_Comunidade.pdf"'
+    return response
+
 @app.route("/desktop/terms")
 def aeron_desktop_terms():
-    conteudo = """<h2>Utilização da plataforma</h2><p>Ao utilizar a AERON, comprometes-te a fornecer informação verdadeira, manter a segurança das tuas credenciais e respeitar os restantes membros.</p><h2>Conta e segurança</h2><p>És responsável pela atividade realizada através da tua conta. Não partilhes palavras-passe nem tentes aceder a contas, dados ou áreas sem autorização.</p><h2>Conduta na comunidade</h2><p>Não publiques conteúdos ilegais, abusivos, fraudulentos, discriminatórios ou que violem os direitos de terceiros. A AERON poderá limitar conteúdos ou contas quando necessário para proteger a comunidade.</p><h2>Nota</h2><p>Esta página apresenta orientações gerais de utilização. Antes de disponibilizar a plataforma publicamente, substitui ou complementa este texto com os documentos legais completos e revistos da AERON.</p>"""
+    conteudo = """<div class="actions"><a class="btn" href="/documentos/termos.pdf">Descarregar Termos e Condições (PDF)</a><a class="btn secondary" href="/documentos/regras-comunidade.pdf">Descarregar Regras da Comunidade (PDF)</a></div><h2>Utilização da plataforma</h2><p>Ao utilizar a AERON, comprometes-te a fornecer informação verdadeira, manter a segurança das tuas credenciais e respeitar os restantes membros.</p><h2>Conta e segurança</h2><p>És responsável pela atividade realizada através da tua conta. Não partilhes palavras-passe nem tentes aceder a contas, dados ou áreas sem autorização.</p><h2>Conduta na comunidade</h2><p>Não publiques conteúdos ilegais, abusivos, fraudulentos, discriminatórios ou que violem os direitos de terceiros. A AERON poderá limitar conteúdos ou contas quando necessário para proteger a comunidade.</p><p><a class="btn secondary" href="/documentos/regras-comunidade.pdf">Descarregar Regras da Comunidade (PDF)</a></p><h2>Nota</h2><p>Esta página apresenta orientações gerais de utilização. Antes de disponibilizar a plataforma publicamente, substitui ou complementa este texto com os documentos legais completos e revistos da AERON.</p>"""
     return aeron_info_page("Termos e Regras", "Princípios de utilização e convivência na comunidade AERON.", conteudo, "/desktop/terms")
+
+
+@app.route("/desktop/community-rules")
+def aeron_desktop_community_rules():
+    conteudo = """<h2>Respeito entre membros</h2><p>Trata os restantes utilizadores com respeito. Não são permitidos assédio, ameaças, discriminação, perseguição ou ataques pessoais.</p><h2>Publicações e comentários</h2><p>Não publiques conteúdos ilegais, fraudulentos, violentos, enganadores, spam ou materiais que violem direitos de terceiros.</p><h2>Identidade e segurança</h2><p>Não te faças passar por outra pessoa, não partilhes dados pessoais sem autorização e nunca peças passwords ou códigos privados a outros membros.</p><h2>Comunidade automóvel</h2><p>Partilha experiências e informação automóvel de forma responsável. Não incentives corridas ilegais, condução perigosa ou comportamentos que coloquem pessoas em risco.</p><h2>Denúncias e moderação</h2><p>Utiliza as denúncias de forma responsável. A equipa pode remover conteúdos e aplicar avisos, suspensões ou banimentos proporcionais à gravidade e reincidência.</p><p><a class="btn" href="/documentos/regras-comunidade.pdf">Descarregar Regras da Comunidade (PDF)</a></p>"""
+    return aeron_info_page("Regras da Comunidade", "Normas de convivência e segurança para todos os membros AERON.", conteudo, "/desktop/community-rules")
 
 
 @app.route("/desktop/ai-terms")
@@ -17154,7 +17363,7 @@ def aeron_desktop_download():
 
 @app.route("/desktop/info")
 def aeron_desktop_info():
-    conteudo = """<h2>Conhece a AERON</h2><p>A AERON é uma plataforma digital com uma comunidade, perfis pessoais e ferramentas para aproximar utilizadores em torno da paixão automóvel e da tecnologia.</p><h2>Mais informações</h2><p>Consulta os documentos, as condições de utilização e as opções oficiais da plataforma.</p><div class="actions"><a class="btn secondary" href="/desktop/terms">Termos e Regras</a><a class="btn secondary" href="/desktop/ai-terms">Regras e Termos AI</a><a class="btn secondary" href="/desktop/download">Download AERON</a></div><h2>Experiência AERON</h2><p>Cria a tua conta, personaliza o teu perfil, acompanha publicações e descobre as funcionalidades disponíveis na plataforma.</p><h2>Site oficial</h2><p>Consulta o espaço informativo e os canais oficiais da AERON.</p><div class="actions"><a class="btn" href="https://aeron7.webnode.pt/" target="_blank" rel="noopener">Visitar Site AERON ↗</a></div>"""
+    conteudo = """<h2>Conhece a AERON</h2><p>A AERON é uma plataforma digital criada para aproximar pessoas através da comunidade, da tecnologia e da paixão pelo mundo automóvel. O projeto reúne perfis, publicações, interações sociais, mensagens e ferramentas de apoio à comunidade.</p><h2>Objetivo da plataforma</h2><p>Proporcionar um espaço digital organizado onde os utilizadores podem criar uma identidade, partilhar experiências, acompanhar conteúdos e participar em comunidades temáticas.</p><h2>Principais funcionalidades</h2><ul><li>Perfis de utilizador com avatar, banner e informações pessoais.</li><li>Publicações, comentários, reações e partilhas.</li><li>Seguidores, amizades, notificações e mensagens.</li><li>Grupos, comunidades e conteúdos dedicados ao setor automóvel.</li><li>Ferramentas de suporte, denúncia e moderação.</li></ul><h2>Segurança e privacidade</h2><p>A plataforma utiliza autenticação de contas, sessões e mecanismos de proteção de acesso. Os utilizadores devem manter as credenciais privadas, escolher palavras-passe únicas e evitar partilhar dados pessoais ou códigos de recuperação. As funcionalidades e os dados apresentados dependem das permissões da conta e das definições de privacidade.</p><h2>Utilização responsável</h2><p>Os membros devem respeitar os Termos e Condições e as Regras da Comunidade. Conteúdos abusivos, fraudulentos, ilegais ou que coloquem outros utilizadores em risco podem ser denunciados e sujeitos a moderação.</p><h2>Documentos e recursos</h2><div class="actions"><a class="btn secondary" href="/desktop/terms">Termos e Condições</a><a class="btn secondary" href="/desktop/community-rules">Regras da Comunidade</a><a class="btn secondary" href="/desktop/ai-terms">Regras e Termos AI</a><a class="btn secondary" href="/desktop/download">Download AERON</a></div><h2>Site oficial</h2><p>Consulta o espaço informativo e os canais oficiais da AERON.</p><div class="actions"><a class="btn" href="https://aeron7.webnode.pt/" target="_blank" rel="noopener">Visitar Site AERON ↗</a></div>"""
     return aeron_info_page("Site Informativo", "Informação sobre a plataforma e os seus canais oficiais.", conteudo, "/desktop/info")
 
 
