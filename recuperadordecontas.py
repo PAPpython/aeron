@@ -2811,7 +2811,8 @@ def check_recovery_email():
 def listar_posts():
 
     # ID do utilizador que está a consultar o feed
-    meu_id = session.get("user_id") or request.args.get("user_id", type=int)
+    utilizador_sessao = mobile_user_atual()
+    meu_id = utilizador_sessao.id if utilizador_sessao else None
 
     # ==========================================
     # IDENTIFICAR UTILIZADORES BLOQUEADOS
@@ -3009,15 +3010,13 @@ def criar_post():
 
     data = request.form
 
-    autor_id = data.get("autor_id", type=int)
-
-    if not autor_id:
-        return jsonify(error="Autor inválido"), 400
-
-    user = db.session.get(User, autor_id)
-
+    # A identidade do autor vem sempre da sessão autenticada.
+    # O campo autor_id enviado pelo browser não é considerado fiável.
+    user = mobile_user_atual()
     if not user:
-        return jsonify(error="Utilizador não encontrado"), 404
+        return jsonify(status="error", error="Sessão inválida. Inicia sessão novamente."), 401
+
+    autor_id = user.id
 
     # ------------------------------------------
     # VALIDAR CONTA
@@ -6170,346 +6169,36 @@ def listar_users():
 
 @app.route("/admin/admins", methods=["GET"])
 def listar_admins_admin():
+    requester = mobile_user_atual()
+    if not requester or not _aeron_is_admin(requester):
+        return "Acesso reservado a administradores.", 403
 
     try:
-
-        requester_id = request.args.get(
-            "user_id",
-            type=int
-        )
-
-        # =====================================================
-        # VERIFICAR PERMISSÃO
-        # =====================================================
-
-        if not requester_id:
-            return jsonify(
-                error="ID do administrador não fornecido"
-            ), 400
-
-        if not is_admin(requester_id):
-            return jsonify(
-                error="Sem permissão"
-            ), 403
-
-        # =====================================================
-        # OBTER ADMINISTRADORES
-        # =====================================================
-
-        admins = (
-            User.query
-            .filter_by(role="admin")
-            .order_by(User.id.asc())
-            .all()
-        )
-
-        resultado = []
-
-        # =====================================================
-        # PROCESSAR CADA ADMIN
-        # =====================================================
-
+        admins = (User.query.filter_by(role="admin")
+                  .order_by(User.id.asc()).all())
+        linhas = []
         for admin in admins:
-
-            # =================================================
-            # TICKETS
-            # =================================================
-
-            tickets = Ticket.query.filter_by(
-                admin_id=admin.id
-            ).count()
-
-            # =================================================
-            # AVALIAÇÕES DOS TICKETS
-            # =================================================
-
-            rating_result = (
-                db.session.query(
-                    func.avg(Ticket.rating),
-                    func.count(Ticket.rating)
-                )
-                .filter(
-                    Ticket.admin_id == admin.id,
-                    Ticket.rating.isnot(None)
-                )
-                .first()
+            total_tickets = Ticket.query.filter_by(admin_id=admin.id).count()
+            rating = db.session.query(
+                func.avg(Ticket.rating), func.count(Ticket.rating)
+            ).filter(Ticket.admin_id == admin.id,
+                     Ticket.rating.isnot(None)).first()
+            media = float(rating[0]) if rating and rating[0] is not None else 0
+            avaliacoes = int(rating[1] or 0) if rating else 0
+            codigo = escape(str(getattr(admin, "admin_code", None) or "—"))
+            username = escape(str(admin.username or "Sem nome"))
+            linhas.append(
+                f"<tr><td>#{admin.id}</td><td>{username}</td><td>{codigo}</td>"
+                f"<td>{total_tickets}</td><td>{media:.2f} / 5 ({avaliacoes})</td>"
+                f"<td><a href='/admin/admin/{admin.id}/stats'>Ver estatísticas</a></td></tr>"
             )
+        tabela = "".join(linhas) or "<tr><td colspan='6'>Ainda não existem administradores.</td></tr>"
+        return f'''<!doctype html><html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Administradores</title>
+<style>*{{box-sizing:border-box}}body{{margin:0;padding:28px;background:#0f172a;color:#e5e7eb;font-family:Arial}}main{{max-width:1100px;margin:auto}}h1{{color:#f87171}}.panel{{background:#111827;border:1px solid #334155;border-radius:16px;padding:20px;overflow:auto}}table{{width:100%;border-collapse:collapse;min-width:650px}}th,td{{padding:13px;text-align:left;border-bottom:1px solid #334155}}th{{color:#fca5a5}}a{{color:#fbbf24}}.back{{display:inline-block;margin-bottom:20px}}</style></head><body><main><a class="back" href="/admin">← Voltar ao painel</a><h1>👮 Administradores AERON</h1><p>Olá, {escape(str(requester.username or 'Administrador'))}. Esta lista utiliza a tua sessão autenticada.</p><div class="panel"><table><thead><tr><th>ID</th><th>Utilizador</th><th>Código</th><th>Tickets</th><th>Avaliação</th><th>Detalhes</th></tr></thead><tbody>{tabela}</tbody></table></div></main></body></html>'''
+    except Exception as exc:
+        app.logger.exception("Erro ao abrir /admin/admins")
+        return "Não foi possível carregar os administradores. Consulta os logs do servidor.", 500
 
-            media = (
-                float(rating_result[0])
-                if rating_result
-                and rating_result[0] is not None
-                else 0
-            )
-
-            total_avaliacoes = (
-                int(rating_result[1])
-                if rating_result
-                and rating_result[1] is not None
-                else 0
-            )
-
-            media = round(
-                media,
-                2
-            )
-
-            # =================================================
-            # SATISFAÇÃO
-            # =================================================
-
-            satisfacao = (
-                round(
-                    (media / 5) * 100,
-                    1
-                )
-                if media > 0
-                else 0
-            )
-
-            # =================================================
-            # AÇÕES DO ADMIN
-            #
-            # IMPORTANTE:
-            # Agora usamos AdminAction.
-            # NÃO usamos AdminActivity.
-            # =================================================
-
-            acoes = (
-                AdminAction.query
-                .filter_by(
-                    admin_id=admin.id
-                )
-                .all()
-            )
-
-            # =================================================
-            # FUNÇÃO CONTADOR
-            # =================================================
-
-            def contar(*tipos):
-
-                tipos = set(tipos)
-
-                return sum(
-                    1
-                    for acao in acoes
-                    if acao.action in tipos
-                )
-
-            # =================================================
-            # ESTATÍSTICAS
-            # =================================================
-
-            bans = contar(
-                "ban"
-            )
-
-            avisos = contar(
-                "warning",
-                "warn"
-            )
-
-            suspensoes = contar(
-                "suspension",
-                "suspend"
-            )
-
-            remover_posts = contar(
-                "post_removed",
-                "delete_post"
-            )
-
-            remover_comentarios = contar(
-                "comment_removed",
-                "delete_comment"
-            )
-
-            # =================================================
-            # DENÚNCIAS
-            #
-            # NÃO fazemos:
-            #
-            # Report.query.filter_by(admin_id=...)
-            #
-            # porque Report NÃO tem admin_id.
-            #
-            # Usamos AdminAction.
-            # =================================================
-
-            denuncias = contar(
-                "report_resolved",
-                "resolve_report",
-                "approve_report",
-                "reject_report"
-            )
-
-            # =================================================
-            # TOTAL DE AÇÕES
-            # =================================================
-
-            total_acoes = len(
-                acoes
-            )
-
-            # =================================================
-            # ATIVIDADE DO MÊS
-            # =================================================
-
-            agora = datetime.utcnow()
-
-            inicio_mes = datetime(
-                agora.year,
-                agora.month,
-                1
-            )
-
-            atividade_mes = sum(
-                1
-                for acao in acoes
-                if acao.created_at
-                and acao.created_at >= inicio_mes
-            )
-
-            # =================================================
-            # ÚLTIMA AÇÃO
-            # =================================================
-
-            ultima_acao = None
-
-            if acoes:
-
-                ultima = max(
-                    acoes,
-                    key=lambda a: (
-                        a.created_at
-                        if a.created_at
-                        else datetime.min
-                    )
-                )
-
-                ultima_acao = {
-                    "action": ultima.action,
-
-                    "description": (
-                        ultima.description
-                        or ""
-                    ),
-
-                    "data": (
-                        ultima.created_at.strftime(
-                            "%d/%m/%Y %H:%M"
-                        )
-                        if ultima.created_at
-                        else None
-                    )
-                }
-
-            # =================================================
-            # RESULTADO
-            # =================================================
-
-            resultado.append({
-
-                "id": admin.id,
-
-                "username": admin.username,
-
-                "nome": admin.nome,
-
-                "avatar": admin.avatar,
-
-                "banner": admin.banner,
-
-                "bio": admin.bio,
-
-                "last_login": (
-                    admin.last_login.strftime(
-                        "%d/%m/%Y %H:%M"
-                    )
-                    if admin.last_login
-                    else None
-                ),
-
-                "created_at": (
-                    admin.created_at.strftime(
-                        "%d/%m/%Y"
-                    )
-                    if admin.created_at
-                    else None
-                ),
-
-                # -------------------------------
-                # TICKETS
-                # -------------------------------
-
-                "tickets": tickets,
-
-                # -------------------------------
-                # AVALIAÇÕES
-                # -------------------------------
-
-                "avaliacao_media": media,
-
-                "media_estrelas": media,
-
-                "avaliacoes": total_avaliacoes,
-
-                "total_avaliacoes": total_avaliacoes,
-
-                "satisfacao": satisfacao,
-
-                # -------------------------------
-                # AÇÕES
-                # -------------------------------
-
-                "denuncias": denuncias,
-
-                "bans": bans,
-
-                "avisos": avisos,
-
-                "suspensoes": suspensoes,
-
-                "posts_removidos": remover_posts,
-
-                "comentarios_removidos": (
-                    remover_comentarios
-                ),
-
-                "total_acoes": total_acoes,
-
-                "atividade_mes": atividade_mes,
-
-                "ultima_acao": ultima_acao
-
-            })
-
-        # =====================================================
-        # DEVOLVER
-        # =====================================================
-
-        return jsonify(
-            resultado
-        )
-
-    except Exception as e:
-
-        db.session.rollback()
-
-        print(
-            f"[LISTAR ADMINS ERROR] "
-            f"{type(e).__name__}: {e}"
-        )
-
-        import traceback
-
-        traceback.print_exc()
-
-        return jsonify(
-            error="Erro interno ao carregar administradores"
-        ), 500
-        
 @app.route("/admins", methods=["GET"])
 def listar_admins_publico():
 
@@ -9248,30 +8937,37 @@ def get_messages(ticket_id):
 
     return html
     
-@app.route("/admin/stats")
+@app.route("/admin/stats", methods=["GET"])
 def admin_stats():
+    requester = mobile_user_atual()
+    if not requester or not _aeron_is_admin(requester):
+        return "Acesso reservado a administradores.", 403
 
-    admins = User.query.filter_by(role="admin").all()
-
-    data = []
-
-    for a in admins:
-
-        tickets = Ticket.query.filter_by(admin_id=a.id).all()
-
-        ratings = [t.rating for t in tickets if t.rating]
-
-        avg = sum(ratings) / len(ratings) if ratings else 0
-
-        data.append({
-            "id": a.id,
-            "username": a.username,
-            "admin_code": a.admin_code,
-            "avg_rating": round(avg, 2),
-            "tickets": len(tickets)
-        })
-
-    return {"admins": data}
+    try:
+        admins = User.query.filter_by(role="admin").order_by(User.id.asc()).all()
+        rows = []
+        total_tickets = total_acoes = total_denuncias = 0
+        for admin in admins:
+            tickets = Ticket.query.filter_by(admin_id=admin.id).count()
+            acoes = AdminAction.query.filter_by(admin_id=admin.id).count()
+            denuncias = Report.query.filter_by(resolvido_por=admin.id).count()
+            rating = db.session.query(func.avg(Ticket.rating)).filter(
+                Ticket.admin_id == admin.id, Ticket.rating.isnot(None)
+            ).scalar()
+            media = float(rating) if rating is not None else 0
+            total_tickets += tickets
+            total_acoes += acoes
+            total_denuncias += denuncias
+            rows.append(
+                f"<tr><td>#{admin.id}</td><td>{escape(str(admin.username or '—'))}</td>"
+                f"<td>{tickets}</td><td>{acoes}</td><td>{denuncias}</td><td>{media:.2f} / 5</td></tr>"
+            )
+        corpo = "".join(rows) or "<tr><td colspan='6'>Sem dados administrativos.</td></tr>"
+        return f'''<!doctype html><html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Estatísticas</title>
+<style>*{{box-sizing:border-box}}body{{margin:0;padding:28px;background:#0f172a;color:#e5e7eb;font-family:Arial}}main{{max-width:1100px;margin:auto}}h1{{color:#f87171}}.cards{{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin:22px 0}}.card,.panel{{background:#111827;border:1px solid #334155;border-radius:15px;padding:18px}}.num{{font-size:28px;font-weight:bold;color:#fbbf24}}.muted{{color:#94a3b8}}table{{width:100%;border-collapse:collapse;min-width:650px}}th,td{{padding:13px;text-align:left;border-bottom:1px solid #334155}}th{{color:#fca5a5}}.back{{display:inline-block;margin-bottom:20px;color:#fbbf24}}</style></head><body><main><a class="back" href="/admin">← Voltar ao painel</a><h1>📊 Estatísticas administrativas</h1><p class="muted">Resumo geral da atividade dos administradores.</p><section class="cards"><div class="card"><div class="muted">Administradores</div><div class="num">{len(admins)}</div></div><div class="card"><div class="muted">Tickets atribuídos</div><div class="num">{total_tickets}</div></div><div class="card"><div class="muted">Ações registadas</div><div class="num">{total_acoes}</div></div><div class="card"><div class="muted">Denúncias resolvidas</div><div class="num">{total_denuncias}</div></div></section><div class="panel"><h2>Atividade por administrador</h2><div style="overflow:auto"><table><thead><tr><th>ID</th><th>Administrador</th><th>Tickets</th><th>Ações</th><th>Denúncias</th><th>Avaliação</th></tr></thead><tbody>{corpo}</tbody></table></div></div></main></body></html>'''
+    except Exception:
+        app.logger.exception("Erro ao abrir /admin/stats")
+        return "Não foi possível carregar as estatísticas. Consulta os logs do servidor.", 500
 
 @app.route("/ticket/<int:ticket_id>/messages/json")
 def messages_json(ticket_id):
@@ -11178,29 +10874,19 @@ def estatisticas_admin(admin_id):
         # ADMIN QUE ESTÁ A CONSULTAR
         # ==========================================
 
-        requester_id = request.args.get(
-            "user_id",
-            type=int
-        )
+        requester = mobile_user_atual()
+        requester_id = requester.id if requester else None
 
         if not requester_id:
-            return jsonify({
-                "erro": "ID do administrador não fornecido"
-            }), 400
-
-        requester = User.query.get(
-            requester_id
-        )
+            return jsonify({"erro": "Sessão de administrador não encontrada"}), 401
 
         if not requester:
             return jsonify({
                 "erro": "Utilizador não encontrado"
             }), 404
 
-        if requester.role != "admin":
-            return jsonify({
-                "erro": "Acesso negado"
-            }), 403
+        if not _aeron_is_admin(requester):
+            return jsonify({"erro": "Acesso negado"}), 403
 
         # ==========================================
         # ADMIN A CONSULTAR
@@ -17527,9 +17213,12 @@ def aeron_mobile_home():
                 position: fixed;
                 top: 73px;
                 right: 12px;
-                width: 255px;
-                max-height: 80vh;
+                width: min(320px, calc(100vw - 24px));
+                max-height: calc(100vh - 92px);
                 overflow-y: auto;
+                overscroll-behavior: contain;
+                scrollbar-width: thin;
+                scrollbar-color: #64748b #172033;
                 background: #172033;
                 border: 1px solid #334155;
                 border-radius: 14px;
@@ -18795,20 +18484,20 @@ def aeron_mobile_home():
             // =============================================
 
             function toggleMenu() {
-
                 const menu = document.getElementById("menu");
-
-                menu.style.display =
-                    menu.style.display === "block"
-                    ? "none"
-                    : "block";
+                const abrir = menu.style.display !== "block";
+                menu.style.display = abrir ? "block" : "none";
+                // O atalho administrativo não deve tapar as últimas opções do menu.
+                const admin = document.getElementById("aeron-admin-shortcut");
+                if (admin) admin.style.display = abrir ? "none" : "block";
+                if (abrir) menu.scrollTop = 0;
             }
 
 
             function abrirLink(url) {
-
                 document.getElementById("menu").style.display = "none";
-
+                const admin = document.getElementById("aeron-admin-shortcut");
+                if (admin) admin.style.display = "block";
                 window.location.href = url;
             }
 
@@ -19443,6 +19132,13 @@ def aeron_mobile_home():
 
             async function publicarPost() {
 
+                if (!(await garantirUtilizadorAtual())) {
+                    const aviso = document.getElementById("publish-message");
+                    aviso.style.color = "#f87171";
+                    aviso.textContent = "Não foi possível identificar a tua conta. Atualiza a página e inicia sessão novamente.";
+                    return;
+                }
+
                 const texto = postText.value.trim();
 
 
@@ -19492,16 +19188,18 @@ def aeron_mobile_home():
                         body: form
                     });
 
-                    const result = await response.json();
+                    const respostaTexto = await response.text();
+                    let result = {};
+                    try { result = respostaTexto ? JSON.parse(respostaTexto) : {}; }
+                    catch (_) { result = {error: respostaTexto || "O servidor devolveu uma resposta inválida."}; }
 
                     if (!response.ok || result.status !== "ok") {
 
                         mensagem.style.color = "#f87171";
 
                         mensagem.textContent =
-                            result.error ||
-                            result.msg ||
-                            "Não foi possível publicar.";
+                            result.error || result.msg ||
+                            ("Não foi possível publicar (HTTP " + response.status + ").");
 
                         return;
                     }
@@ -19528,10 +19226,10 @@ def aeron_mobile_home():
 
                 } catch (error) {
 
-                    console.error(error);
+                    console.error("AERON: erro ao publicar", error);
 
                     mensagem.style.color = "#f87171";
-                    mensagem.textContent = "Erro de ligação ao servidor.";
+                    mensagem.textContent = "Não foi possível enviar a publicação: " + (error && error.message ? error.message : "verifica a ligação ao servidor.");
 
                 } finally {
 
@@ -19931,7 +19629,25 @@ def aeron_mobile_home():
             let conversaAtual = null;
             let chatRefreshHandle = null;
 
+            async function garantirUtilizadorAtual() {
+                if (utilizador && utilizador.id) return true;
+                try {
+                    const r = await fetch("/mobile/me", {credentials:"same-origin", cache:"no-store", headers:{"Accept":"application/json"}});
+                    const d = await r.json();
+                    if (!r.ok || !d || d.status !== "ok" || !d.id) return false;
+                    utilizador = d;
+                    return true;
+                } catch (e) {
+                    console.error("AERON: não foi possível confirmar a sessão", e);
+                    return false;
+                }
+            }
+
             async function abrirMensagens() {
+                if (!(await garantirUtilizadorAtual())) {
+                    alert("A sessão não está disponível. Atualiza a página e inicia sessão novamente.");
+                    return;
+                }
                 esconderPaineis();
                 document.getElementById("messages-section").style.display = "block";
                 atualizarNavegacao("messages");
@@ -19941,6 +19657,10 @@ def aeron_mobile_home():
 
             async function carregarMensagens(tipo) {
                 const lista = document.getElementById("messages-list");
+                if (!(await garantirUtilizadorAtual())) {
+                    lista.textContent = "Não foi possível identificar a tua conta. Atualiza a página.";
+                    return;
+                }
                 document.getElementById("message-chat").style.display = "none";
                 lista.innerHTML = '<div class="empty">A carregar...</div>';
                 try {
@@ -19990,6 +19710,10 @@ def aeron_mobile_home():
             }
 
             async function abrirConversa(pessoa) {
+                if (!pessoa || !pessoa.id || !(await garantirUtilizadorAtual())) {
+                    alert("Não foi possível identificar esta conversa. Atualiza a lista e tenta novamente.");
+                    return;
+                }
                 conversaAtual = pessoa;
                 document.getElementById("message-chat").style.display = "block";
                 document.getElementById("chat-title").textContent = pessoa.nome || pessoa.username || "Conversa";
@@ -20007,7 +19731,7 @@ def aeron_mobile_home():
             }
 
             async function carregarHistoricoConversa() {
-                if (!conversaAtual) return;
+                if (!conversaAtual || !conversaAtual.id || !(await garantirUtilizadorAtual())) return;
                 const box = document.getElementById("chat-history");
                 try {
                     const r = await fetch("/messages/" + encodeURIComponent(utilizador.id) + "/" + encodeURIComponent(conversaAtual.id), {credentials:"same-origin",cache:"no-store"});
@@ -20027,7 +19751,10 @@ def aeron_mobile_home():
 
             document.getElementById("chat-form").addEventListener("submit", async function(e) {
                 e.preventDefault();
-                if (!conversaAtual) return;
+                if (!conversaAtual || !conversaAtual.id || !(await garantirUtilizadorAtual())) {
+                    alert("Não foi possível identificar a conversa ou a tua sessão.");
+                    return;
+                }
                 const input = document.getElementById("chat-input");
                 const texto = input.value.trim(); if (!texto) return;
                 try {
@@ -20893,7 +20620,7 @@ def aeron_mobile_home():
            🛡️ Painel de Administração
         </a>
         """
-        pagina_home = pagina_home.replace("</body>", admin_shortcut + "\\n</body>", 1)
+        pagina_home = pagina_home.replace("</body>", admin_shortcut + "\n</body>", 1)
 
     response = app.make_response(pagina_home)
     response.headers["Cache-Control"] = "no-store"
