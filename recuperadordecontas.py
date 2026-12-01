@@ -9215,7 +9215,7 @@ th,td{text-align:left;padding:12px;border-bottom:1px solid #293953;font-size:13p
 </style>
 </head>
 <body><main>
-<div class="top"><div><div class="eyebrow">AERON · PAINEL DE CONTROLO</div><h1>Estatísticas dos administradores</h1><p class="muted">Atividade administrativa e avaliações reais dos tickets.</p></div><a class="back" href="/admin/tickets">← Voltar ao painel</a></div>
+<div class="top"><div><div class="eyebrow">AERON · PAINEL DE CONTROLO</div><h1>Estatísticas dos administradores</h1><p class="muted">Atividade administrativa e avaliações reais dos tickets.</p></div><a class="back" href="/admin/dashboard">← Voltar ao painel</a></div>
 <section class="filters">
 <label>Mês<select id="month"></select></label>
 <label>Ano<select id="year"></select></label>
@@ -9242,8 +9242,8 @@ const monthEl=document.getElementById('month'),yearEl=document.getElementById('y
 const now=new Date();
 monthNames.forEach((m,i)=>{const o=document.createElement('option');o.value=i+1;o.textContent=m;monthEl.appendChild(o)});
 monthEl.value=now.getMonth()+1;
-for(let y=now.getFullYear()-5;y<=now.getFullYear()+1;y++){const o=document.createElement('option');o.value=y;o.textContent=y;yearEl.appendChild(o)}
-yearEl.value=now.getFullYear();
+for(let y=2024;y<=2030;y++){const o=document.createElement('option');o.value=y;o.textContent=y;yearEl.appendChild(o)}
+yearEl.value=(now.getFullYear()>=2024&&now.getFullYear()<=2030)?now.getFullYear():2024;
 let activityChart=null,ratingChart=null,adminOptionsLoaded=false;
 function number(v){return new Intl.NumberFormat('pt-PT').format(v||0)}
 async function loadStats(){
@@ -9296,7 +9296,7 @@ def admin_stats_data():
         now = datetime.utcnow()
         month = request.args.get("month", type=int) or now.month
         year = request.args.get("year", type=int) or now.year
-        if month < 1 or month > 12 or year < 2000 or year > now.year + 1:
+        if month < 1 or month > 12 or year < 2024 or year > 2030:
             return jsonify(status="error", error="Mês ou ano inválido."), 400
 
         selected_admin_id = request.args.get("admin_id", type=int)
