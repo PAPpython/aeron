@@ -23762,7 +23762,7 @@ def aeron_api_auto_news():
 
 
 @app.route("/api/profile/extra", methods=["GET", "PUT", "POST"])
-def aeron_api_profile_extra():
+def aeron_api_profile_extra_legacy():
     user = _aeron_auto_user()
     if not user:
         return _aeron_auto_json_error("Inicia sessão para continuar.", 401)
