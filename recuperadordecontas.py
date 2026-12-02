@@ -1873,6 +1873,9 @@ class UserProfileExtra(db.Model):
     website = db.Column(db.String(500), nullable=True)
     interests = db.Column(db.Text, nullable=True)
     external_links_json = db.Column(db.Text, nullable=False, default="[]")
+    professional_account = db.Column(db.Boolean, nullable=False, default=False)
+    professional_category = db.Column(db.String(80), nullable=True)
+    public_role = db.Column(db.String(30), nullable=True)
     activity_status = db.Column(db.String(30), nullable=True)
     custom_status = db.Column(db.String(120), nullable=True)
     vacation_until = db.Column(db.Date, nullable=True)
@@ -1898,6 +1901,22 @@ with app.app_context():
                     text("ALTER TABLE tickets ADD COLUMN rating_at TIMESTAMP")
                 )
 
+
+# Migração aditiva dos campos de perfil profissional/cargo público.
+# Apenas acrescenta colunas; não elimina nem altera os dados existentes.
+with app.app_context():
+    inspector = inspect(db.engine)
+    if "aeron_user_profile_extras" in inspector.get_table_names():
+        cols = {c["name"] for c in inspector.get_columns("aeron_user_profile_extras")}
+        additions = {
+            "professional_account": "BOOLEAN NOT NULL DEFAULT FALSE",
+            "professional_category": "VARCHAR(80)",
+            "public_role": "VARCHAR(30)"
+        }
+        with db.engine.begin() as connection:
+            for col, sql_type in additions.items():
+                if col not in cols:
+                    connection.execute(text(f"ALTER TABLE aeron_user_profile_extras ADD COLUMN {col} {sql_type}"))
 
 # ============================================================
 # ATUALIZAR TABELA DE NOTIFICAÇÕES
@@ -7740,9 +7759,11 @@ h1{{font-size:clamp(25px,4vw,34px);color:#ef4444;margin:8px 0}}.muted{{color:#9c
 .card{{min-height:112px;border:2px solid #7f1d1d;border-radius:14px;background:#111827;padding:8px}}
 .card button{{width:100%;height:100%;min-height:92px;border:0;border-radius:9px;background:#b91c1c;color:white;font-size:15px;font-weight:700;cursor:pointer;white-space:pre-line;padding:12px;transition:background .15s}}
 .card button:hover{{background:#dc2626}}.card button:focus-visible{{outline:3px solid #fca5a5;outline-offset:3px}}
-.notice{{margin-top:22px;color:#cbd5e1;font-size:13px;min-height:20px}}@media(max-width:760px){{.grid{{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}}}}
+.admin-action{{padding:12px;border:1px solid #475569;border-radius:9px;background:#1e293b;color:#f8fafc;font-weight:800;cursor:pointer}}.notice{{margin-top:22px;color:#cbd5e1;font-size:13px;min-height:20px}}@media(max-width:760px){{.grid{{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}}}}
 @media(max-width:430px){{.grid{{grid-template-columns:1fr}}body{{padding:18px 12px}}}}
 </style></head><body><main><div class="top"><div><div class="muted">AERON · FERRAMENTAS DO SISTEMA</div><h1>🛡 PAINEL ADMIN</h1><p class="muted">Sessão de administrador: <b>{nome}</b></p></div><a class="back" href="/desktop/home">← Voltar à AERON</a></div>
+<section style="margin-top:22px;padding:18px;border:1px solid #806b35;border-radius:14px;background:#111827"><h2 style="margin:0 0 8px;color:#e7c96d">🪙 Administração · Adicionar moedas</h2><p class="muted">Introduz o ID do utilizador e a quantidade de moedas a adicionar.</p><form id="admin-coins-form" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px"><label>ID do utilizador<input name="user_id" type="number" min="1" required style="display:block;width:100%;padding:11px;margin-top:6px;border-radius:8px;background:#0b1423;color:white;border:1px solid #475569"></label><label>Quantidade de moedas<input name="moedas" type="number" min="1" max="100000000" required style="display:block;width:100%;padding:11px;margin-top:6px;border-radius:8px;background:#0b1423;color:white;border:1px solid #475569"></label><button style="align-self:end;padding:12px;border:0;border-radius:9px;background:#d7b85f;color:#111827;font-weight:900;cursor:pointer">Adicionar moedas</button></form><div id="admin-coins-result" class="muted" aria-live="polite"></div></section>
+<section style="margin-top:16px;padding:18px;border:1px solid #334155;border-radius:14px;background:#111827"><h2 style="margin:0 0 12px;color:#e7c96d">🏅 Verificação e cargos</h2><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px"><button class="admin-action" onclick="perfilAdmin('verified')">Atribuir/remover verificado</button><button class="admin-action" onclick="perfilAdmin('role')">Alterar cargo do perfil</button></div><div id="admin-profile-result" class="muted" style="margin-top:10px"></div></section>
 <div class="grid">
 <div class="card"><button onclick="acao('ban')">🚫
 Banir Utilizador</button></div>
@@ -7805,8 +7826,62 @@ async function acao(tipo){{
   n.textContent='Operação concluída com sucesso.';
  }}catch(e){{n.textContent='Não foi possível concluir: '+e.message;}}
 }}
+const coinsForm=document.getElementById('admin-coins-form');if(coinsForm)coinsForm.addEventListener('submit',async e=>{{e.preventDefault();const f=new FormData(e.target);const out=document.getElementById('admin-coins-result');try{{const d=await enviar('/admin/add-moedas','POST',{{user_id:Number(f.get('user_id')),moedas:Number(f.get('moedas'))}});out.textContent='Moedas adicionadas. Novo saldo: '+d.moedas;e.target.reset()}}catch(x){{out.textContent=x.message}}}});
+async function perfilAdmin(tipo){{const out=document.getElementById('admin-profile-result');let id=prompt('ID do utilizador:');if(!id||!/^[0-9]+$/.test(id))return;try{{if(tipo==='verified'){{const valor=confirm('OK = atribuir selo verificado; Cancelar = remover selo.');const d=await enviar('/admin/verified/'+id,'POST',{{verified:valor}});out.textContent=d.message;}}else{{const cargo=prompt('Cargo: user, moderator, admin, verificado ou patrocinador','user');if(!cargo)return;const d=await enviar('/admin/profile-role','POST',{{user_id:Number(id),role:cargo.toLowerCase()}});out.textContent=d.message;}}}}catch(e){{out.textContent=e.message}}}}
 </script></body></html>'''
 
+
+@app.route("/admin/verified/<int:user_id>", methods=["POST"])
+def aeron_admin_toggle_verified(user_id):
+    admin = mobile_user_atual()
+    if not _aeron_is_admin(admin):
+        return jsonify(error="Sem permissão."), 403
+    target = db.session.get(User, user_id)
+    if not target:
+        return jsonify(error="Utilizador não encontrado."), 404
+    data = request.get_json(silent=True) or {}
+    verified = bool(data.get("verified"))
+    badge = AeronVerifiedBadge.query.filter_by(user_id=user_id).first()
+    if verified and not badge:
+        db.session.add(AeronVerifiedBadge(user_id=user_id, reason="Atribuído manualmente pela administração"))
+    elif not verified and badge:
+        db.session.delete(badge)
+    db.session.commit()
+    return jsonify(status="ok", verified=verified, message=("Selo de verificado atribuído." if verified else "Selo de verificado removido."))
+
+@app.route("/admin/profile-role", methods=["POST"])
+def aeron_admin_profile_role():
+    admin = mobile_user_atual()
+    if not _aeron_is_admin(admin):
+        return jsonify(error="Sem permissão."), 403
+    data = request.get_json(silent=True) or {}
+    try: uid = int(data.get("user_id"))
+    except (TypeError, ValueError): return jsonify(error="ID inválido."), 400
+    target = db.session.get(User, uid)
+    if not target: return jsonify(error="Utilizador não encontrado."), 404
+    role = str(data.get("role") or "").strip().lower()
+    valid = {"user":"Utilizador", "moderator":"Moderador", "admin":"Administrador", "verificado":"Verificado", "patrocinador":"Patrocinador"}
+    if role not in valid: return jsonify(error="Cargo inválido."), 400
+    # Cargos decorativos não concedem permissões. Apenas admin/moderator/user afetam role real.
+    extra = UserProfileExtra.query.filter_by(user_id=uid).first()
+    if not extra:
+        extra = UserProfileExtra(user_id=uid); db.session.add(extra)
+    if role in ("admin", "moderator", "user"):
+        if target.id == 1 and role != "admin": return jsonify(error="Não podes retirar o cargo do administrador principal."), 403
+        target.role = role
+        extra.public_role = valid[role]
+    else:
+        extra.public_role = valid[role]
+        if role == "verificado":
+            badge = AeronVerifiedBadge.query.filter_by(user_id=uid).first()
+            if not badge: db.session.add(AeronVerifiedBadge(user_id=uid, reason="Cargo atribuído manualmente pela administração"))
+    db.session.commit()
+    return jsonify(status="ok", message=f"Cargo {valid[role]} atribuído a @{target.username}.")
+
+@app.route("/desktop/switch-account", methods=["GET"])
+def aeron_desktop_switch_account():
+    if not mobile_user_atual(): return redirect("/desktop")
+    return render_template_string(r'''<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Trocar de conta</title><body style="background:#080d18;color:#edf4ff;font-family:Arial;padding:30px"><main style="max-width:460px;margin:8vh auto;background:#101d30;border:1px solid #36547a;border-radius:18px;padding:24px"><img src="/static/LOGO/AERON.png" style="width:65px"><h1>Trocar de conta</h1><p style="color:#9eafc7">Escolhe ou introduz o nome de utilizador e volta a autenticar-te. Por segurança, as palavras-passe nunca ficam guardadas neste dispositivo.</p><form id="switch-form"><label>Contas usadas neste dispositivo<select id="switch-saved-account" style="display:block;width:100%;padding:12px;margin:8px 0;background:#081322;color:white;border:1px solid #475569;border-radius:8px"><option value="">Escolher uma conta guardada...</option></select></label><label>Utilizador ou email<input id="switch-user" required autocomplete="username" style="display:block;width:100%;padding:12px;margin:8px 0;background:#081322;color:white;border:1px solid #475569;border-radius:8px"></label><label>Palavra-passe<input id="switch-pass" type="password" required autocomplete="current-password" style="display:block;width:100%;padding:12px;margin:8px 0;background:#081322;color:white;border:1px solid #475569;border-radius:8px"></label><label><input id="switch-remember" type="checkbox" checked> Manter sessão iniciada</label><button style="width:100%;padding:13px;margin-top:14px;background:#d7b85f;border:0;border-radius:9px;font-weight:900">Entrar nesta conta</button></form><p id="switch-error" style="color:#ffaaaa"></p><a href="/desktop/home" style="color:#e7c96d">Cancelar</a></main><script>(function(){const select=document.getElementById('switch-saved-account');try{const list=JSON.parse(localStorage.getItem('aeron_saved_accounts')||'[]');for(const name of list){const o=document.createElement('option');o.value=name;o.textContent=name;select.appendChild(o)}}catch(e){}select.addEventListener('change',()=>{document.getElementById('switch-user').value=select.value})})();document.getElementById('switch-form').addEventListener('submit',async e=>{e.preventDefault();const out=document.getElementById('switch-error');try{const r=await fetch('/login',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:document.getElementById('switch-user').value,password:document.getElementById('switch-pass').value,remember_me:document.getElementById('switch-remember').checked,platform:'AERON Desktop · Troca de conta'})});const d=await r.json();if(!r.ok||d.status!=='ok')throw new Error(d.msg||'Não foi possível iniciar sessão.');try{const list=JSON.parse(localStorage.getItem('aeron_saved_accounts')||'[]');const name=String(d.username||document.getElementById('switch-user').value).trim();localStorage.setItem('aeron_saved_accounts',JSON.stringify([name,...list.filter(x=>String(x).toLowerCase()!==name.toLowerCase())].slice(0,5)))}catch(e){}location.href='/desktop/home'}catch(x){out.textContent=x.message}});</script></body></html>''')
 
 @app.route("/admin/tickets")
 def admin_tickets():
@@ -15853,6 +15928,10 @@ def mobile_me():
         "banner": mobile_url_banner(user.banner),
         "moedas": getattr(user, "moedas", 0) or 0,
         "verified": _aeron_atualizar_selo_verificado(user),
+        "role": getattr(user, "role", "user") or "user",
+        "public_role": ((getattr(UserProfileExtra.query.filter_by(user_id=user.id).first(), "public_role", None)) if UserProfileExtra.query.filter_by(user_id=user.id).first() else None),
+        "professional_account": bool(getattr(UserProfileExtra.query.filter_by(user_id=user.id).first(), "professional_account", False)) if UserProfileExtra.query.filter_by(user_id=user.id).first() else False,
+        "professional_category": getattr(UserProfileExtra.query.filter_by(user_id=user.id).first(), "professional_category", None) if UserProfileExtra.query.filter_by(user_id=user.id).first() else None,
         "email": getattr(user, "email", "") or "",
         "email_recuperacao": (
             getattr(user, "email_recuperacao", "") or ""
@@ -16365,6 +16444,12 @@ def aeron_mobile():
                         return;
                     }
 
+                    try {
+                        const saved = JSON.parse(localStorage.getItem("aeron_saved_accounts") || "[]");
+                        const currentName = String(data.username || document.getElementById("username").value).trim();
+                        const nextSaved = [currentName, ...saved.filter(x => String(x).toLowerCase() !== currentName.toLowerCase())].slice(0, 5);
+                        localStorage.setItem("aeron_saved_accounts", JSON.stringify(nextSaved));
+                    } catch (storageError) { console.warn("Não foi possível guardar a lista local de contas.", storageError); }
                     document.getElementById("password").value = "";
 
                     const guardar = confirm(
@@ -18718,6 +18803,8 @@ def aeron_mobile_home():
                         <div class="profile-id">
                             🆔 ID:
                             <strong id="profile-id">---</strong>
+                            <div id="profile-public-role" style="color:#e7c96d;font-size:12px;margin-top:5px">Utilizador</div>
+                            <div id="profile-profession-label" style="color:#9eafc7;font-size:12px;margin-top:3px"></div>
                         </div>
 
                         <a href="/avisos" style="display:inline-flex;align-items:center;gap:7px;margin-top:12px;padding:9px 13px;border:1px solid #8a7135;border-radius:10px;color:#e7c96d;text-decoration:none">🔔 Avisos da conta</a>
@@ -19021,6 +19108,12 @@ def aeron_mobile_home():
                     <div class="detail-value" id="privacy-status">A carregar...</div>
                     <button id="privacy-toggle-button" class="publish-button" type="button" style="margin-top:12px;width:100%" onclick="alternarPrivacidadeConta()">Alterar privacidade</button>
                     <p style="color:#94a3b8;font-size:12px;line-height:1.5;margin-top:9px">Numa conta privada, os novos seguidores precisam da tua aprovação.</p>
+                    <hr style="border:0;border-top:1px solid #263247;margin:18px 0">
+                    <h3>Conta profissional</h3><p style="color:#94a3b8;font-size:12px">Apresenta a tua atividade, categoria e profissão no perfil. Podes gerir até 3 links externos.</p>
+                    <button class="publish-button" type="button" onclick="alternarContaProfissional()">Gerir conta profissional</button>
+                    <div id="professional-settings" style="display:none;margin-top:12px"><label>Categoria profissional<select id="professional-category" class="publish-input" style="width:100%"><option value="Criador de conteúdo">Criador de conteúdo</option><option value="Designer">Designer</option><option value="Mecânico">Mecânico</option><option value="Fotógrafo">Fotógrafo</option><option value="Preparador automóvel">Preparador automóvel</option><option value="Outro">Outro</option></select></label><label>Profissão<input id="professional-profession" class="publish-input" maxlength="120" placeholder="Ex.: Designer automóvel"></label><button class="publish-button" onclick="guardarContaProfissional()">Guardar dados profissionais</button></div>
+                    <hr style="border:0;border-top:1px solid #263247;margin:18px 0"><h3>Links do perfil (máximo 3)</h3><div id="profile-links-editor"></div><button class="publish-button" onclick="guardarLinksPerfil()">Guardar links</button>
+                    <hr style="border:0;border-top:1px solid #263247;margin:18px 0"><h3>Contas</h3><p style="color:#94a3b8;font-size:12px">Alterna entre contas voltando a autenticar-te. Se mudares a palavra-passe, terás de iniciar sessão novamente.</p><button class="publish-button" onclick="location.href='/desktop/switch-account'">Trocar de conta</button>
 
                 </div>
 
@@ -19421,6 +19514,10 @@ def aeron_mobile_home():
 
                     document.getElementById("profile-id").textContent =
                         utilizador.id;
+                    const roleEl = document.getElementById("profile-public-role");
+                    if (roleEl) roleEl.textContent = utilizador.public_role || ({admin:"Administrador", moderator:"Moderador", user:"Utilizador"}[utilizador.role] || "Utilizador");
+                    const professionEl = document.getElementById("profile-profession-label");
+                    if (professionEl) professionEl.textContent = utilizador.professional_account ? (utilizador.professional_category || "Conta profissional") : "";
 
                     document.getElementById("profile-first-name").textContent =
                         nome;
@@ -21132,6 +21229,7 @@ def aeron_mobile_home():
                     utilizador = await response.json();
                 }
 
+                await carregarDadosPerfilExtra();
                 document.getElementById("privacy-email").textContent =
                     utilizador.email || "Não definido";
 
@@ -21182,6 +21280,30 @@ def aeron_mobile_home():
                 finally { btn.disabled = false; }
             }
 
+
+            async function carregarDadosPerfilExtra(){
+                try{const r=await fetch('/api/aeron/profile/extra',{credentials:'same-origin'});const d=await r.json();const p=d.profile||{};
+                    const cat=document.getElementById('professional-category');if(cat&&p.professional_category)cat.value=p.professional_category;
+                    const prof=document.getElementById('professional-profession');if(prof)prof.value=p.profession||'';
+                    const box=document.getElementById('professional-settings');if(box)box.style.display=p.professional_account?'block':'none';
+                    const editor=document.getElementById('profile-links-editor');if(editor){const links=p.external_links||[];editor.innerHTML='';for(let i=0;i<3;i++){const x=links[i]||{};editor.insertAdjacentHTML('beforeend',`<label style="display:block;margin:8px 0">Nome do link<input class="publish-input profile-link-label" maxlength="60" value="${String(x.label||'').replace(/&/g,'&amp;').replace(/"/g,'&quot;')}" placeholder="Instagram"></label><label style="display:block;margin:8px 0">URL<input class="publish-input profile-link-url" type="url" value="${String(x.url||'').replace(/&/g,'&amp;').replace(/"/g,'&quot;')}" placeholder="https://..."></label>`);}}
+                }catch(e){console.warn('AERON: não foi possível carregar perfil profissional',e)}
+            }
+            async function alternarContaProfissional(){
+                const box=document.getElementById('professional-settings');if(!box)return;
+                if(box.style.display==='block'){box.style.display='none';return;}
+                const ok=confirm('A conta profissional permite apresentar categoria e profissão no teu perfil. Queres ativar esta modalidade?');if(!ok)return;
+                await carregarDadosPerfilExtra();box.style.display='block';
+                try{const r=await fetch('/api/aeron/profile/extra',{method:'PUT',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({professional_account:true,professional_confirmed:true})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível ativar.');}catch(e){alert(e.message)}
+            }
+            async function guardarContaProfissional(){
+                try{const r=await fetch('/api/aeron/profile/extra',{method:'PUT',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({professional_account:true,professional_confirmed:true,professional_category:document.getElementById('professional-category').value,profession:document.getElementById('professional-profession').value})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível guardar.');alert('Dados profissionais guardados.');}catch(e){alert(e.message)}
+            }
+            async function guardarLinksPerfil(){
+                const labels=[...document.querySelectorAll('.profile-link-label')],urls=[...document.querySelectorAll('.profile-link-url')],links=[];
+                for(let i=0;i<3;i++){const label=labels[i]?.value.trim(),url=urls[i]?.value.trim();if(label&&url)links.push({label,url});else if(label||url){alert('Preenche o nome e o endereço de cada link.');return}}
+                try{const r=await fetch('/api/aeron/profile/extra',{method:'PUT',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({external_links:links})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível guardar.');alert('Links atualizados.');}catch(e){alert(e.message)}
+            }
 
             // =============================================
             // ALTERAR PALAVRA-PASSE
@@ -23474,7 +23596,7 @@ def aeron_auto_hub():
 *{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 80% 0,#17365e,#080d18 55%);color:#edf4ff;font-family:Arial,sans-serif;min-height:100vh}.wrap{max-width:1250px;margin:auto;padding:22px}.top{display:flex;align-items:center;justify-content:space-between;gap:15px;flex-wrap:wrap}.brand{display:flex;align-items:center;gap:12px}.brand img{width:54px;height:54px;object-fit:contain}.brand h1{margin:0;font-size:25px;letter-spacing:2px}.muted{color:#9eafc7}.back,.btn{border:1px solid #36547a;background:#132844;color:#e8f2ff;padding:10px 14px;border-radius:10px;text-decoration:none;cursor:pointer;font-weight:700}.hero{margin:22px 0;padding:26px;border:1px solid #29476b;border-radius:20px;background:linear-gradient(120deg,#102b4c,#0d1729 75%);box-shadow:0 20px 55px #0005}.hero h2{margin:0 0 8px;font-size:clamp(24px,4vw,36px)}.tabs{display:flex;gap:8px;overflow-x:auto;padding:4px 0 14px}.tabs button{white-space:nowrap;background:#111f34;color:#b8c9df;border:1px solid #2c4260;padding:11px 15px;border-radius:11px;cursor:pointer}.tabs button.active{background:#d5b45e;color:#101827;border-color:#d5b45e}.panel{display:none}.panel.active{display:block}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}.card{background:#101d30;border:1px solid #263d5b;border-radius:16px;padding:16px;min-width:0}.card h3{margin:0 0 8px}.field{width:100%;padding:11px;border-radius:9px;border:1px solid #334b6b;background:#081322;color:white;margin:5px 0 10px}.formgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.market-search-row{display:flex;gap:9px;align-items:center}.market-search-row .field{margin:0;flex:1;min-width:120px}.market-search-row .btn{white-space:nowrap}.item-img{width:100%;height:160px;object-fit:cover;border-radius:10px;background:#0a1424}.price{color:#e5c76b;font-weight:800;font-size:20px}.tag{display:inline-block;padding:4px 8px;border-radius:20px;background:#203956;color:#c5dcf7;font-size:12px;margin:2px}.empty{padding:24px;text-align:center;color:#9eafc7;border:1px dashed #38516f;border-radius:12px}.news a{color:#d7e8ff;text-decoration:none}.news a:hover{text-decoration:underline}.actions{display:flex;gap:8px;flex-wrap:wrap}.danger{background:#4b1f2b;border-color:#743447}@media(max-width:700px){.market-search-row{flex-wrap:wrap}.market-search-row .field{flex:1 1 100%}.market-search-row .btn{flex:1}}@media(max-width:600px){.wrap{padding:13px}.hero{padding:18px}.formgrid{grid-template-columns:1fr}.brand h1{font-size:20px}}
 </style></head><body><div id="aeron-splash" aria-hidden="true"><img src="/static/LOGO/AERON.png" alt="AERON"></div><script>document.body.classList.add("aeron-loading");setTimeout(()=>{const s=document.getElementById("aeron-splash");if(s)s.remove();document.body.classList.remove("aeron-loading")},3150);</script><div class="wrap">
 <header class="top"><div class="brand"><img src="/static/LOGO/AERON.png" alt="AERON"><div><h1>AERON AUTO</h1><div class="muted">Garagem · Clubes · Grupos · Marketplace · Notícias</div></div></div><a class="back" href="/desktop/home">← Voltar à AERON</a></header>
-{% if is_admin %}<section class="card" style="margin:14px 0;border-color:#a88432"><h3>🛡️ Administração · Adicionar moedas</h3><p class="muted">Introduz o ID do utilizador e a quantidade de moedas a adicionar.</p><form id="admin-coins-form" class="formgrid"><label>ID do utilizador<input class="field" name="user_id" type="number" min="1" required></label><label>Quantidade de moedas<input class="field" name="moedas" type="number" min="1" max="100000000" required></label><div><button class="btn" type="submit">Adicionar moedas</button></div></form><div id="admin-coins-result" class="muted" aria-live="polite"></div></section>{% endif %}<section class="hero"><h2>O teu mundo automóvel começa aqui.</h2><p class="muted">Mostra os carros que tens, guarda os que desejas, encontra peças e participa em clubes automóveis.</p></section>
+<section class="hero"><h2>O teu mundo automóvel começa aqui.</h2><p class="muted">Mostra os carros que tens, guarda os que desejas, encontra peças e participa em clubes automóveis.</p></section>
 <nav class="tabs"><button class="active" data-tab="garage">🚘 A minha garagem</button><button data-tab="wishlist">☆ Lista de desejos</button><button data-tab="clubs">♧ Clubes</button><button data-tab="groups">👥 Grupos</button><button data-tab="market">🛒 Marketplace</button><button data-tab="news">📰 Notícias</button></nav>
 <section id="panel-garage" class="panel active"><div class="grid"><div class="card"><h3>Adicionar à garagem</h3><form id="garage-form"><div class="formgrid"><label>Marca<input class="field" name="make" required maxlength="80"></label><label>Modelo<input class="field" name="model" required maxlength="100"></label><label>Ano<input class="field" name="year" type="number" min="1886" max="2100"></label><label>Versão<input class="field" name="version" maxlength="120"></label></div><label>Imagem (link)<input class="field" name="photo_url" type="url" placeholder="https://..."></label><label>Ou escolher ficheiro<input class="field" name="photo_file" type="file" accept="image/png,image/jpeg,image/webp,image/gif"></label><label>Descrição<textarea class="field" name="description" rows="3"></textarea></label><button class="btn">Guardar carro</button></form></div><div class="card"><h3>A tua coleção</h3><p class="muted">Os carros que adicionares podem aparecer no teu perfil, conforme a tua opção de privacidade.</p><button class="btn" onclick="loadGarage()">Atualizar garagem</button></div></div><div id="garage-list" class="grid" style="margin-top:15px"></div></section>
 <section id="panel-wishlist" class="panel"><div class="card"><h3>Adicionar um carro desejado</h3><form id="wish-form"><div class="formgrid"><label>Marca<input class="field" name="make" required></label><label>Modelo<input class="field" name="model" required></label><label>Ano<input class="field" name="year" type="number" min="1886" max="2100"></label><label>Imagem (link)<input class="field" name="photo_url" type="url"></label><label>Ou escolher ficheiro<input class="field" name="photo_file" type="file" accept="image/png,image/jpeg,image/webp,image/gif"></label></div><label>Notas<textarea class="field" name="description" rows="2"></textarea></label><button class="btn">Adicionar à lista</button></form></div><div id="wish-list" class="grid" style="margin-top:15px"></div></section>
@@ -23518,7 +23640,6 @@ function renderCommunityMessages(items){const box=document.getElementById('commu
 async function deleteCommunityMessage(id){if(!activeCommunity||!confirm('Apagar esta mensagem/fotografia?'))return;try{const url=activeCommunity.kind==='club'?`/api/auto/clubs/${encodeURIComponent(activeCommunity.key)}/posts/${id}`:`/api/aeron/groups/${activeCommunity.key}/messages/${id}`;await api(url,{method:'DELETE'});await openCommunity(activeCommunity.kind,activeCommunity.key)}catch(e){alert(e.message)}}
 function closeCommunityChat(){document.getElementById('community-chat').style.display='none';activeCommunity=null}
 document.getElementById('community-message-form').addEventListener('submit',async e=>{e.preventDefault();if(!activeCommunity)return;const data=await formDataWithUploadedImage(e.target,'image_file','image_url');try{const url=activeCommunity.kind==='club'?`/api/auto/clubs/${encodeURIComponent(activeCommunity.key)}/posts`:`/api/aeron/groups/${activeCommunity.key}/messages`;await api(url,{method:'POST',body:JSON.stringify(data)});e.target.reset();await openCommunity(activeCommunity.kind,activeCommunity.key)}catch(x){alert(x.message)}})
-const adminCoinsForm=document.getElementById('admin-coins-form');if(adminCoinsForm)adminCoinsForm.addEventListener('submit',async e=>{e.preventDefault();const d=Object.fromEntries(new FormData(e.target));try{const r=await api('/admin/add-moedas',{method:'POST',body:JSON.stringify({user_id:Number(d.user_id),moedas:Number(d.moedas)})});document.getElementById('admin-coins-result').textContent='Moedas adicionadas. Novo saldo: '+r.moedas;e.target.reset()}catch(x){document.getElementById('admin-coins-result').textContent=x.message}})
 function toggleMarketPublish(force){const el=document.getElementById('market-publish');el.style.display=(force===undefined?el.style.display==='none':!force)?'block':'none'}
 function toggleMarketFilters(){const el=document.getElementById('market-filters');el.style.display=el.style.display==='none'?'block':'none'}
 document.getElementById('market-form').addEventListener('submit',async e=>{e.preventDefault();try{const data=await formDataWithUploadedImage(e.target,'image_file','image_url');if(!data.image_url&&data.brand&&data.model){try{const pic=await api('/api/auto/car-image?'+new URLSearchParams({make:data.brand,model:data.model,year:data.year||''}));if(pic.items&&pic.items[0]){data.image_url=pic.items[0].image_url;data.image_source_url=pic.items[0].source_url}}catch(x){console.warn('Imagem automática indisponível',x)}}await api('/api/marketplace',{method:'POST',body:JSON.stringify(data)});e.target.reset();toggleMarketPublish(false);loadMarket()}catch(x){alert(x.message)}});
@@ -23550,8 +23671,17 @@ def aeron_desktop_public_profile(user_id):
     avatar = escape(str(getattr(target, "avatar", "") or "default.png"))
     banner = escape(str(getattr(target, "banner", "") or ""))
     banner_html = f'<div style="height:150px;background:center/cover url(\'/banner/{banner}\');border-radius:14px"></div>' if banner else ""
-    template = """<!doctype html><html lang=\"pt\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Perfil AERON</title><body style=\"margin:0;background:#080d18;color:#edf4ff;font-family:Arial;padding:22px\"><main style=\"max-width:850px;margin:auto\"><a href=\"/auto\" style=\"color:#e5c76b\">Voltar à AERON AUTO</a>{{ banner_html|safe }}<section style=\"background:#101d30;padding:20px;border-radius:16px;margin-top:14px\"><div style=\"display:flex;align-items:center;gap:15px\"><img src=\"/avatar/{{ avatar }}\" style=\"width:82px;height:82px;border-radius:50%;object-fit:cover\"><div><h1 style=\"margin:0\">{{ name }}</h1><p style=\"color:#9eafc7\">@{{ username }}</p></div></div><p>{{ bio }}</p></section><h2>Publicações</h2>{{ cards|safe }}</main></body></html>"""
-    return render_template_string(template, banner_html=banner_html, avatar=avatar, name=target.nome or target.username, username=target.username, bio=target.bio or "", cards="".join(cards) or "<p>Ainda não existem publicações.</p>")
+    extra = UserProfileExtra.query.filter_by(user_id=target.id).first()
+    verified = bool(AeronVerifiedBadge.query.filter_by(user_id=target.id).first()) or _aeron_atualizar_selo_verificado(target)
+    role_label = (extra.public_role if extra else None) or ("Administrador" if target.role == "admin" else "Moderador" if target.role == "moderator" else "Utilizador")
+    links=[]
+    try: links=json.loads(extra.external_links_json or "[]")[:3] if extra else []
+    except Exception: links=[]
+    links_html="".join(f'<a href="{escape(x.get("url",""))}" target="_blank" rel="noopener noreferrer" style="display:inline-flex;gap:7px;margin:5px;padding:9px 12px;border:1px solid #36547a;border-radius:9px;color:#e7c96d;text-decoration:none">{("📸" if "instagram" in x.get("url","").lower() else "▶️" if "youtube" in x.get("url","").lower() else "🔗")} {escape(x.get("label","Link"))}</a>' for x in links if isinstance(x,dict) and x.get("url"))
+    badge_html='<span style="color:#55a7ff;font-weight:900" title="Conta verificada"> ✓ Verificado</span>' if verified else ''
+    profession_html=f'<p style="color:#e7c96d">{escape(extra.professional_category or "Conta profissional")}</p><p>{escape(extra.profession or "")}</p>' if extra and extra.professional_account else ''
+    template = """<!doctype html><html lang=\"pt\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Perfil AERON</title><body style=\"margin:0;background:#080d18;color:#edf4ff;font-family:Arial;padding:22px\"><main style=\"max-width:850px;margin:auto\"><a href=\"/auto\" style=\"color:#e5c76b\">Voltar à AERON AUTO</a>{{ banner_html|safe }}<section style=\"background:#101d30;padding:20px;border-radius:16px;margin-top:14px\"><div style=\"display:flex;align-items:center;gap:15px\"><img src=\"/avatar/{{ avatar }}\" style=\"width:82px;height:82px;border-radius:50%;object-fit:cover\"><div><h1 style=\"margin:0\">{{ name }}{{ badge_html|safe }}</h1><p style=\"color:#9eafc7\">@{{ username }}</p><small style=\"color:#e7c96d\">{{ role_label }}</small>{{ profession_html|safe }}</div></div><p>{{ bio }}</p><div>{{ links_html|safe }}</div></section><h2>Publicações</h2>{{ cards|safe }}</main></body></html>"""
+    return render_template_string(template, banner_html=banner_html, avatar=avatar, name=target.nome or target.username, username=target.username, bio=target.bio or "", cards="".join(cards) or "<p>Ainda não existem publicações.</p>", badge_html=badge_html, role_label=role_label, profession_html=profession_html, links_html=links_html)
 
 @app.route("/api/auto/upload-image", methods=["POST"])
 def aeron_auto_upload_image():
@@ -24054,8 +24184,8 @@ def aeron_api_profile_extra_legacy():
     except (TypeError, ValueError):
         return _aeron_auto_json_error("A data de aniversário ou de regresso é inválida.")
     links=data.get("external_links", [])
-    if not isinstance(links,list) or len(links)>10:
-        return _aeron_auto_json_error("Podes guardar até 10 links externos.")
+    if not isinstance(links,list) or len(links)>3:
+        return _aeron_auto_json_error("Podes guardar até 3 links no perfil.")
     clean_links=[]
     for entry in links:
         if not isinstance(entry,dict):
@@ -24124,6 +24254,21 @@ def aeron_privacy_and_branding_injection(response):
             favicon='<link rel="icon" type="image/png" href="/static/LOGO/AERON.png">'
             if re.search(r"</head>",html,re.I):
                 html=re.sub(r"</head>",favicon+"</head>",html,count=1,flags=re.I)
+        # Animação de entrada na experiência desktop e de carregamento da conta.
+        if request.path in ("/desktop", "/desktop/home") and 'id="aeron-desktop-intro"' not in html and re.search(r"</body>", html, re.I):
+            uid = session.get("user_id") or 0
+            intro = f"""<div id="aeron-desktop-intro" style="display:none;position:fixed;inset:0;z-index:2147484000;background:#050b14;align-items:center;justify-content:center;flex-direction:column;color:#e7c96d;font-family:Arial,sans-serif"><img src="/static/LOGO/AERON.png" alt="AERON" style="width:clamp(110px,18vw,220px);opacity:0;transform:scale(.62);animation:aeronDesktopLogo 2.7s ease forwards"><div id="aeron-loading-caption" style="margin-top:24px;color:#dbeafe;opacity:0;animation:aeronCaption .5s ease 1.6s forwards">A preparar a tua conta AERON...</div><div style="width:180px;height:4px;background:#24364d;border-radius:8px;margin-top:14px;overflow:hidden"><div style="height:100%;width:35%;background:#d7b85f;animation:aeronProgress 1.7s ease-in-out infinite"></div></div></div><style>@keyframes aeronDesktopLogo{{0%{{opacity:0;transform:scale(.62)}}18%{{opacity:1;transform:scale(.85)}}62%{{opacity:1;transform:scale(1.38)}}84%{{opacity:.3;transform:scale(1.58)}}100%{{opacity:0;transform:scale(1.72)}}}}@keyframes aeronCaption{{to{{opacity:1}}}}@keyframes aeronProgress{{0%{{transform:translateX(-110%)}}100%{{transform:translateX(420%)}}}}</style><script>(function(){{const key='aeron_intro_seen_{uid}';const el=document.getElementById('aeron-desktop-intro');if(!el)return;if(sessionStorage.getItem(key)==='1')return;sessionStorage.setItem(key,'1');el.style.display='flex';setTimeout(()=>{{el.style.opacity='0';el.style.transition='opacity .45s ease';setTimeout(()=>el.remove(),480)}},2850)}})();</script>"""
+            html=re.sub(r"</body>", intro+"</body>", html, count=1, flags=re.I)
+            response.set_data(html)
+            response.headers["Content-Length"] = str(len(response.get_data()))
+        # Opção de troca de conta dentro do menu dos três pontos no Desktop.
+        if request.path == "/desktop/home" and 'aeron-switch-account-menu' not in html:
+            menu_marker = '<div class="menu" id="menu">'
+            menu_link = '<a id="aeron-switch-account-menu" href="/desktop/switch-account" style="display:block;padding:12px 14px;color:#e7c96d;text-decoration:none;font-weight:800">⇄ Trocar de conta</a>'
+            if menu_marker in html:
+                html = html.replace(menu_marker, menu_marker + menu_link, 1)
+                response.set_data(html)
+                response.headers["Content-Length"] = str(len(response.get_data()))
         if "id=\"aeron-privacy-layer\"" not in html and re.search(r"</body>",html,re.I):
             overlay=r'''<div id="aeron-privacy-layer" style="display:none;position:fixed;inset:0;z-index:2147483000;background:#020617dd;backdrop-filter:blur(8px);padding:16px;align-items:center;justify-content:center"><section style="width:min(620px,100%);max-height:92vh;overflow:auto;background:#0d192b;border:1px solid #395579;border-radius:20px;padding:24px;color:#edf4ff;font-family:Arial,sans-serif;box-shadow:0 25px 90px #000b"><div style="display:flex;align-items:center;gap:12px"><img src="/static/LOGO/AERON.png" alt="AERON" style="width:58px;height:58px;object-fit:contain"><div><div style="font-weight:900;letter-spacing:3px;color:#e7c96d">AERON</div><small style="color:#aabbd2">Privacidade e utilização responsável</small></div></div><h2 style="margin:18px 0 8px">Antes de continuares</h2><p style="color:#c1cee0;line-height:1.55">Consulta os <a href="/desktop/terms" target="_blank" style="color:#e7c96d">Termos e Condições</a> e as <a href="/desktop/community-rules" target="_blank" style="color:#e7c96d">Regras da Comunidade</a>. Os cookies necessários mantêm a sessão e a segurança. Os restantes são opcionais.</p><label style="display:flex;gap:9px;align-items:flex-start;margin:14px 0;color:#eaf1fa"><input id="aeron-terms-ok" type="checkbox" style="margin-top:4px"><span>Li e aceito os Termos e Condições e as Regras da Comunidade.</span></label><div id="aeron-cookie-options" style="display:none;border-top:1px solid #30445f;padding-top:12px;margin-top:12px"><p style="font-weight:700">Personalizar cookies</p><label style="display:block;margin:9px 0"><input type="checkbox" checked disabled> Necessários (sempre ativos)</label><label style="display:block;margin:9px 0"><input id="aeron-functional" type="checkbox"> Funcionais</label><label style="display:block;margin:9px 0"><input id="aeron-analytics" type="checkbox"> Analíticos</label><label style="display:block;margin:9px 0"><input id="aeron-marketing" type="checkbox"> Marketing</label></div><div id="aeron-privacy-error" style="color:#ff9e9e;min-height:20px;margin-top:8px"></div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button id="aeron-accept-all" style="flex:1;background:#d7b85f;color:#101827;border:0;border-radius:10px;padding:12px;font-weight:800;cursor:pointer">Aceitar todos</button><button id="aeron-reject-optional" style="flex:1;background:#1a2c45;color:#edf4ff;border:1px solid #3b5577;border-radius:10px;padding:12px;font-weight:700;cursor:pointer">Recusar opcionais</button><button id="aeron-customize" style="flex:1;background:transparent;color:#d9e7f8;border:1px solid #3b5577;border-radius:10px;padding:12px;font-weight:700;cursor:pointer">Personalizar</button></div><button id="aeron-save-custom" style="display:none;width:100%;margin-top:9px;background:#244b75;color:white;border:0;border-radius:10px;padding:12px;font-weight:800;cursor:pointer">Guardar preferências</button><small style="display:block;color:#8fa4bf;margin-top:14px">Podes alterar as tuas preferências de privacidade posteriormente nas definições da conta.</small></section></div><script>(function(){const layer=document.getElementById('aeron-privacy-layer');if(!layer)return;const $=id=>document.getElementById(id);let prefs={functional:false,analytics:false,marketing:false};async function check(){try{const r=await fetch('/api/privacy/consent',{credentials:'same-origin'});const d=await r.json();if(!d.has_consent)layer.style.display='flex';else if(d.preferences){$('aeron-functional').checked=!!d.preferences.functional;$('aeron-analytics').checked=!!d.preferences.analytics;$('aeron-marketing').checked=!!d.preferences.marketing}}catch(e){layer.style.display='flex'}}async function save(all,optional){if(!$('aeron-terms-ok').checked){$('aeron-privacy-error').textContent='Tens de confirmar a aceitação dos Termos e das Regras para continuar.';return}const data={terms_accepted:true,rules_accepted:true,functional:all?true:optional?false:$('aeron-functional').checked,analytics:all?true:optional?false:$('aeron-analytics').checked,marketing:all?true:optional?false:$('aeron-marketing').checked};try{const r=await fetch('/api/privacy/consent',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível guardar as preferências.');layer.style.display='none'}catch(e){$('aeron-privacy-error').textContent=e.message}}$('aeron-accept-all').onclick=()=>save(true,false);$('aeron-reject-optional').onclick=()=>save(false,true);$('aeron-customize').onclick=()=>{$('aeron-cookie-options').style.display='block';$('aeron-save-custom').style.display='block'};$('aeron-save-custom').onclick=()=>save(false,false);check()})();</script>'''
             html=re.sub(r"</body>",overlay+"</body>",html,count=1,flags=re.I)
@@ -24344,10 +24489,16 @@ def aeron_api_profile_extra():
                 setattr(extra, key, value)
         if "interests" in data:
             extra.interests = str(data.get("interests") or "")[:2000]
+        if "professional_category" in data:
+            extra.professional_category = str(data.get("professional_category") or "").strip()[:80] or None
+        if "professional_account" in data:
+            if not bool(data.get("professional_confirmed")):
+                return _aeron_auto_json_error("Confirma a alteração para conta profissional.", 400)
+            extra.professional_account = bool(data.get("professional_account"))
         if "external_links" in data:
             links = data.get("external_links")
-            if not isinstance(links, list) or len(links) > 10:
-                return _aeron_auto_json_error("Indica até 10 links externos.")
+            if not isinstance(links, list) or len(links) > 3:
+                return _aeron_auto_json_error("Podes guardar até 3 links no perfil.")
             clean = []
             for item in links:
                 if not isinstance(item, dict):
@@ -24380,6 +24531,9 @@ def aeron_api_profile_extra():
         "profession": extra.profession, "website": extra.website,
         "interests": extra.interests, "external_links": links,
         "activity_status": extra.activity_status, "custom_status": extra.custom_status,
+        "professional_account": bool(extra.professional_account),
+        "professional_category": extra.professional_category,
+        "public_role": extra.public_role,
         "vacation_until": vacation.isoformat() if vacation else None
     })
 
