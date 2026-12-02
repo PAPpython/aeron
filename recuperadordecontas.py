@@ -4305,7 +4305,10 @@ def follow_user(user_id):
     except (ValueError, TypeError):
         return jsonify(error="ID de utilizador inválido"), 400
 
-    if session.get("user_id") is not None and int(session.get("user_id")) != follower_id:
+    autenticado = mobile_user_atual() if "mobile_user_atual" in globals() else None
+    if autenticado is None:
+        return jsonify(error="Inicia sessão para seguir utilizadores."), 401
+    if int(autenticado.id) != follower_id:
         return jsonify(error="Não podes seguir em nome de outro utilizador."), 403
 
     # ==========================================
@@ -4347,6 +4350,24 @@ def follow_user(user_id):
     if existe_bloqueio(follower_id, followed_id):
         return jsonify(error="Não podes seguir este utilizador"), 403
 
+    # Contas privadas recebem pedido de seguimento, não um Follow direto.
+    conta_privada = bool(getattr(followed, "perfil_privado", False) or not getattr(followed, "mostrar_jpublicamente", True))
+    if conta_privada:
+        pendente = FollowRequest.query.filter_by(sender_id=follower_id, receiver_id=followed_id, status="pending").first()
+        if pendente:
+            db.session.delete(pendente)
+            db.session.commit()
+            return jsonify({"following": False, "pending": False, "cancelled": True}), 200
+        try:
+            db.session.add(FollowRequest(sender_id=follower_id, receiver_id=followed_id, status="pending"))
+            criar_notificacao(user_id=followed_id, tipo="follow_request", origem_id=follower_id, mensagem=f"{follower.username} pediu para te seguir.")
+            db.session.commit()
+            return jsonify({"following": False, "pending": True}), 200
+        except Exception:
+            db.session.rollback()
+            app.logger.exception("Erro ao criar pedido de seguimento")
+            return jsonify(error="Não foi possível enviar o pedido de seguimento."), 500
+
     # ==========================================
     # VERIFICAR RELAÇÃO EXISTENTE
     # ==========================================
@@ -4381,7 +4402,6 @@ def follow_user(user_id):
     # ==========================================
     try:
         nova_relacao = Follow(
-            id=str(uuid.uuid4()),
             follower_id=follower_id,
             followed_id=followed_id
         )
@@ -4790,6 +4810,8 @@ def perfil_completo(user_id):
         "pending_request": pending_request,
         "pode_ver_publicacoes": pode_ver_publicacoes,
         "profession": profile_extra.profession if profile_extra else None,
+        "groups_count": (AeronCommunityGroupMember.query.filter_by(user_id=user_id, status="member").count() if "AeronCommunityGroupMember" in globals() else 0),
+        "created_at": user.created_at.isoformat() if getattr(user, "created_at", None) else None,
         "website": profile_extra.website if profile_extra else None,
         "interests": profile_extra.interests if profile_extra else None,
         "activity_status": profile_extra.activity_status if profile_extra else None,
@@ -4863,9 +4885,13 @@ def posts_perfil(user_id):
     for p in posts:
         res.append({
             "id": p.id,
+            "autor_id": user.id,
+            "autor": {"id": user.id, "username": user.username, "avatar": user.avatar, "nome": user.nome},
             "texto": p.texto,
+            "formatacao": p.formatacao or [],
             "imagem": p.imagem,
-            "data": p.data.strftime("%d/%m/%Y %H:%M"),
+            "imagens": ([request.host_url.rstrip("/") + "/" + (img.caminho or "").lstrip("/") if img.caminho and not img.caminho.startswith(("http://", "https://")) else img.caminho for img in PostImage.query.filter_by(post_id=p.id).all()] + ([p.imagem] if p.imagem else [])),
+            "data": p.data.strftime("%d/%m/%Y %H:%M") if p.data else "",
             "likes": Like.query.filter_by(
                 post_id=p.id
             ).count(),
@@ -4891,7 +4917,10 @@ def enviar_mensagem():
     except (TypeError, ValueError):
         return jsonify(error="IDs de utilizadores inválidos"), 400
 
-    if session.get("user_id") is not None and int(session.get("user_id")) != from_user:
+    utilizador_autenticado = mobile_user_atual() if "mobile_user_atual" in globals() else None
+    if utilizador_autenticado is None:
+        return jsonify(error="Inicia sessão para enviar mensagens."), 401
+    if int(utilizador_autenticado.id) != from_user:
         return jsonify(error="Não podes enviar mensagens em nome de outro utilizador."), 403
 
     texto = (data.get("texto") or "").strip()
@@ -16221,7 +16250,7 @@ def aeron_mobile():
                 .logo h1 { font-size: 42px; }
             }
 
-        .legal-start-links{position:fixed;top:12px;left:12px;right:12px;display:flex;justify-content:center;gap:12px;flex-wrap:wrap;z-index:10}.legal-start-links a{font-size:11px;color:#8fc5ff;text-decoration:none;padding:7px 9px;border:1px solid #29496b;border-radius:8px;background:#081629}.password-field{position:relative;display:flex;align-items:center}.password-field input{width:100%;padding-right:48px!important}.password-eye{position:absolute;right:9px;top:50%;transform:translateY(-50%);border:0;background:transparent;color:#9fcaff;cursor:pointer;font-size:18px;padding:8px}.register-doc-links{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0;font-size:12px}.register-doc-links a{color:#8fc5ff;text-decoration:underline}.google-login{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;margin-top:12px;padding:13px;border:1px solid #8da7c7;border-radius:10px;background:#f8fafc;color:#172033;text-decoration:none;font-size:14px;font-weight:700}.google-g{font-size:19px;font-weight:900;color:#4285f4}</style>
+        .legal-start-links{position:fixed;top:12px;left:12px;right:12px;display:flex;justify-content:center;gap:12px;flex-wrap:wrap;z-index:10}.legal-start-links a{font-size:11px;color:#8fc5ff;text-decoration:none;padding:7px 9px;border:1px solid #29496b;border-radius:8px;background:#081629}.password-field{position:relative;display:flex;align-items:center}.password-field input{width:100%;padding-right:48px!important}.password-eye{position:absolute;right:9px;top:50%;transform:translateY(-50%);border:0;background:transparent;color:#9fcaff;cursor:pointer;font-size:18px;padding:8px}.register-doc-links{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0;font-size:12px}.register-doc-links a{color:#8fc5ff;text-decoration:underline}.google-login{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;margin-top:12px;padding:13px;border:1px solid #8da7c7;border-radius:10px;background:#f8fafc;color:#172033;text-decoration:none;font-size:14px;font-weight:700}.google-g{font-size:19px;font-weight:900;color:#4285f4}.google-logo{flex:0 0 21px;display:block}</style>
 
     </head>
 
@@ -16277,7 +16306,7 @@ def aeron_mobile():
 
                 </form>
 
-                <a class="google-login" href="/login/google?next=/mobile/home" rel="noopener noreferrer"><span class="google-g">G</span><span>Continuar com Google</span></a>
+                <a class="google-login" href="/login/google?next=/mobile/home" rel="noopener noreferrer"><svg class="google-logo" viewBox="0 0 48 48" aria-label="Google" role="img" width="21" height="21"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.72 7.18l7.62 5.91c4.45-4.11 7.14-10.16 7.14-17.56z"/><path fill="#FBBC05" d="M10.53 28.59a14.4 14.4 0 0 1 0-9.18l-7.98-6.19a24 24 0 0 0 0 21.56l7.98-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.91-5.89l-7.62-5.91c-2.12 1.42-4.84 2.26-8.29 2.26-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg><span>Continuar com Google</span></a>
                 <p id="message" class="message"></p>
                 <p id="recovery-link" style="text-align:center;margin-top:16px;font-size:13px">
                     <a href="/recuperacao" style="color:#d6b65b;text-decoration:none">Esqueceste-te do username ou da palavra-passe?</a>
@@ -17734,7 +17763,7 @@ def aeron_desktop():
         body>.container #login-button{margin-top:8px!important;background:linear-gradient(100deg,#2868ad,#174477)!important;color:#fff!important;box-shadow:0 10px 25px #0b2f5c88}
         .google-login{display:flex;align-items:center;justify-content:center;gap:12px;width:100%;margin-top:13px;padding:13px 16px;border:1px solid #8da7c7;border-radius:11px;background:#f8fafc;color:#172033;text-decoration:none;font-size:14px;font-weight:700;transition:.2s}
         .google-login:hover{background:#e8f1ff;transform:translateY(-1px)}
-        .google-g{font-size:20px;font-weight:900;color:#4285f4}
+        .google-g{font-size:20px;font-weight:900;color:#4285f4}.google-logo{flex:0 0 21px;display:block}
         .register-rule{margin:-7px 0 15px;border:1px solid #31547b;border-radius:9px;background:#0a1a30;color:#c7ddf7;font-size:11px}
         .register-rule summary{padding:10px 12px;cursor:pointer;color:#79baff;font-weight:800;letter-spacing:.45px;list-style-position:inside}
         .register-rule div{padding:0 13px 12px;line-height:1.65;color:#c3d2e5}
@@ -20568,7 +20597,7 @@ def aeron_mobile_home():
                     const d = await r.json();
                     if (!r.ok) throw new Error(d.error || "Não foi possível carregar mensagens.");
                     const conversas = Array.isArray(d) ? d : [];
-                    const filtradas = conversas.filter(c => tipo === "accepted" ? c.status === "accepted" : c.status === "pending" && Number(c.requested_by_id) !== Number(utilizador.id));
+                    const filtradas = conversas.filter(c => tipo === "accepted" ? (c.status === "accepted" || (c.status === "pending" && Number(c.requested_by_id) === Number(utilizador.id))) : c.status === "pending" && Number(c.requested_by_id) !== Number(utilizador.id));
                     lista.innerHTML = "";
                     filtradas.forEach(c => {
                         const pessoa = c.user || c;
@@ -20895,11 +20924,14 @@ def aeron_mobile_home():
                     const img = document.createElement("img"); img.className = "profile-avatar"; aplicarAvatar(img,p.avatar);
                     const nome = document.createElement("h2"); nome.textContent = p.nome || p.username;
                     const username = document.createElement("p"); username.style.color = "#d4af37"; username.textContent = "@" + p.username + " · ID " + p.id;
-                    const bio = document.createElement("p"); bio.style.cssText = "margin-top:12px;line-height:1.6;color:#cbd5e1"; bio.textContent = p.bio || "Sem biografia.";
-                    const about = document.createElement("p"); about.style.cssText = "margin-top:8px;line-height:1.6;color:#cbd5e1";
-                    about.textContent = [p.profession ? "Profissão: "+p.profession : "", p.interests ? "Interesses: "+p.interests : "", p.website ? "Website: "+p.website : ""].filter(Boolean).join(" · ") || "Este utilizador ainda não adicionou informações Sobre Mim.";
+                    const bio = document.createElement("p"); bio.style.cssText = "margin-top:12px;line-height:1.6;color:#cbd5e1"; bio.textContent = "";
                     const stats = document.createElement("p"); stats.style.cssText = "margin-top:12px;color:#94a3b8"; stats.textContent = (p.seguidores || 0) + " seguidores · " + (p.seguindo || 0) + " a seguir";
-                    card.append(img,nome,username,bio,about,stats);
+                    const aboutDetails = document.createElement("details"); aboutDetails.style.cssText = "margin-top:12px;padding:12px;background:#0b1728;border:1px solid #334155;border-radius:12px";
+                    const aboutSummary = document.createElement("summary"); aboutSummary.textContent = "Mais informações · Sobre mim"; aboutSummary.style.cssText = "cursor:pointer;color:#d4af37;font-weight:800";
+                    const about = document.createElement("div"); about.style.cssText = "margin-top:10px;line-height:1.7;color:#cbd5e1;white-space:pre-wrap";
+                    about.textContent = [p.bio || "", p.profession ? "Profissão: "+p.profession : "", p.interests ? "Interesses: "+p.interests : "", p.website ? "Website: "+p.website : "", "Grupos: "+(p.groups_count || 0), "Conta criada em: "+(p.created_at ? new Date(p.created_at).toLocaleDateString("pt-PT") : "Data indisponível")].filter(Boolean).join("\\n");
+                    aboutDetails.append(aboutSummary,about);
+                    card.append(img,nome,username,stats,aboutDetails);
                     if (Array.isArray(p.garage) && p.garage.length) {
                         const garageTitle = document.createElement("h3"); garageTitle.textContent = "Garagem"; garageTitle.style.marginTop = "18px"; card.appendChild(garageTitle);
                         const garageGrid = document.createElement("div"); garageGrid.style.cssText = "display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin-top:10px";
@@ -20921,7 +20953,7 @@ def aeron_mobile_home():
                     };
                     const msg = document.createElement("button"); msg.className = "publish-button"; msg.style.background = "#334155"; msg.style.color = "white"; msg.textContent = "Enviar mensagem"; msg.onclick = () => { abrirMensagens().then(() => abrirConversa({id:p.id,nome:p.nome,username:p.username,avatar:p.avatar})); };
                     const options=document.createElement("button");options.className="publish-button";options.style.background="#334155";options.style.color="white";options.textContent="⋮ Opções";
-                    options.onclick=async()=>{const choice=prompt("Escreve: SOBRE, BLOQUEAR ou DENUNCIAR");if(!choice)return;const c=choice.trim().toUpperCase();if(c==="SOBRE"){alert(about.textContent);return}if(c==="BLOQUEAR"){if(!confirm("Queres bloquear @"+p.username+"?"))return;const br=await fetch("/users/"+p.id+"/block",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({user_id:utilizador.id})});const bd=await br.json();if(!br.ok)alert(bd.error||"Não foi possível bloquear.");else{alert("Utilizador bloqueado.");mostrarFeed()}return}if(c==="DENUNCIAR"){const motivo=prompt("Indica o motivo da denúncia:");if(!motivo)return;const rr=await fetch("/users/"+p.id+"/report",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({user_id:utilizador.id,motivo})});const rd=await rr.json();alert(rd.error||"Denúncia enviada.");return}alert("Opção inválida.")};
+                    options.onclick=async()=>{const choice=prompt("Escreve: SOBRE, BLOQUEAR ou DENUNCIAR");if(!choice)return;const c=choice.trim().toUpperCase();if(c==="SOBRE"){aboutDetails.open=true;aboutDetails.scrollIntoView({behavior:"smooth",block:"center"});return}if(c==="BLOQUEAR"){if(!confirm("Queres bloquear @"+p.username+"?"))return;const br=await fetch("/users/"+p.id+"/block",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({user_id:utilizador.id})});const bd=await br.json();if(!br.ok)alert(bd.error||"Não foi possível bloquear.");else{alert("Utilizador bloqueado.");mostrarFeed()}return}if(c==="DENUNCIAR"){const motivo=prompt("Indica o motivo da denúncia:");if(!motivo)return;const rr=await fetch("/users/"+p.id+"/report",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({user_id:utilizador.id,motivo})});const rd=await rr.json();alert(rd.error||"Denúncia enviada.");return}alert("Opção inválida.")};
                     actions.append(follow,msg,options); card.appendChild(actions);
                     if (!p.pode_ver_publicacoes) {
                         postsBox.innerHTML = '<div class="empty">Esta conta é privada. Tens de aguardar que o teu pedido seja aceite.</div>';
@@ -23617,10 +23649,10 @@ async function uploadAutoImage(file){if(!file)return '';const fd=new FormData();
 async function formDataWithUploadedImage(form,fileField,urlField){const fd=new FormData(form);const data=Object.fromEntries(fd.entries());const file=fd.get(fileField);delete data[fileField];if(file&&file.size)data[urlField]=await uploadAutoImage(file);return data}
 document.querySelectorAll('[data-tab]').forEach(b=>b.addEventListener('click',()=>{document.querySelectorAll('[data-tab]').forEach(x=>x.classList.toggle('active',x===b));document.querySelectorAll('.panel').forEach(x=>x.classList.toggle('active',x.id==='panel-'+b.dataset.tab));if(b.dataset.tab==='garage')loadGarage();if(b.dataset.tab==='wishlist')loadWishlist();if(b.dataset.tab==='clubs')loadClubs();if(b.dataset.tab==='groups')loadGroups();if(b.dataset.tab==='market')loadMarket();if(b.dataset.tab==='news')loadNews('all')}));
 function cardVehicle(v,collection){const img=v.photo_url||'';return `<article class="card">${img?`<img class="item-img" src="${esc(img)}" alt="${esc(v.make)} ${esc(v.model)}" loading="lazy">`:`<div class="item-img" style="display:grid;place-items:center;color:#7890ad">Imagem não disponível</div>`}<h3>${esc(v.make)} ${esc(v.model)}</h3><span class="tag">${esc(v.year||'Ano não indicado')}</span> ${v.version?`<span class="tag">${esc(v.version)}</span>`:''}<p class="muted">${esc(v.description||'')}</p>${v.photo_source_url?`<small><a href="${esc(v.photo_source_url)}" target="_blank" rel="noopener noreferrer">Fonte da imagem</a></small>`:''}<button class="btn danger" onclick="deleteVehicle(${v.id},'${collection}')">Remover</button></article>`}
-async function loadGarage(){const d=await api('/api/garage?collection=owned');document.getElementById('garage-list').innerHTML=d.items.length?d.items.map(v=>cardVehicle(v,'owned')).join(''):'<div class="empty">Ainda não adicionaste carros à tua garagem.</div>'}
-async function loadWishlist(){const d=await api('/api/garage?collection=wishlist');document.getElementById('wish-list').innerHTML=d.items.length?d.items.map(v=>cardVehicle(v,'wishlist')).join(''):'<div class="empty">A tua lista de desejos está vazia.</div>'}
+async function loadGarage(){const box=document.getElementById('garage-list');box.innerHTML='<div class="empty">A carregar a garagem...</div>';try{const d=await api('/api/garage?collection=owned');box.innerHTML=d.items.length?d.items.map(v=>cardVehicle(v,'owned')).join(''):'<div class="empty">Ainda não adicionaste carros à tua garagem.</div>'}catch(e){box.innerHTML='<div class="empty">'+esc(e.message)+'</div>'}}
+async function loadWishlist(){const box=document.getElementById('wish-list');box.innerHTML='<div class="empty">A carregar a lista de desejos...</div>';try{const d=await api('/api/garage?collection=wishlist');box.innerHTML=d.items.length?d.items.map(v=>cardVehicle(v,'wishlist')).join(''):'<div class="empty">A tua lista de desejos está vazia.</div>'}catch(e){box.innerHTML='<div class="empty">'+esc(e.message)+'</div>'}}
 async function deleteVehicle(id,collection){if(!confirm('Queres remover este veículo?'))return;await api('/api/garage/'+id,{method:'DELETE'});collection==='owned'?loadGarage():loadWishlist()}
-async function submitVehicle(form,collection){const data=await formDataWithUploadedImage(form,'photo_file','photo_url');data.collection=collection;if(!data.photo_url){try{const pic=await api('/api/auto/car-image?'+new URLSearchParams({make:data.make,model:data.model,year:data.year||''}));if(pic.items&&pic.items[0]){data.photo_url=pic.items[0].image_url;data.photo_source_url=pic.items[0].source_url}}catch(e){console.warn('Imagem automática indisponível',e)}}const d=await api('/api/garage',{method:'POST',body:JSON.stringify(data)});form.reset();collection==='owned'?loadGarage():loadWishlist()}
+async function submitVehicle(form,collection){const data=await formDataWithUploadedImage(form,'photo_file','photo_url');data.collection=collection;/* Sem imagem automática ambígua: usar apenas ficheiro carregado ou URL indicado pelo utilizador. */const d=await api('/api/garage',{method:'POST',body:JSON.stringify(data)});form.reset();collection==='owned'?loadGarage():loadWishlist()}
 document.getElementById('garage-form').addEventListener('submit',e=>{e.preventDefault();submitVehicle(e.target,'owned').catch(x=>alert(x.message))});document.getElementById('wish-form').addEventListener('submit',e=>{e.preventDefault();submitVehicle(e.target,'wishlist').catch(x=>alert(x.message))});
 let activeCommunity=null;
 async function loadClubs(){const d=await api('/api/auto/clubs');document.getElementById('club-list').innerHTML=d.items.map(c=>`<article class="card">${c.image_url?`<img class="item-img" src="${esc(c.image_url)}">`:''}<h3>${esc(c.name)}</h3><p class="muted">${esc(c.description)}</p><span class="tag">${c.member_count} membros</span><span class="tag">${c.visibility==='private'?'Privado':'Público'}</span><div class="actions" style="margin-top:12px">${c.joined?`<button class="btn" onclick="openCommunity('club','${esc(c.slug)}')">Ver clube / Conversar</button><button class="btn" onclick="leaveClub('${esc(c.slug)}')">Sair</button>`:`<button class="btn" onclick="joinClub('${esc(c.slug)}')">Entrar no clube</button>`}${c.role==='owner'?`<button class="btn danger" onclick="deleteClub('${esc(c.slug)}')">Apagar clube</button>`:''}</div></article>`).join('')||'<div class="empty">Ainda não existem clubes.</div>'}
@@ -23642,7 +23674,7 @@ function closeCommunityChat(){document.getElementById('community-chat').style.di
 document.getElementById('community-message-form').addEventListener('submit',async e=>{e.preventDefault();if(!activeCommunity)return;const data=await formDataWithUploadedImage(e.target,'image_file','image_url');try{const url=activeCommunity.kind==='club'?`/api/auto/clubs/${encodeURIComponent(activeCommunity.key)}/posts`:`/api/aeron/groups/${activeCommunity.key}/messages`;await api(url,{method:'POST',body:JSON.stringify(data)});e.target.reset();await openCommunity(activeCommunity.kind,activeCommunity.key)}catch(x){alert(x.message)}})
 function toggleMarketPublish(force){const el=document.getElementById('market-publish');el.style.display=(force===undefined?el.style.display==='none':!force)?'block':'none'}
 function toggleMarketFilters(){const el=document.getElementById('market-filters');el.style.display=el.style.display==='none'?'block':'none'}
-document.getElementById('market-form').addEventListener('submit',async e=>{e.preventDefault();try{const data=await formDataWithUploadedImage(e.target,'image_file','image_url');if(!data.image_url&&data.brand&&data.model){try{const pic=await api('/api/auto/car-image?'+new URLSearchParams({make:data.brand,model:data.model,year:data.year||''}));if(pic.items&&pic.items[0]){data.image_url=pic.items[0].image_url;data.image_source_url=pic.items[0].source_url}}catch(x){console.warn('Imagem automática indisponível',x)}}await api('/api/marketplace',{method:'POST',body:JSON.stringify(data)});e.target.reset();toggleMarketPublish(false);loadMarket()}catch(x){alert(x.message)}});
+document.getElementById('market-form').addEventListener('submit',async e=>{e.preventDefault();try{const data=await formDataWithUploadedImage(e.target,'image_file','image_url');/* Evitar imagens genéricas de outros modelos: só guardar ficheiro ou link fornecido pelo vendedor. */await api('/api/marketplace',{method:'POST',body:JSON.stringify(data)});e.target.reset();toggleMarketPublish(false);loadMarket()}catch(x){alert(x.message)}});
 async function removeListing(id){if(!confirm('Queres remover este anúncio?'))return;await api('/api/marketplace/'+id,{method:'DELETE'});loadMarket()}
 async function loadMarket(){const q=new URLSearchParams();const term=document.getElementById('market-search').value.trim();const cat=document.getElementById('market-category').value;const brand=document.getElementById('market-brand').value.trim();const model=document.getElementById('market-model').value.trim();const year=document.getElementById('market-year').value.trim();const minp=document.getElementById('market-min-price').value.trim();const maxp=document.getElementById('market-max-price').value.trim();if(term)q.set('q',term);if(cat)q.set('category',cat);if(brand)q.set('brand',brand);if(model)q.set('model',model);if(year)q.set('year',year);if(minp)q.set('min_price',minp);if(maxp)q.set('max_price',maxp);const d=await api('/api/marketplace?'+q);document.getElementById('market-list').innerHTML=d.items.length?d.items.map(v=>`<article class="card">${v.image_url?`<img class="item-img" src="${esc(v.image_url)}" loading="lazy">`:''}<h3>${esc(v.title)}</h3><div class="price">${Number(v.price).toLocaleString('pt-PT',{style:'currency',currency:'EUR'})}</div><p class="muted">${esc([v.brand,v.model,v.year,v.location].filter(Boolean).join(' · '))}</p><p>${esc(v.description)}</p><span class="tag">${esc(v.category)}</span><span class="tag">${esc(v.condition)}</span><p class="muted">Vendedor: @${esc(v.seller_username)}</p>${v.image_source_url?`<small><a href="${esc(v.image_source_url)}" target="_blank" rel="noopener noreferrer">Fonte da imagem</a></small>`:''}${v.seller_id===currentUserId?`<div class="actions"><button class="btn danger" onclick="removeListing(${v.id})">Remover anúncio</button></div>`:''}</article>`).join(''):'<div class="empty">Não foram encontrados anúncios.</div>'}
 async function loadNews(category){const box=document.getElementById('news-list');box.innerHTML='<div class="empty">A procurar notícias recentes...</div>';try{const d=await api('/api/auto/news?category='+encodeURIComponent(category));box.innerHTML=d.items.length?d.items.map(n=>`<article class="card"><h3><a href="${esc(n.url)}" target="_blank" rel="noopener noreferrer">${esc(n.title)}</a></h3><p class="muted">${esc(n.source||'Fonte externa')} · ${esc(n.published||'')}</p><p>${esc(n.description||'')}</p><a class="btn" href="${esc(n.url)}" target="_blank" rel="noopener noreferrer">Ler notícia</a></article>`).join(''):'<div class="empty">Não foi possível obter notícias neste momento.</div>'}catch(e){box.innerHTML='<div class="empty">Feed temporariamente indisponível.</div>'}}
@@ -23678,10 +23710,16 @@ def aeron_desktop_public_profile(user_id):
     try: links=json.loads(extra.external_links_json or "[]")[:3] if extra else []
     except Exception: links=[]
     links_html="".join(f'<a href="{escape(x.get("url",""))}" target="_blank" rel="noopener noreferrer" style="display:inline-flex;gap:7px;margin:5px;padding:9px 12px;border:1px solid #36547a;border-radius:9px;color:#e7c96d;text-decoration:none">{("📸" if "instagram" in x.get("url","").lower() else "▶️" if "youtube" in x.get("url","").lower() else "🔗")} {escape(x.get("label","Link"))}</a>' for x in links if isinstance(x,dict) and x.get("url"))
-    badge_html='<span style="color:#55a7ff;font-weight:900" title="Conta verificada"> ✓ Verificado</span>' if verified else ''
+    badge_html='<img src="https://img.icons8.com/?size=100&id=p9jKUHLk5ejE&format=png&color=000000" alt="Verificado" title="Conta verificada" style="width:19px;height:19px;vertical-align:middle;object-fit:contain" />' if verified else ''
     profession_html=f'<p style="color:#e7c96d">{escape(extra.professional_category or "Conta profissional")}</p><p>{escape(extra.profession or "")}</p>' if extra and extra.professional_account else ''
-    template = """<!doctype html><html lang=\"pt\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Perfil AERON</title><body style=\"margin:0;background:#080d18;color:#edf4ff;font-family:Arial;padding:22px\"><main style=\"max-width:850px;margin:auto\"><a href=\"/auto\" style=\"color:#e5c76b\">Voltar à AERON AUTO</a>{{ banner_html|safe }}<section style=\"background:#101d30;padding:20px;border-radius:16px;margin-top:14px\"><div style=\"display:flex;align-items:center;gap:15px\"><img src=\"/avatar/{{ avatar }}\" style=\"width:82px;height:82px;border-radius:50%;object-fit:cover\"><div><h1 style=\"margin:0\">{{ name }}{{ badge_html|safe }}</h1><p style=\"color:#9eafc7\">@{{ username }}</p><small style=\"color:#e7c96d\">{{ role_label }}</small>{{ profession_html|safe }}</div></div><p>{{ bio }}</p><div>{{ links_html|safe }}</div></section><h2>Publicações</h2>{{ cards|safe }}</main></body></html>"""
-    return render_template_string(template, banner_html=banner_html, avatar=avatar, name=target.nome or target.username, username=target.username, bio=target.bio or "", cards="".join(cards) or "<p>Ainda não existem publicações.</p>", badge_html=badge_html, role_label=role_label, profession_html=profession_html, links_html=links_html)
+    template = """<!doctype html><html lang=\"pt\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Perfil AERON</title><body style=\"margin:0;background:#080d18;color:#edf4ff;font-family:Arial;padding:22px\"><main style=\"max-width:850px;margin:auto\"><a href=\"/auto\" style=\"color:#e5c76b\">Voltar à AERON AUTO</a>{{ banner_html|safe }}<section style=\"background:#101d30;padding:20px;border-radius:16px;margin-top:14px\"><div style=\"display:flex;align-items:center;gap:15px\"><img src=\"/avatar/{{ avatar }}\" style=\"width:82px;height:82px;border-radius:50%;object-fit:cover\"><div><h1 style=\"margin:0\">{{ name }}{{ badge_html|safe }}</h1><p style=\"color:#9eafc7\">@{{ username }} · ID: {{ target_id }}</p><small style=\"color:#e7c96d\">{{ role_label }}</small>{{ profession_html|safe }}</div></div><details style="margin-left:auto;position:relative"><summary style="cursor:pointer;list-style:none;padding:8px 12px;border:1px solid #36547a;border-radius:10px;color:#e7c96d">⋯</summary><div style="position:absolute;right:0;top:40px;z-index:20;min-width:180px;background:#0b1728;border:1px solid #36547a;border-radius:10px;padding:8px"><button type="button" style="display:block;width:100%;text-align:left;background:none;border:0;color:#fca5a5;padding:9px;cursor:pointer" onclick="(function(){const motivo=prompt('Motivo da denúncia:');if(!motivo)return;fetch('/users/{{ target_id }}/report',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:{{ viewer_id }},motivo})}).then(r=>r.json()).then(d=>alert(d.error||'Denúncia enviada.')).catch(()=>alert('Erro ao denunciar.'))})()">Denunciar</button><button type="button" style="display:block;width:100%;text-align:left;background:none;border:0;color:#fca5a5;padding:9px;cursor:pointer" onclick="fetch('/users/{{ target_id }}/block',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:{{ viewer_id }}})}).then(r=>{if(!r.ok)throw Error('Não foi possível bloquear.');alert('Utilizador bloqueado.')}).catch(e=>alert(e.message))">Bloquear</button><a href="#profile-more-info" style="display:block;color:#e7c96d;padding:9px;text-decoration:none">Mais informações</a></div></details><div>{{ links_html|safe }}</div><details id="profile-more-info" style="margin-top:15px;background:#0b1728;border:1px solid #29415f;border-radius:12px;padding:12px"><summary style="cursor:pointer;color:#e7c96d;font-weight:800">Mais informações · Sobre mim</summary><p style="margin-top:10px;white-space:pre-wrap">{{ bio }}</p><p style="color:#aabbd2;margin-top:8px">Grupos: {{ group_count }}</p><p style="color:#aabbd2">Conta criada em: {{ created_label }}</p></details></section><h2>Publicações</h2>{{ cards|safe }}</main></body></html>"""
+    group_count = 0
+    try:
+        if "AeronCommunityGroupMember" in globals(): group_count = AeronCommunityGroupMember.query.filter_by(user_id=target.id, status="member").count()
+    except Exception:
+        group_count = 0
+    created_label = target.created_at.strftime("%d/%m/%Y") if getattr(target, "created_at", None) else "Data não disponível"
+    return render_template_string(template, banner_html=banner_html, avatar=avatar, name=target.nome or target.username, username=target.username, target_id=target.id, viewer_id=viewer.id, bio=target.bio or "", cards="".join(cards) or "<p>Ainda não existem publicações.</p>", badge_html=badge_html, role_label=role_label, profession_html=profession_html, links_html=links_html, group_count=group_count, created_label=created_label)
 
 @app.route("/api/auto/upload-image", methods=["POST"])
 def aeron_auto_upload_image():
@@ -24255,9 +24293,11 @@ def aeron_privacy_and_branding_injection(response):
             if re.search(r"</head>",html,re.I):
                 html=re.sub(r"</head>",favicon+"</head>",html,count=1,flags=re.I)
         # Animação de entrada na experiência desktop e de carregamento da conta.
-        if request.path in ("/desktop", "/desktop/home") and 'id="aeron-desktop-intro"' not in html and re.search(r"</body>", html, re.I):
+        if request.path in ("/desktop", "/desktop/home", "/mobile", "/mobile/", "/mobile/home") and 'id="aeron-desktop-intro"' not in html and re.search(r"</body>", html, re.I):
             uid = session.get("user_id") or 0
-            intro = f"""<div id="aeron-desktop-intro" style="display:none;position:fixed;inset:0;z-index:2147484000;background:#050b14;align-items:center;justify-content:center;flex-direction:column;color:#e7c96d;font-family:Arial,sans-serif"><img src="/static/LOGO/AERON.png" alt="AERON" style="width:clamp(110px,18vw,220px);opacity:0;transform:scale(.62);animation:aeronDesktopLogo 2.7s ease forwards"><div id="aeron-loading-caption" style="margin-top:24px;color:#dbeafe;opacity:0;animation:aeronCaption .5s ease 1.6s forwards">A preparar a tua conta AERON...</div><div style="width:180px;height:4px;background:#24364d;border-radius:8px;margin-top:14px;overflow:hidden"><div style="height:100%;width:35%;background:#d7b85f;animation:aeronProgress 1.7s ease-in-out infinite"></div></div></div><style>@keyframes aeronDesktopLogo{{0%{{opacity:0;transform:scale(.62)}}18%{{opacity:1;transform:scale(.85)}}62%{{opacity:1;transform:scale(1.38)}}84%{{opacity:.3;transform:scale(1.58)}}100%{{opacity:0;transform:scale(1.72)}}}}@keyframes aeronCaption{{to{{opacity:1}}}}@keyframes aeronProgress{{0%{{transform:translateX(-110%)}}100%{{transform:translateX(420%)}}}}</style><script>(function(){{const key='aeron_intro_seen_{uid}';const el=document.getElementById('aeron-desktop-intro');if(!el)return;if(sessionStorage.getItem(key)==='1')return;sessionStorage.setItem(key,'1');el.style.display='flex';setTimeout(()=>{{el.style.opacity='0';el.style.transition='opacity .45s ease';setTimeout(()=>el.remove(),480)}},2850)}})();</script>"""
+            is_home = request.path in ("/desktop/home", "/mobile/home")
+            caption_html = '<div id="aeron-loading-caption" style="margin-top:52px;color:#facc15;font-weight:900;letter-spacing:2px;opacity:0;animation:aeronCaption 1.2s ease-in-out 1.35s both">A entrar na tua conta AERON...</div>' if is_home else ''
+            intro = f"""<div id="aeron-desktop-intro" style="display:none;position:fixed;inset:0;z-index:2147484000;background:#050b14;align-items:center;justify-content:center;flex-direction:column;color:#e7c96d;font-family:Arial,sans-serif"><img src="/static/LOGO/AERON.png" alt="AERON" style="width:clamp(110px,18vw,220px);opacity:0;transform:scale(.62);animation:aeronDesktopLogo 2.7s ease forwards">{caption_html}<div style="width:180px;height:4px;background:#24364d;border-radius:8px;margin-top:18px;overflow:hidden"><div style="height:100%;width:35%;background:#d7b85f;animation:aeronProgress 1.7s ease-in-out infinite"></div></div></div><style>@keyframes aeronDesktopLogo{{0%{{opacity:0;transform:scale(.62)}}18%{{opacity:1;transform:scale(.85)}}62%{{opacity:1;transform:scale(1.38)}}84%{{opacity:.3;transform:scale(1.58)}}100%{{opacity:0;transform:scale(1.72)}}}}@keyframes aeronCaption{{0%,100%{{opacity:0}}35%,65%{{opacity:1}}}}@keyframes aeronProgress{{0%{{transform:translateX(-110%)}}100%{{transform:translateX(420%)}}}}</style><script>(function(){{const key='aeron_intro_seen_{uid}_{request.path.replace('/', '_')}';const el=document.getElementById('aeron-desktop-intro');if(!el)return;if(sessionStorage.getItem(key)==='1')return;sessionStorage.setItem(key,'1');el.style.display='flex';setTimeout(()=>{{el.style.opacity='0';el.style.transition='opacity .45s ease';setTimeout(()=>el.remove(),480)}},2850)}})();</script>"""
             html=re.sub(r"</body>", intro+"</body>", html, count=1, flags=re.I)
             response.set_data(html)
             response.headers["Content-Length"] = str(len(response.get_data()))
