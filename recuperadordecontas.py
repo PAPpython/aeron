@@ -3131,6 +3131,7 @@ def listar_posts():
         # ======================================
         res.append({
             "id": p.id,
+            "autor_id": autor.id,
             "texto": p.texto,
             "formatacao": p.formatacao,
 
@@ -3158,6 +3159,7 @@ def listar_posts():
             "autor": {
                 "id": autor.id,
                 "username": autor.username,
+                "nome": getattr(autor, "nome", None) or autor.username,
                 "avatar": autor.avatar
             }
         })
@@ -12809,7 +12811,10 @@ def friend_zone_pesquisar():
     if not requester_id:
         return jsonify(error="ID do utilizador em falta"), 400
 
-    if session.get("user_id") is not None and int(session.get("user_id")) != requester_id:
+    requester_sessao = mobile_user_atual()
+    if not requester_sessao:
+        return jsonify(error="Inicia sessão para pesquisar utilizadores."), 401
+    if int(requester_sessao.id) != requester_id:
         return jsonify(error="Sem permissão para pesquisar em nome deste utilizador."), 403
 
     if not termo:
@@ -19603,7 +19608,7 @@ def aeron_mobile_home():
 
 
             function contarMinhasPublicacoes() {
-
+                if (!utilizador || !utilizador.id || !Array.isArray(publicacoes)) return 0;
                 return publicacoes.filter(post =>
                     String(autorIdPost(post)) === String(utilizador.id)
                 ).length;
@@ -19770,7 +19775,7 @@ def aeron_mobile_home():
                                     "Content-Type": "application/json"
                                 },
                                 body: JSON.stringify({
-                                    user_id: utilizador.id
+                                    user_id: utilizador && utilizador.id ? utilizador.id : null
                                 })
                             }
                         );
@@ -19826,7 +19831,7 @@ def aeron_mobile_home():
 
                 if (
                     permitirApagar &&
-                    String(autorIdPost(post)) === String(utilizador.id)
+                    utilizador && utilizador.id && String(autorIdPost(post)) === String(utilizador.id)
                 ) {
 
                     const apagar = document.createElement("button");
@@ -19852,8 +19857,12 @@ def aeron_mobile_home():
             async function carregarFeed() {
 
                 const feed = document.getElementById("feed");
+                if (!feed) return;
 
                 try {
+                    if (!(await garantirUtilizadorAtual()) || !utilizador || !utilizador.id) {
+                        throw new Error("A sessão expirou. Inicia sessão novamente.");
+                    }
 
                     const response = await fetch(
                         "/posts",
@@ -19902,9 +19911,10 @@ def aeron_mobile_home():
                         contarMinhasPublicacoes();
 
                 } catch (error) {
-
                     console.error("AERON feed: erro ao carregar publicações", error);
-                    feed.textContent = "Erro ao carregar publicações. Atualiza a página e tenta novamente.";
+                    feed.textContent = error && error.message
+                        ? "Não foi possível carregar as publicações: " + error.message
+                        : "Erro ao carregar publicações. Atualiza a página e tenta novamente.";
                 }
             }
 
@@ -19914,40 +19924,37 @@ def aeron_mobile_home():
             // =============================================
 
             async function carregarMinhasPublicacoes() {
-
                 const container = document.getElementById("my-posts");
+                if (!container) return;
+                container.innerHTML = '<div class="empty">A carregar publicações...</div>';
 
-                container.innerHTML =
-                    '<div class="empty">A carregar publicações...</div>';
+                try {
+                    if (!(await garantirUtilizadorAtual()) || !utilizador || !utilizador.id) {
+                        throw new Error("A sessão expirou. Inicia sessão novamente.");
+                    }
 
-                if (!publicacoes.length) {
-                    await carregarFeed();
-                }
-
-                const minhas = publicacoes.filter(post =>
-                    String(autorIdPost(post)) === String(utilizador.id)
-                );
-
-                document.getElementById("profile-post-count").textContent =
-                    minhas.length;
-
-                container.innerHTML = "";
-
-                if (!minhas.length) {
-
-                    container.innerHTML =
-                        '<div class="empty">Ainda não tens publicações.</div>';
-
-                    return;
-                }
-
-                minhas.forEach(post => {
-
-                    container.appendChild(
-                        criarCartaoPost(post, true)
+                    // Consultar diretamente as publicações do dono do perfil.
+                    // Assim, o perfil não fica dependente do carregamento do feed geral.
+                    const response = await fetch(
+                        "/users/" + encodeURIComponent(utilizador.id) + "/posts?viewer_id=" + encodeURIComponent(utilizador.id),
+                        {credentials:"same-origin", cache:"no-store", headers:{"Accept":"application/json"}}
                     );
+                    const data = await response.json();
+                    if (!response.ok) throw new Error(data.error || "Não foi possível carregar as tuas publicações (HTTP " + response.status + ").");
+                    if (!Array.isArray(data)) throw new Error("O servidor devolveu uma resposta inválida às publicações.");
 
-                });
+                    const minhas = data;
+                    document.getElementById("profile-post-count").textContent = String(minhas.length);
+                    container.innerHTML = "";
+                    if (!minhas.length) {
+                        container.innerHTML = '<div class="empty">Ainda não tens publicações.</div>';
+                        return;
+                    }
+                    minhas.forEach(post => container.appendChild(criarCartaoPost(post, true)));
+                } catch (error) {
+                    console.error("AERON: erro ao carregar publicações do perfil", error);
+                    container.innerHTML = '<div class="empty">' + String(error.message || "Não foi possível carregar as publicações.").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;", "'":"&#39;"}[c])) + '</div>';
+                }
             }
 
 
@@ -20729,7 +20736,12 @@ def aeron_mobile_home():
                 if (!termo) { box.innerHTML = '<div class="empty">Escreve um ID ou username.</div>'; return; }
                 box.innerHTML = '<div class="empty">A pesquisar...</div>';
                 try {
-                    const r = await fetch("/users/search?q=" + encodeURIComponent(termo) + "&user_id=" + encodeURIComponent(utilizador.id), {credentials:"same-origin"});
+                    // A pesquisa pode ser aberta antes de /mobile/me terminar.
+                    // Confirma a sessão antes de tentar ler utilizador.id.
+                    if (!(await garantirUtilizadorAtual()) || !utilizador || !utilizador.id) {
+                        throw new Error("A tua sessão expirou. Atualiza a página e inicia sessão novamente.");
+                    }
+                    const r = await fetch("/users/search?q=" + encodeURIComponent(termo) + "&user_id=" + encodeURIComponent(utilizador.id), {credentials:"same-origin", cache:"no-store", headers:{"Accept":"application/json"}});
                     const d = await r.json();
                     if (!r.ok) throw new Error(d.error || "Pesquisa indisponível.");
                     box.innerHTML = "";
@@ -20751,6 +20763,10 @@ def aeron_mobile_home():
 
             async function seguirPessoa(p) {
                 try {
+                    if (!(await garantirUtilizadorAtual()) || !utilizador || !utilizador.id) {
+                        throw new Error("A tua sessão expirou. Inicia sessão novamente.");
+                    }
+                    if (!p || !p.id) throw new Error("Não foi possível identificar este utilizador.");
                     let r, body;
                     if (p.is_private) {
                         r = await fetch("/follow/request", {method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({from:utilizador.id,to:p.id})});
@@ -20848,8 +20864,8 @@ def aeron_mobile_home():
                     const d = await r.json();
                     if (!r.ok) throw new Error(d.error || "Erro ao carregar garagem");
                     box.innerHTML = "";
-                    const items = (d.items || []).filter(v => v.is_public);
-                    if (!items.length) { box.innerHTML = '<div class="empty">Ainda não tens automóveis públicos na tua garagem.</div>'; return; }
+                    const items = Array.isArray(d.items) ? d.items : [];
+                    if (!items.length) { box.innerHTML = '<div class="empty">Ainda não adicionaste automóveis à tua garagem.</div>'; return; }
                     items.forEach(v => {
                         const card = document.createElement("div");
                         card.className = "post";
@@ -20859,7 +20875,7 @@ def aeron_mobile_home():
                         const year = document.createElement("p"); year.style.color = "#94a3b8"; year.textContent = v.year || "Ano não indicado";
                         card.append(title, year); box.appendChild(card);
                     });
-                } catch (e) { box.innerHTML = '<div class="empty">Não foi possível carregar a garagem.</div>'; }
+                } catch (e) { console.error("AERON: erro ao carregar garagem", e); const msg=String(e.message || "Não foi possível carregar a garagem.").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;", "'":"&#39;"}[c])); box.innerHTML = '<div class="empty">'+msg+'</div>'; }
             }
 
             async function carregarListaDesejosPerfil() {
@@ -20868,7 +20884,8 @@ def aeron_mobile_home():
                 try {
                     const r = await fetch("/api/garage?collection=wishlist", {credentials:"same-origin"});
                     const d = await r.json();
-                    if (!r.ok) throw new Error();
+                    if (!r.ok) throw new Error(d.error || "Não foi possível carregar a lista de desejos (HTTP " + r.status + ").");
+                    if (!d || !Array.isArray(d.items)) throw new Error("Resposta inválida da lista de desejos.");
                     box.innerHTML = "";
                     if (!(d.items || []).length) { box.innerHTML = '<div class="empty">Ainda não adicionaste carros à tua lista de desejos.</div>'; return; }
                     d.items.forEach(v => {
@@ -20877,7 +20894,7 @@ def aeron_mobile_home():
                         const title=document.createElement("strong");title.textContent=(v.make||"")+" "+(v.model||"");
                         const year=document.createElement("p");year.textContent=v.year||"Ano não indicado";year.style.color="#94a3b8";card.append(title,year);box.appendChild(card);
                     });
-                } catch(e) { box.innerHTML='<div class="empty">Não foi possível carregar a lista de desejos.</div>'; }
+                } catch(e) { console.error("AERON: erro ao carregar lista de desejos", e); const msg=String(e.message || "Não foi possível carregar a lista de desejos.").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;", "'":"&#39;"}[c])); box.innerHTML='<div class="empty">'+msg+'</div>'; }
             }
 
             async function carregarSobreMim() {
@@ -20910,6 +20927,11 @@ def aeron_mobile_home():
             // =============================================
 
             async function abrirPerfilPublico(id) {
+                if (!(await garantirUtilizadorAtual()) || !utilizador || !utilizador.id) {
+                    alert("A tua sessão expirou. Inicia sessão novamente.");
+                    return;
+                }
+                if (!id || !Number.isFinite(Number(id))) return;
                 esconderPaineis();
                 document.getElementById("public-profile-section").style.display = "block";
                 const card = document.getElementById("public-profile-card");
