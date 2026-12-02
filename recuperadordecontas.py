@@ -79,6 +79,7 @@ ADMIN_ACTIONS = {
     "comment_removed": "Comentário removido",
 
     "ticket_resolved": "Ticket resolvido",
+    "ticket_reopened": "Ticket reaberto",
 
     "promote": "Administrador promovido",
 
@@ -9188,6 +9189,45 @@ def confirm_close(ticket_id):
 
     return redirect(f"/ticket/{ticket_id}")
 
+@app.route("/ticket/<int:ticket_id>/reopen", methods=["POST"])
+def admin_reopen_ticket(ticket_id):
+    """Reabre um ticket fechado, apenas para administradores autenticados."""
+    admin_id = session.get("admin_ticket_id")
+    if not admin_id or not is_admin(admin_id):
+        return redirect("/admin/tickets/login")
+
+    ticket = db.session.get(Ticket, ticket_id)
+    if not ticket:
+        return "Ticket não encontrado.", 404
+
+    ticket.status = "open"
+    ticket.close_pending = False
+    if hasattr(ticket, "close_requested_by"):
+        ticket.close_requested_by = None
+
+    try:
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Erro ao reabrir ticket %s", ticket_id)
+        return "Não foi possível reabrir o ticket.", 500
+
+    try:
+        registar_acao_admin(
+            admin_id=int(admin_id),
+            action="ticket_reopened",
+            target_type="ticket",
+            target_id=ticket.id,
+            description=f"Ticket #{ticket.id} reaberto pelo administrador"
+        )
+    except Exception:
+        # A reabertura já foi guardada; uma falha no registo secundário
+        # não deve fazer parecer que a operação principal falhou.
+        app.logger.exception("Não foi possível registar a reabertura do ticket %s", ticket_id)
+
+    return redirect(f"/admin/ticket/{ticket_id}")
+
+
 @app.route("/ticket/<int:ticket_id>/rate", methods=["POST"])
 def rate_admin(ticket_id):
     """
@@ -18025,10 +18065,15 @@ def aeron_mobile_home():
             }
 
             .profile-cover {
-                height: 125px;
-                background: linear-gradient(120deg,#17243b,#263449);
-                background-size: cover;
-                background-position: center;
+                width: 100%;
+                height: auto;
+                aspect-ratio: 4 / 1;
+                min-height: 180px;
+                max-height: 360px;
+                background-color: #17243b;
+                background-size: contain;
+                background-repeat: no-repeat;
+                background-position: center center;
                 border-bottom: 1px solid #334155;
             }
 
