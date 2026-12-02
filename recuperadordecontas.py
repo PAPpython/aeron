@@ -23866,6 +23866,949 @@ def aeron_privacy_and_branding_injection(response):
 # FIM DA EXTENSÃO AERON
 
 
+
+# ================= AERON — EXTENSÕES ADITIVAS (API) =================
+# Estas tabelas são novas. Não removem nem reescrevem os dados existentes.
+
+class AeronFriendship(db.Model):
+    __tablename__ = "aeron_friendships"
+    id = db.Column(db.Integer, primary_key=True)
+    user_low_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    user_high_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    requested_by_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
+    status = db.Column(db.String(20), nullable=False, default="pending", index=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    accepted_at = db.Column(db.DateTime)
+    __table_args__ = (db.UniqueConstraint("user_low_id", "user_high_id", name="uq_aeron_friend_pair"),)
+
+class AeronCoinTransaction(db.Model):
+    __tablename__ = "aeron_coin_transactions"
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    admin_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
+    amount = db.Column(db.Integer, nullable=False)
+    balance_after = db.Column(db.Integer, nullable=False)
+    reason = db.Column(db.String(255), nullable=False, default="Ajuste de moedas")
+    source = db.Column(db.String(40), nullable=False, default="admin")
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+class AeronPromoCode(db.Model):
+    __tablename__ = "aeron_promo_codes"
+    id = db.Column(db.Integer, primary_key=True)
+    code = db.Column(db.String(40), unique=True, nullable=False, index=True)
+    creator_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    coins = db.Column(db.Integer, nullable=False)
+    max_uses = db.Column(db.Integer, nullable=False, default=1)
+    uses = db.Column(db.Integer, nullable=False, default=0)
+    expires_at = db.Column(db.DateTime)
+    active = db.Column(db.Boolean, nullable=False, default=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+class AeronPromoRedemption(db.Model):
+    __tablename__ = "aeron_promo_redemptions"
+    id = db.Column(db.Integer, primary_key=True)
+    promo_id = db.Column(db.Integer, db.ForeignKey("aeron_promo_codes.id"), nullable=False)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
+    redeemed_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    __table_args__ = (db.UniqueConstraint("promo_id", "user_id", name="uq_aeron_promo_user"),)
+
+class AeronVerificationApplication(db.Model):
+    __tablename__ = "aeron_verification_applications"
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    justification = db.Column(db.Text, nullable=False)
+    public_links = db.Column(db.Text, nullable=True)
+    status = db.Column(db.String(20), nullable=False, default="pending", index=True)
+    reviewer_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
+    review_note = db.Column(db.String(500), nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    reviewed_at = db.Column(db.DateTime, nullable=True)
+
+class AeronVerifiedIdentity(db.Model):
+    __tablename__ = "aeron_verified_identities"
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, unique=True)
+    public_number = db.Column(db.Integer, nullable=False, unique=True, index=True)
+    verified_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+class AeronAnnouncement(db.Model):
+    __tablename__ = "aeron_announcements"
+    id = db.Column(db.Integer, primary_key=True)
+    admin_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
+    title = db.Column(db.String(160), nullable=False)
+    message = db.Column(db.Text, nullable=False)
+    pinned = db.Column(db.Boolean, nullable=False, default=True)
+    active = db.Column(db.Boolean, nullable=False, default=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    expires_at = db.Column(db.DateTime, nullable=True)
+
+class AeronAppRelease(db.Model):
+    __tablename__ = "aeron_app_releases"
+    id = db.Column(db.Integer, primary_key=True)
+    platform = db.Column(db.String(20), nullable=False, index=True)
+    version = db.Column(db.String(40), nullable=False)
+    download_url = db.Column(db.String(1000), nullable=True)
+    changes = db.Column(db.Text, nullable=False, default="")
+    mandatory = db.Column(db.Boolean, nullable=False, default=False)
+    active = db.Column(db.Boolean, nullable=False, default=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+class AeronPostEditAudit(db.Model):
+    __tablename__ = "aeron_post_edit_audit"
+    id = db.Column(db.Integer, primary_key=True)
+    post_id = db.Column(db.String, db.ForeignKey("posts.id"), nullable=False, index=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
+    previous_text = db.Column(db.Text, nullable=True)
+    edited_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+class AeronPostPoll(db.Model):
+    __tablename__ = "aeron_post_polls"
+    id = db.Column(db.Integer, primary_key=True)
+    post_id = db.Column(db.String, db.ForeignKey("posts.id"), nullable=False, unique=True)
+    question = db.Column(db.String(300), nullable=False)
+    multiple_choice = db.Column(db.Boolean, nullable=False, default=False)
+    expires_at = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+class AeronPollOption(db.Model):
+    __tablename__ = "aeron_poll_options"
+    id = db.Column(db.Integer, primary_key=True)
+    poll_id = db.Column(db.Integer, db.ForeignKey("aeron_post_polls.id"), nullable=False, index=True)
+    label = db.Column(db.String(160), nullable=False)
+
+class AeronPollVote(db.Model):
+    __tablename__ = "aeron_poll_votes"
+    id = db.Column(db.Integer, primary_key=True)
+    poll_id = db.Column(db.Integer, db.ForeignKey("aeron_post_polls.id"), nullable=False, index=True)
+    option_id = db.Column(db.Integer, db.ForeignKey("aeron_poll_options.id"), nullable=False)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    __table_args__ = (db.UniqueConstraint("poll_id", "user_id", "option_id", name="uq_aeron_poll_vote"),)
+
+class AeronClubInvite(db.Model):
+    __tablename__ = "aeron_club_invites"
+    id = db.Column(db.Integer, primary_key=True)
+    club_id = db.Column(db.Integer, db.ForeignKey("aeron_auto_clubs.id"), nullable=False, index=True)
+    inviter_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
+    invitee_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    status = db.Column(db.String(20), nullable=False, default="pending")
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    answered_at = db.Column(db.DateTime, nullable=True)
+
+class AeronClubActivity(db.Model):
+    __tablename__ = "aeron_club_activities"
+    id = db.Column(db.Integer, primary_key=True)
+    club_id = db.Column(db.Integer, db.ForeignKey("aeron_auto_clubs.id"), nullable=False, index=True)
+    actor_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
+    activity_type = db.Column(db.String(40), nullable=False)
+    details = db.Column(db.String(500), nullable=False, default="")
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+class AeronPresence(db.Model):
+    __tablename__ = "aeron_presence"
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), primary_key=True)
+    is_online = db.Column(db.Boolean, nullable=False, default=False)
+    last_seen = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    is_typing_to = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
+    typing_until = db.Column(db.DateTime, nullable=True)
+
+class AeronVoiceRoom(db.Model):
+    __tablename__ = "aeron_voice_rooms"
+    id = db.Column(db.String(36), primary_key=True)
+    owner_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
+    club_id = db.Column(db.Integer, db.ForeignKey("aeron_auto_clubs.id"), nullable=True)
+    title = db.Column(db.String(120), nullable=False)
+    visibility = db.Column(db.String(20), nullable=False, default="friends")
+    active = db.Column(db.Boolean, nullable=False, default=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+class AeronVoiceRoomMember(db.Model):
+    __tablename__ = "aeron_voice_room_members"
+    id = db.Column(db.Integer, primary_key=True)
+    room_id = db.Column(db.String(36), db.ForeignKey("aeron_voice_rooms.id"), nullable=False, index=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
+    joined_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    left_at = db.Column(db.DateTime, nullable=True)
+    __table_args__ = (db.UniqueConstraint("room_id", "user_id", name="uq_aeron_voice_room_user"),)
+
+def _aeron_pair_ids(a, b):
+    return (min(int(a), int(b)), max(int(a), int(b)))
+
+def _aeron_json_user(user):
+    return {"id": user.id, "username": user.username, "avatar": user.avatar}
+
+def _aeron_friendship_for(a, b):
+    low, high = _aeron_pair_ids(a, b)
+    return AeronFriendship.query.filter_by(user_low_id=low, user_high_id=high).first()
+
+def _aeron_log_coin_change(user, amount, reason, source, admin_id=None):
+    user.moedas = int(user.moedas or 0) + int(amount)
+    db.session.add(AeronCoinTransaction(
+        user_id=user.id, admin_id=admin_id, amount=int(amount),
+        balance_after=user.moedas, reason=str(reason)[:255], source=source
+    ))
+
+@app.route("/api/aeron/profile/extra", methods=["GET", "PUT"])
+def aeron_api_profile_extra():
+    user = _aeron_current_user()
+    if not user:
+        return _aeron_auto_json_error("Inicia sessão para continuar.", 401)
+    extra = UserProfileExtra.query.filter_by(user_id=user.id).first()
+    if not extra:
+        extra = UserProfileExtra(user_id=user.id)
+        db.session.add(extra)
+        db.session.flush()
+    if request.method == "PUT":
+        data = request.get_json(silent=True) or {}
+        if "birthday" in data:
+            raw = str(data.get("birthday") or "").strip()
+            try:
+                extra.birthday = datetime.strptime(raw, "%Y-%m-%d").date() if raw else None
+            except ValueError:
+                return _aeron_auto_json_error("Data de aniversário inválida. Usa AAAA-MM-DD.")
+        for key, limit in (("profession",120),("website",500),("activity_status",30),("custom_status",120)):
+            if key in data:
+                value = str(data.get(key) or "").strip()[:limit] or None
+                if key == "website" and value and not value.lower().startswith(("https://","http://")):
+                    return _aeron_auto_json_error("O website deve começar por https:// ou http://.")
+                setattr(extra, key, value)
+        if "interests" in data:
+            extra.interests = str(data.get("interests") or "")[:2000]
+        if "external_links" in data:
+            links = data.get("external_links")
+            if not isinstance(links, list) or len(links) > 10:
+                return _aeron_auto_json_error("Indica até 10 links externos.")
+            clean = []
+            for item in links:
+                if not isinstance(item, dict):
+                    continue
+                label = str(item.get("label") or "").strip()[:60]
+                url = _aeron_auto_valid_url(item.get("url"))
+                if label and url:
+                    clean.append({"label": label, "url": url})
+            extra.external_links_json = json.dumps(clean, ensure_ascii=False)
+        if "vacation_until" in data:
+            raw = str(data.get("vacation_until") or "").strip()
+            try:
+                extra.vacation_until = datetime.strptime(raw, "%Y-%m-%d").date() if raw else None
+            except ValueError:
+                return _aeron_auto_json_error("Data de regresso inválida.")
+        extra.updated_at = datetime.utcnow()
+        db.session.commit()
+    links = []
+    try:
+        links = json.loads(extra.external_links_json or "[]")
+    except (ValueError, TypeError):
+        pass
+    vacation = extra.vacation_until
+    if vacation and vacation < datetime.utcnow().date():
+        extra.vacation_until = None
+        db.session.commit()
+        vacation = None
+    return jsonify(status="ok", profile={
+        "birthday": extra.birthday.isoformat() if extra.birthday else None,
+        "profession": extra.profession, "website": extra.website,
+        "interests": extra.interests, "external_links": links,
+        "activity_status": extra.activity_status, "custom_status": extra.custom_status,
+        "vacation_until": vacation.isoformat() if vacation else None
+    })
+
+@app.route("/api/aeron/friends", methods=["GET", "POST"])
+def aeron_api_friends():
+    user = _aeron_current_user()
+    if not user:
+        return _aeron_auto_json_error("Inicia sessão para continuar.", 401)
+    if request.method == "POST":
+        data = request.get_json(silent=True) or {}
+        try:
+            target_id = int(data.get("user_id"))
+        except (TypeError, ValueError):
+            return _aeron_auto_json_error("Utilizador inválido.")
+        if target_id == user.id or not db.session.get(User, target_id):
+            return _aeron_auto_json_error("Não é possível enviar este pedido.")
+        existing = _aeron_friendship_for(user.id, target_id)
+        if existing:
+            if existing.status == "rejected":
+                existing.status = "pending"
+                existing.requested_by_id = user.id
+                existing.created_at = datetime.utcnow()
+                existing.accepted_at = None
+                db.session.commit()
+            return jsonify(status="ok", friendship_status=existing.status)
+        low, high = _aeron_pair_ids(user.id, target_id)
+        db.session.add(AeronFriendship(user_low_id=low, user_high_id=high, requested_by_id=user.id))
+        db.session.commit()
+        return jsonify(status="ok", friendship_status="pending"), 201
+    rows = AeronFriendship.query.filter(
+        or_(AeronFriendship.user_low_id == user.id, AeronFriendship.user_high_id == user.id)
+    ).all()
+    result = []
+    for row in rows:
+        other_id = row.user_high_id if row.user_low_id == user.id else row.user_low_id
+        other = db.session.get(User, other_id)
+        if other:
+            result.append({"user": _aeron_json_user(other), "status": row.status,
+                           "requested_by": row.requested_by_id,
+                           "since": row.accepted_at.isoformat() if row.accepted_at else None})
+    return jsonify(status="ok", friends=result)
+
+@app.route("/api/aeron/friends/<int:other_id>/respond", methods=["POST"])
+def aeron_api_friend_respond(other_id):
+    user = _aeron_current_user()
+    if not user:
+        return _aeron_auto_json_error("Inicia sessão para continuar.", 401)
+    row = _aeron_friendship_for(user.id, other_id)
+    if not row or row.status != "pending" or row.requested_by_id == user.id:
+        return _aeron_auto_json_error("Pedido de amizade não encontrado.", 404)
+    action = str((request.get_json(silent=True) or {}).get("action") or "").lower()
+    if action not in ("accept", "reject"):
+        return _aeron_auto_json_error("Ação inválida.")
+    row.status = "accepted" if action == "accept" else "rejected"
+    row.accepted_at = datetime.utcnow() if action == "accept" else None
+    db.session.commit()
+    return jsonify(status="ok", friendship_status=row.status)
+
+@app.route("/api/aeron/posts/<post_id>/edit", methods=["PATCH"])
+def aeron_api_edit_post(post_id):
+    user = _aeron_current_user()
+    if not user:
+        return _aeron_auto_json_error("Inicia sessão para continuar.", 401)
+    post = db.session.get(Post, post_id)
+    if not post:
+        return _aeron_auto_json_error("Publicação não encontrada.", 404)
+    if post.autor_id != user.id and not _aeron_is_admin(user):
+        return _aeron_auto_json_error("Não tens permissão para editar esta publicação.", 403)
+    data = request.get_json(silent=True) or {}
+    new_text = str(data.get("texto") or "").strip()
+    if len(new_text) > 10000:
+        return _aeron_auto_json_error("O texto excede o limite permitido.")
+    db.session.add(AeronPostEditAudit(post_id=post.id, user_id=user.id, previous_text=post.texto))
+    post.texto = new_text
+    if "formatacao" in data:
+        post.formatacao = str(data.get("formatacao") or "")[:20000] or None
+    db.session.commit()
+    return jsonify(status="ok", edited_at=datetime.utcnow().isoformat())
+
+@app.route("/api/aeron/posts/<post_id>/poll", methods=["POST"])
+def aeron_api_create_poll(post_id):
+    user = _aeron_current_user()
+    if not user:
+        return _aeron_auto_json_error("Inicia sessão para continuar.", 401)
+    post = db.session.get(Post, post_id)
+    if not post or post.autor_id != user.id:
+        return _aeron_auto_json_error("Publicação não encontrada ou sem permissões.", 404)
+    if AeronPostPoll.query.filter_by(post_id=post_id).first():
+        return _aeron_auto_json_error("Esta publicação já tem uma votação.")
+    data = request.get_json(silent=True) or {}
+    question = str(data.get("question") or "").strip()[:300]
+    options = data.get("options")
+    if not question or not isinstance(options, list) or not 2 <= len(options) <= 8:
+        return _aeron_auto_json_error("A votação precisa de uma pergunta e entre 2 e 8 opções.")
+    poll = AeronPostPoll(post_id=post_id, question=question,
+                         multiple_choice=bool(data.get("multiple_choice", False)))
+    db.session.add(poll)
+    db.session.flush()
+    for option in options:
+        label = str(option or "").strip()[:160]
+        if label:
+            db.session.add(AeronPollOption(poll_id=poll.id, label=label))
+    if AeronPollOption.query.filter_by(poll_id=poll.id).count() < 2:
+        db.session.rollback()
+        return _aeron_auto_json_error("Indica pelo menos duas opções válidas.")
+    db.session.commit()
+    return jsonify(status="ok", poll_id=poll.id), 201
+
+@app.route("/api/aeron/polls/<int:poll_id>/vote", methods=["POST"])
+def aeron_api_vote_poll(poll_id):
+    user = _aeron_current_user()
+    if not user:
+        return _aeron_auto_json_error("Inicia sessão para continuar.", 401)
+    poll = db.session.get(AeronPostPoll, poll_id)
+    if not poll or (poll.expires_at and poll.expires_at <= datetime.utcnow()):
+        return _aeron_auto_json_error("Votação indisponível.", 404)
+    data = request.get_json(silent=True) or {}
+    try:
+        option_id = int(data.get("option_id"))
+    except (TypeError, ValueError):
+        return _aeron_auto_json_error("Opção inválida.")
+    option = db.session.get(AeronPollOption, option_id)
+    if not option or option.poll_id != poll.id:
+        return _aeron_auto_json_error("Opção inválida.")
+    existing = AeronPollVote.query.filter_by(poll_id=poll.id, user_id=user.id).first()
+    if existing and not poll.multiple_choice:
+        return _aeron_auto_json_error("Já votaste nesta votação.")
+    if AeronPollVote.query.filter_by(poll_id=poll.id, user_id=user.id, option_id=option.id).first():
+        return _aeron_auto_json_error("Já votaste nesta opção.")
+    db.session.add(AeronPollVote(poll_id=poll.id, option_id=option.id, user_id=user.id))
+    db.session.commit()
+    options = AeronPollOption.query.filter_by(poll_id=poll.id).all()
+    return jsonify(status="ok", results=[
+        {"option_id": o.id, "label": o.label,
+         "votes": AeronPollVote.query.filter_by(poll_id=poll.id, option_id=o.id).count()}
+        for o in options
+    ])
+
+@app.route("/api/aeron/coins/transactions", methods=["GET"])
+def aeron_api_coin_history():
+    user = _aeron_current_user()
+    if not user:
+        return _aeron_auto_json_error("Inicia sessão para continuar.", 401)
+    rows = AeronCoinTransaction.query.filter_by(user_id=user.id).order_by(AeronCoinTransaction.created_at.desc()).limit(100).all()
+    return jsonify(status="ok", balance=int(user.moedas or 0), transactions=[
+        {"amount": r.amount, "balance_after": r.balance_after, "reason": r.reason,
+         "source": r.source, "date": r.created_at.isoformat()} for r in rows
+    ])
+
+@app.route("/api/aeron/admin/users/<int:user_id>/coins", methods=["POST"])
+def aeron_api_admin_adjust_coins(user_id):
+    admin = _aeron_current_user()
+    if not _aeron_is_admin(admin):
+        return _aeron_auto_json_error("Acesso reservado à administração.", 403)
+    target = db.session.get(User, user_id)
+    if not target:
+        return _aeron_auto_json_error("Utilizador não encontrado.", 404)
+    data = request.get_json(silent=True) or {}
+    try:
+        amount = int(data.get("amount"))
+    except (TypeError, ValueError):
+        return _aeron_auto_json_error("Quantidade inválida.")
+    if amount == 0 or abs(amount) > 100000:
+        return _aeron_auto_json_error("A quantidade deve estar entre -100000 e 100000, exceto zero.")
+    if int(target.moedas or 0) + amount < 0:
+        return _aeron_auto_json_error("O saldo não pode ficar negativo.")
+    _aeron_log_coin_change(target, amount, data.get("reason") or "Ajuste administrativo", "admin", admin.id)
+    db.session.commit()
+    return jsonify(status="ok", balance=target.moedas)
+
+def _aeron_can_create_promo(user):
+    return bool(user and (user.id == 1 or user.role in ("admin", "verified", "creator")))
+
+@app.route("/api/aeron/promos", methods=["POST"])
+def aeron_api_create_promo():
+    user = _aeron_current_user()
+    if not user:
+        return _aeron_auto_json_error("Inicia sessão para continuar.", 401)
+    if not _aeron_can_create_promo(user):
+        return _aeron_auto_json_error("Só contas verificadas, criadores e administradores podem criar códigos.", 403)
+    if AeronPromoCode.query.filter_by(creator_id=user.id).count() >= 10:
+        return _aeron_auto_json_error("Atingiste o limite de 10 códigos.")
+    data = request.get_json(silent=True) or {}
+    code_value = re.sub(r"[^A-Z0-9_-]", "", str(data.get("code") or "").upper())[:40]
+    try:
+        coins = int(data.get("coins"))
+        max_uses = int(data.get("max_uses", 1))
+    except (TypeError, ValueError):
+        return _aeron_auto_json_error("Quantidade de moedas ou utilizações inválida.")
+    if len(code_value) < 4 or not 1 <= coins <= 100000 or not 1 <= max_uses <= 10000:
+        return _aeron_auto_json_error("Código, moedas ou limite de utilizações inválido.")
+    if AeronPromoCode.query.filter_by(code=code_value).first():
+        return _aeron_auto_json_error("Esse código já existe.")
+    expires = None
+    if data.get("expires_at"):
+        try:
+            expires = datetime.fromisoformat(str(data["expires_at"]).replace("Z", "+00:00")).replace(tzinfo=None)
+        except ValueError:
+            return _aeron_auto_json_error("Data de validade inválida.")
+    promo = AeronPromoCode(code=code_value, creator_id=user.id, coins=coins, max_uses=max_uses, expires_at=expires)
+    db.session.add(promo)
+    db.session.commit()
+    return jsonify(status="ok", code=promo.code, coins=promo.coins, max_uses=promo.max_uses), 201
+
+@app.route("/api/aeron/promos/redeem", methods=["POST"])
+def aeron_api_redeem_promo():
+    user = _aeron_current_user()
+    if not user:
+        return _aeron_auto_json_error("Inicia sessão para continuar.", 401)
+    data = request.get_json(silent=True) or {}
+    code_value = str(data.get("code") or "").strip().upper()
+    promo = AeronPromoCode.query.filter_by(code=code_value, active=True).with_for_update().first()
+    if not promo or (promo.expires_at and promo.expires_at <= datetime.utcnow()) or promo.uses >= promo.max_uses:
+        return _aeron_auto_json_error("Código inválido, expirado ou sem utilizações disponíveis.", 404)
+    if AeronPromoRedemption.query.filter_by(promo_id=promo.id, user_id=user.id).first():
+        return _aeron_auto_json_error("Já resgataste este código.")
+    promo.uses += 1
+    db.session.add(AeronPromoRedemption(promo_id=promo.id, user_id=user.id))
+    _aeron_log_coin_change(user, promo.coins, "Código promocional " + promo.code, "promo")
+    db.session.commit()
+    return jsonify(status="ok", coins_received=promo.coins, balance=user.moedas)
+
+@app.route("/api/aeron/verification/apply", methods=["POST"])
+def aeron_api_verification_apply():
+    user = _aeron_current_user()
+    if not user:
+        return _aeron_auto_json_error("Inicia sessão para continuar.", 401)
+    if user.role in ("admin", "verified", "creator"):
+        return _aeron_auto_json_error("A tua conta já possui um cargo especial.")
+    existing = AeronVerificationApplication.query.filter_by(user_id=user.id, status="pending").first()
+    if existing:
+        return _aeron_auto_json_error("Já tens uma candidatura pendente.")
+    data = request.get_json(silent=True) or {}
+    justification = str(data.get("justification") or "").strip()
+    links = str(data.get("public_links") or "").strip()[:2000]
+    if len(justification) < 40 or len(justification) > 5000:
+        return _aeron_auto_json_error("A justificação deve ter entre 40 e 5000 caracteres.")
+    db.session.add(AeronVerificationApplication(user_id=user.id, justification=justification, public_links=links))
+    db.session.commit()
+    return jsonify(status="ok", message="Candidatura submetida."), 201
+
+@app.route("/api/aeron/admin/verification", methods=["GET"])
+def aeron_api_admin_verification_list():
+    admin = _aeron_current_user()
+    if not _aeron_is_admin(admin):
+        return _aeron_auto_json_error("Acesso reservado à administração.", 403)
+    rows = AeronVerificationApplication.query.order_by(AeronVerificationApplication.created_at.asc()).limit(200).all()
+    return jsonify(status="ok", applications=[
+        {"id": r.id, "user_id": r.user_id, "username": getattr(db.session.get(User, r.user_id), "username", None),
+         "justification": r.justification, "links": r.public_links, "status": r.status,
+         "created_at": r.created_at.isoformat()} for r in rows
+    ])
+
+@app.route("/api/aeron/admin/verification/<int:application_id>/review", methods=["POST"])
+def aeron_api_admin_verification_review(application_id):
+    admin = _aeron_current_user()
+    if not _aeron_is_admin(admin):
+        return _aeron_auto_json_error("Acesso reservado à administração.", 403)
+    application = db.session.get(AeronVerificationApplication, application_id)
+    if not application or application.status != "pending":
+        return _aeron_auto_json_error("Candidatura não encontrada ou já analisada.", 404)
+    data = request.get_json(silent=True) or {}
+    decision = str(data.get("decision") or "").lower()
+    if decision not in ("approve", "reject"):
+        return _aeron_auto_json_error("Decisão inválida.")
+    application.status = "approved" if decision == "approve" else "rejected"
+    application.reviewer_id = admin.id
+    application.review_note = str(data.get("note") or "")[:500]
+    application.reviewed_at = datetime.utcnow()
+    if decision == "approve":
+        target = db.session.get(User, application.user_id)
+        if target:
+            target.role = "verified"
+            identity = AeronVerifiedIdentity.query.filter_by(user_id=target.id).first()
+            if not identity:
+                max_number = db.session.query(func.max(AeronVerifiedIdentity.public_number)).scalar() or 0
+                db.session.add(AeronVerifiedIdentity(user_id=target.id, public_number=max_number + 1))
+    db.session.commit()
+    return jsonify(status="ok", decision=application.status)
+
+@app.route("/api/aeron/verified/<int:number>", methods=["GET"])
+def aeron_api_verified_lookup(number):
+    identity = AeronVerifiedIdentity.query.filter_by(public_number=number).first()
+    if not identity:
+        return _aeron_auto_json_error("Identificação não encontrada.", 404)
+    user = db.session.get(User, identity.user_id)
+    return jsonify(status="ok", identity=f"#{identity.public_number:02d}", user=_aeron_json_user(user))
+
+@app.route("/api/aeron/announcements", methods=["GET", "POST"])
+def aeron_api_announcements():
+    if request.method == "POST":
+        admin = _aeron_current_user()
+        if not _aeron_is_admin(admin):
+            return _aeron_auto_json_error("Acesso reservado à administração.", 403)
+        data = request.get_json(silent=True) or {}
+        title = str(data.get("title") or "").strip()[:160]
+        message = str(data.get("message") or "").strip()[:5000]
+        if not title or not message:
+            return _aeron_auto_json_error("Indica título e mensagem.")
+        expires = None
+        if data.get("expires_at"):
+            try:
+                expires = datetime.fromisoformat(str(data["expires_at"]).replace("Z", "+00:00")).replace(tzinfo=None)
+            except ValueError:
+                return _aeron_auto_json_error("Data de validade inválida.")
+        item = AeronAnnouncement(admin_id=admin.id, title=title, message=message,
+                                 pinned=bool(data.get("pinned", True)), expires_at=expires)
+        db.session.add(item)
+        db.session.commit()
+        return jsonify(status="ok", id=item.id), 201
+    now = datetime.utcnow()
+    rows = AeronAnnouncement.query.filter_by(active=True).filter(
+        or_(AeronAnnouncement.expires_at.is_(None), AeronAnnouncement.expires_at > now)
+    ).order_by(AeronAnnouncement.pinned.desc(), AeronAnnouncement.created_at.desc()).limit(30).all()
+    return jsonify(status="ok", announcements=[
+        {"id": r.id, "title": r.title, "message": r.message, "pinned": r.pinned,
+         "created_at": r.created_at.isoformat()} for r in rows
+    ])
+
+@app.route("/api/aeron/admin/announcements/<int:announcement_id>", methods=["DELETE", "PATCH"])
+def aeron_api_admin_announcement_item(announcement_id):
+    admin = _aeron_current_user()
+    if not _aeron_is_admin(admin):
+        return _aeron_auto_json_error("Acesso reservado à administração.", 403)
+    item = db.session.get(AeronAnnouncement, announcement_id)
+    if not item:
+        return _aeron_auto_json_error("Aviso não encontrado.", 404)
+    if request.method == "DELETE":
+        item.active = False
+    else:
+        data = request.get_json(silent=True) or {}
+        if "pinned" in data:
+            item.pinned = bool(data["pinned"])
+        if "active" in data:
+            item.active = bool(data["active"])
+    db.session.commit()
+    return jsonify(status="ok")
+
+@app.route("/api/aeron/app-version", methods=["GET", "POST"])
+def aeron_api_app_version():
+    if request.method == "POST":
+        admin = _aeron_current_user()
+        if not _aeron_is_admin(admin):
+            return _aeron_auto_json_error("Acesso reservado à administração.", 403)
+        data = request.get_json(silent=True) or {}
+        platform = str(data.get("platform") or "desktop").lower()
+        version = str(data.get("version") or "").strip()[:40]
+        if platform not in ("desktop", "mobile") or not version:
+            return _aeron_auto_json_error("Plataforma ou versão inválida.")
+        download_url = _aeron_valid_release_url(data.get("download_url"))
+        if data.get("download_url") and not download_url:
+            return _aeron_auto_json_error("Link de atualização inválido.")
+        AeronAppRelease.query.filter_by(platform=platform, active=True).update({"active": False})
+        release = AeronAppRelease(platform=platform, version=version, download_url=download_url,
+                                  changes=str(data.get("changes") or "")[:5000],
+                                  mandatory=bool(data.get("mandatory", False)))
+        db.session.add(release)
+        db.session.commit()
+        return jsonify(status="ok", version=release.version), 201
+    platform = str(request.args.get("platform") or "desktop").lower()
+    if platform not in ("desktop", "mobile"):
+        return _aeron_auto_json_error("Plataforma inválida.")
+    release = AeronAppRelease.query.filter_by(platform=platform, active=True).order_by(AeronAppRelease.created_at.desc()).first()
+    if not release:
+        return jsonify(status="ok", available=False)
+    return jsonify(status="ok", available=True, version=release.version,
+                   download_url=release.download_url, changes=release.changes,
+                   mandatory=release.mandatory)
+
+def _aeron_valid_release_url(value):
+    value = str(value or "").strip()
+    if not value:
+        return None
+    parsed = urlparse(value)
+    if parsed.scheme != "https" or not parsed.netloc:
+        return None
+    return value[:1000]
+
+@app.route("/api/aeron/presence", methods=["POST"])
+def aeron_api_presence():
+    user = _aeron_current_user()
+    if not user:
+        return _aeron_auto_json_error("Inicia sessão para continuar.", 401)
+    data = request.get_json(silent=True) or {}
+    row = db.session.get(AeronPresence, user.id)
+    if not row:
+        row = AeronPresence(user_id=user.id)
+        db.session.add(row)
+    row.is_online = bool(data.get("online", True))
+    row.last_seen = datetime.utcnow()
+    typing_to = data.get("typing_to")
+    row.is_typing_to = None
+    row.typing_until = None
+    if typing_to:
+        try:
+            target_id = int(typing_to)
+            if target_id != user.id and db.session.get(User, target_id):
+                row.is_typing_to = target_id
+                row.typing_until = datetime.utcnow() + timedelta(seconds=8)
+        except (TypeError, ValueError):
+            pass
+    db.session.commit()
+    return jsonify(status="ok")
+
+@app.route("/api/aeron/presence/<int:user_id>", methods=["GET"])
+def aeron_api_presence_get(user_id):
+    viewer = _aeron_current_user()
+    if not viewer:
+        return _aeron_auto_json_error("Inicia sessão para continuar.", 401)
+    target = db.session.get(User, user_id)
+    if not target:
+        return _aeron_auto_json_error("Utilizador não encontrado.", 404)
+    # O estado só é exposto se o utilizador permitir mostrar a atividade pública.
+    if not getattr(target, "mostrar_publicamente", True):
+        return jsonify(status="ok", visible=False)
+    row = db.session.get(AeronPresence, user_id)
+    if not row:
+        return jsonify(status="ok", online=False, last_seen=None, typing=False)
+    now = datetime.utcnow()
+    online = bool(row.is_online and row.last_seen >= now - timedelta(minutes=3))
+    typing = bool(row.is_typing_to == viewer.id and row.typing_until and row.typing_until > now)
+    return jsonify(status="ok", online=online, last_seen=row.last_seen.isoformat(), typing=typing)
+
+@app.route("/api/aeron/clubs/<slug>/invite", methods=["POST"])
+def aeron_api_club_invite(slug):
+    user = _aeron_current_user()
+    if not user:
+        return _aeron_auto_json_error("Inicia sessão para continuar.", 401)
+    club = AutoClub.query.filter_by(slug=slug).first()
+    if not club:
+        return _aeron_auto_json_error("Clube não encontrado.", 404)
+    if not _aeron_club_member(club.id, user.id):
+        return _aeron_auto_json_error("Tens de pertencer ao clube para convidar.", 403)
+    data = request.get_json(silent=True) or {}
+    try:
+        invitee_id = int(data.get("user_id"))
+    except (TypeError, ValueError):
+        return _aeron_auto_json_error("Utilizador inválido.")
+    if invitee_id == user.id or not db.session.get(User, invitee_id) or _aeron_club_member(club.id, invitee_id):
+        return _aeron_auto_json_error("Não é possível convidar esse utilizador.")
+    existing = AeronClubInvite.query.filter_by(club_id=club.id, invitee_id=invitee_id, status="pending").first()
+    if existing:
+        return jsonify(status="ok", invite_id=existing.id)
+    invite = AeronClubInvite(club_id=club.id, inviter_id=user.id, invitee_id=invitee_id)
+    db.session.add(invite)
+    db.session.commit()
+    return jsonify(status="ok", invite_id=invite.id), 201
+
+@app.route("/api/aeron/club-invites", methods=["GET"])
+def aeron_api_club_invites():
+    user = _aeron_current_user()
+    if not user:
+        return _aeron_auto_json_error("Inicia sessão para continuar.", 401)
+    rows = AeronClubInvite.query.filter_by(invitee_id=user.id, status="pending").order_by(AeronClubInvite.created_at.desc()).all()
+    return jsonify(status="ok", invites=[
+        {"id": r.id, "club_id": r.club_id, "club": getattr(db.session.get(AutoClub, r.club_id), "name", None),
+         "inviter": getattr(db.session.get(User, r.inviter_id), "username", None)}
+        for r in rows
+    ])
+
+@app.route("/api/aeron/club-invites/<int:invite_id>/respond", methods=["POST"])
+def aeron_api_club_invite_respond(invite_id):
+    user = _aeron_current_user()
+    if not user:
+        return _aeron_auto_json_error("Inicia sessão para continuar.", 401)
+    invite = db.session.get(AeronClubInvite, invite_id)
+    if not invite or invite.invitee_id != user.id or invite.status != "pending":
+        return _aeron_auto_json_error("Convite não encontrado.", 404)
+    action = str((request.get_json(silent=True) or {}).get("action") or "").lower()
+    if action not in ("accept", "reject"):
+        return _aeron_auto_json_error("Ação inválida.")
+    invite.status = "accepted" if action == "accept" else "rejected"
+    invite.answered_at = datetime.utcnow()
+    if action == "accept" and not _aeron_club_member(invite.club_id, user.id):
+        db.session.add(AutoClubMember(club_id=invite.club_id, user_id=user.id, role="member"))
+        db.session.add(AeronClubActivity(club_id=invite.club_id, actor_id=user.id,
+                                         activity_type="member_joined", details="Entrou através de convite"))
+    db.session.commit()
+    return jsonify(status="ok", invite_status=invite.status)
+
+@app.route("/api/aeron/voice-rooms", methods=["GET", "POST"])
+def aeron_api_voice_rooms():
+    user = _aeron_current_user()
+    if not user:
+        return _aeron_auto_json_error("Inicia sessão para continuar.", 401)
+    if request.method == "POST":
+        data = request.get_json(silent=True) or {}
+        title = str(data.get("title") or "").strip()[:120]
+        visibility = str(data.get("visibility") or "friends").lower()
+        if not title or visibility not in ("public", "private", "friends", "club"):
+            return _aeron_auto_json_error("Nome ou privacidade inválidos.")
+        club_id = data.get("club_id")
+        if club_id:
+            try:
+                club_id = int(club_id)
+            except (TypeError, ValueError):
+                return _aeron_auto_json_error("Clube inválido.")
+            if not _aeron_club_member(club_id, user.id):
+                return _aeron_auto_json_error("Tens de pertencer ao clube.", 403)
+        room = AeronVoiceRoom(id=str(uuid.uuid4()), owner_id=user.id, club_id=club_id,
+                              title=title, visibility=visibility)
+        db.session.add(room)
+        db.session.add(AeronVoiceRoomMember(room_id=room.id, user_id=user.id))
+        db.session.commit()
+        return jsonify(status="ok", room_id=room.id), 201
+    rooms = AeronVoiceRoom.query.filter_by(active=True).order_by(AeronVoiceRoom.created_at.desc()).limit(50).all()
+    return jsonify(status="ok", rooms=[
+        {"id": r.id, "title": r.title, "visibility": r.visibility,
+         "owner": getattr(db.session.get(User, r.owner_id), "username", None),
+         "participants": AeronVoiceRoomMember.query.filter_by(room_id=r.id, left_at=None).count()}
+        for r in rooms if r.visibility == "public" or r.owner_id == user.id
+        or (r.club_id and _aeron_club_member(r.club_id, user.id))
+    ])
+
+@app.route("/api/aeron/voice-rooms/<room_id>/join", methods=["POST"])
+def aeron_api_voice_room_join(room_id):
+    user = _aeron_current_user()
+    if not user:
+        return _aeron_auto_json_error("Inicia sessão para continuar.", 401)
+    room = db.session.get(AeronVoiceRoom, room_id)
+    if not room or not room.active:
+        return _aeron_auto_json_error("Sala indisponível.", 404)
+    if room.visibility == "private" and room.owner_id != user.id:
+        return _aeron_auto_json_error("Esta sala é privada.", 403)
+    if room.visibility == "club" and (not room.club_id or not _aeron_club_member(room.club_id, user.id)):
+        return _aeron_auto_json_error("Acesso reservado aos membros do clube.", 403)
+    member = AeronVoiceRoomMember.query.filter_by(room_id=room.id, user_id=user.id).first()
+    if not member:
+        member = AeronVoiceRoomMember(room_id=room.id, user_id=user.id)
+        db.session.add(member)
+    member.left_at = None
+    db.session.commit()
+    return jsonify(status="ok", room_id=room.id,
+                   participants=AeronVoiceRoomMember.query.filter_by(room_id=room.id, left_at=None).count())
+
+@app.route("/api/aeron/voice-rooms/<room_id>/leave", methods=["POST"])
+def aeron_api_voice_room_leave(room_id):
+    user = _aeron_current_user()
+    if not user:
+        return _aeron_auto_json_error("Inicia sessão para continuar.", 401)
+    member = AeronVoiceRoomMember.query.filter_by(room_id=room_id, user_id=user.id, left_at=None).first()
+    if not member:
+        return _aeron_auto_json_error("Não estás nesta sala.", 404)
+    member.left_at = datetime.utcnow()
+    db.session.commit()
+    return jsonify(status="ok")
+
+
+class AeronBirthdayDispatch(db.Model):
+    __tablename__ = "aeron_birthday_dispatches"
+    id = db.Column(db.Integer, primary_key=True)
+    birthday_user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
+    friend_user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
+    birthday_year = db.Column(db.Integer, nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    __table_args__ = (db.UniqueConstraint("birthday_user_id", "friend_user_id", "birthday_year",
+                                           name="uq_aeron_birthday_dispatch"),)
+
+class AeronClubPoll(db.Model):
+    __tablename__ = "aeron_club_polls"
+    id = db.Column(db.Integer, primary_key=True)
+    club_id = db.Column(db.Integer, db.ForeignKey("aeron_auto_clubs.id"), nullable=False, index=True)
+    creator_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
+    question = db.Column(db.String(300), nullable=False)
+    expires_at = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+class AeronClubPollOption(db.Model):
+    __tablename__ = "aeron_club_poll_options"
+    id = db.Column(db.Integer, primary_key=True)
+    poll_id = db.Column(db.Integer, db.ForeignKey("aeron_club_polls.id"), nullable=False, index=True)
+    label = db.Column(db.String(160), nullable=False)
+
+class AeronClubPollVote(db.Model):
+    __tablename__ = "aeron_club_poll_votes"
+    id = db.Column(db.Integer, primary_key=True)
+    poll_id = db.Column(db.Integer, db.ForeignKey("aeron_club_polls.id"), nullable=False, index=True)
+    option_id = db.Column(db.Integer, db.ForeignKey("aeron_club_poll_options.id"), nullable=False)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    __table_args__ = (db.UniqueConstraint("poll_id", "user_id", name="uq_aeron_club_poll_user"),)
+
+@app.route("/api/aeron/clubs/<slug>/polls", methods=["GET", "POST"])
+def aeron_api_club_polls(slug):
+    user = _aeron_current_user()
+    if not user:
+        return _aeron_auto_json_error("Inicia sessão para continuar.", 401)
+    club = AutoClub.query.filter_by(slug=slug).first()
+    if not club:
+        return _aeron_auto_json_error("Clube não encontrado.", 404)
+    member = _aeron_club_member(club.id, user.id)
+    if not member:
+        return _aeron_auto_json_error("Apenas membros podem consultar votações.", 403)
+    if request.method == "POST":
+        if member.role not in ("owner", "moderator"):
+            return _aeron_auto_json_error("Só o proprietário ou moderadores podem criar votações.", 403)
+        data = request.get_json(silent=True) or {}
+        question = str(data.get("question") or "").strip()[:300]
+        options = data.get("options")
+        if not question or not isinstance(options, list) or not 2 <= len(options) <= 8:
+            return _aeron_auto_json_error("Indica uma pergunta e entre 2 e 8 opções.")
+        poll = AeronClubPoll(club_id=club.id, creator_id=user.id, question=question)
+        db.session.add(poll)
+        db.session.flush()
+        for option in options:
+            label = str(option or "").strip()[:160]
+            if label:
+                db.session.add(AeronClubPollOption(poll_id=poll.id, label=label))
+        if AeronClubPollOption.query.filter_by(poll_id=poll.id).count() < 2:
+            db.session.rollback()
+            return _aeron_auto_json_error("A votação precisa de pelo menos duas opções válidas.")
+        db.session.commit()
+        return jsonify(status="ok", poll_id=poll.id), 201
+    polls = AeronClubPoll.query.filter_by(club_id=club.id).order_by(AeronClubPoll.created_at.desc()).limit(50).all()
+    result = []
+    for poll in polls:
+        options = AeronClubPollOption.query.filter_by(poll_id=poll.id).all()
+        result.append({"id": poll.id, "question": poll.question,
+                       "expires_at": poll.expires_at.isoformat() if poll.expires_at else None,
+                       "options": [{"id": op.id, "label": op.label,
+                                    "votes": AeronClubPollVote.query.filter_by(poll_id=poll.id, option_id=op.id).count()}
+                                   for op in options]})
+    return jsonify(status="ok", polls=result)
+
+@app.route("/api/aeron/clubs/polls/<int:poll_id>/vote", methods=["POST"])
+def aeron_api_club_poll_vote(poll_id):
+    user = _aeron_current_user()
+    if not user:
+        return _aeron_auto_json_error("Inicia sessão para continuar.", 401)
+    poll = db.session.get(AeronClubPoll, poll_id)
+    if not poll or not _aeron_club_member(poll.club_id, user.id):
+        return _aeron_auto_json_error("Votação não encontrada ou sem acesso.", 404)
+    if poll.expires_at and poll.expires_at <= datetime.utcnow():
+        return _aeron_auto_json_error("Esta votação terminou.", 400)
+    data = request.get_json(silent=True) or {}
+    try:
+        option_id = int(data.get("option_id"))
+    except (TypeError, ValueError):
+        return _aeron_auto_json_error("Opção inválida.")
+    option = db.session.get(AeronClubPollOption, option_id)
+    if not option or option.poll_id != poll.id:
+        return _aeron_auto_json_error("Opção inválida.")
+    if AeronClubPollVote.query.filter_by(poll_id=poll.id, user_id=user.id).first():
+        return _aeron_auto_json_error("Já votaste nesta votação.")
+    db.session.add(AeronClubPollVote(poll_id=poll.id, option_id=option.id, user_id=user.id))
+    db.session.commit()
+    return jsonify(status="ok")
+
+@app.route("/api/aeron/tasks/birthdays", methods=["POST"])
+def aeron_api_daily_birthdays():
+    # Agendar este endpoint uma vez por dia num cron externo. Não depende de
+    # threads locais, pelo que funciona também com vários workers do Gunicorn.
+    expected = os.environ.get("AERON_CRON_SECRET", "")
+    supplied = request.headers.get("X-AERON-CRON", "")
+    if not expected or not hmac.compare_digest(expected, supplied):
+        return _aeron_auto_json_error("Não autorizado.", 401)
+    today = datetime.utcnow().date()
+    birthday_profiles = UserProfileExtra.query.filter(UserProfileExtra.birthday.isnot(None)).all()
+    created = 0
+    for profile in birthday_profiles:
+        birthday = profile.birthday
+        if birthday.month != today.month or birthday.day != today.day:
+            continue
+        birthday_user = db.session.get(User, profile.user_id)
+        if not birthday_user or not getattr(birthday_user, "ativo", True):
+            continue
+        relations = AeronFriendship.query.filter(
+            AeronFriendship.status == "accepted",
+            or_(AeronFriendship.user_low_id == birthday_user.id,
+                AeronFriendship.user_high_id == birthday_user.id)
+        ).all()
+        for relation in relations:
+            friend_id = relation.user_high_id if relation.user_low_id == birthday_user.id else relation.user_low_id
+            if AeronBirthdayDispatch.query.filter_by(
+                birthday_user_id=birthday_user.id, friend_user_id=friend_id, birthday_year=today.year
+            ).first():
+                continue
+            notification = Notification(
+                id=str(uuid.uuid4()), user_id=friend_id, tipo="birthday",
+                origem_id=birthday_user.id,
+                mensagem=f"Hoje é o aniversário de {birthday_user.username}!"
+            )
+            db.session.add(notification)
+            db.session.add(AeronBirthdayDispatch(
+                birthday_user_id=birthday_user.id, friend_user_id=friend_id, birthday_year=today.year
+            ))
+            created += 1
+    db.session.commit()
+    return jsonify(status="ok", notifications_created=created)
+
+# Criar apenas as tabelas novas, mantendo as tabelas e registos antigos.
+try:
+    with app.app_context():
+        db.create_all()
+except Exception:
+    app.logger.exception("Falha ao criar as tabelas adicionais AERON.")
+# ================= FIM DAS EXTENSÕES ADITIVAS =================
+
+
 #================= START =================
 if __name__ == "__main__":
     with app.app_context():
