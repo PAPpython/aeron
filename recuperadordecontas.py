@@ -18066,11 +18066,10 @@ def aeron_mobile_home():
 
             .profile-cover {
                 width: 100%;
-                height: auto;
-                aspect-ratio: 4 / 1;
-                min-height: 180px;
-                max-height: 360px;
-                background-color: #17243b;
+                height: clamp(250px, 30vw, 390px);
+                min-height: 250px;
+                max-height: 390px;
+                background-color: #03060c;
                 background-size: contain;
                 background-repeat: no-repeat;
                 background-position: center center;
@@ -18708,7 +18707,7 @@ def aeron_mobile_home():
                     <div id="banner-edit-box" class="post" style="display:none;margin-top:14px">
                         <h3 style="margin-bottom:8px">Loja de banners</h3>
                         <p style="color:#94a3b8;font-size:12px;margin-bottom:12px">Os banners são desbloqueados com moedas. O primeiro custa 250 moedas e os seguintes 500 moedas.</p>
-                        <div id="banner-options" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px"></div>
+                        <div id="banner-options" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:14px;width:100%;max-height:65vh;overflow-y:auto;padding:5px"></div>
                         <button class="publish-button" type="button" style="background:#334155;color:white;margin-top:12px" onclick="fecharEditorBanner()">Fechar</button>
                     </div>
 
@@ -18740,6 +18739,23 @@ def aeron_mobile_home():
                                 Ainda não existe uma biografia.
                             </p>
 
+                        </div>
+
+                        <div class="profile-bio-box" style="margin-top:12px">
+                            <div class="profile-field-label">SOBRE MIM</div>
+                            <div id="profile-about-display" style="color:#cbd5e1;line-height:1.7">Ainda não adicionaste informações sobre ti.</div>
+                            <button class="publish-button" type="button" style="margin-top:10px" onclick="editarSobreMim()">Editar Sobre Mim</button>
+                            <div id="profile-about-editor" style="display:none;margin-top:12px">
+                                <label class="profile-field-label">Profissão</label><input id="about-profession" maxlength="120" style="width:100%;padding:10px;background:#080d18;color:white;border:1px solid #334155;border-radius:8px;margin:5px 0 10px">
+                                <label class="profile-field-label">Aniversário</label><input id="about-birthday" type="date" style="width:100%;padding:10px;background:#080d18;color:white;border:1px solid #334155;border-radius:8px;margin:5px 0 10px">
+                                <label class="profile-field-label">Interesses</label><textarea id="about-interests" rows="3" maxlength="2000" style="width:100%;padding:10px;background:#080d18;color:white;border:1px solid #334155;border-radius:8px;margin:5px 0 10px"></textarea>
+                                <label class="profile-field-label">Website</label><input id="about-website" type="url" placeholder="https://" maxlength="500" style="width:100%;padding:10px;background:#080d18;color:white;border:1px solid #334155;border-radius:8px;margin:5px 0 10px">
+                                <label class="profile-field-label">Estado</label><select id="about-status" style="width:100%;padding:10px;background:#080d18;color:white;border:1px solid #334155;border-radius:8px;margin:5px 0 10px"><option value="">Sem estado</option><option value="gaming">🎮 A jogar</option><option value="music">🎵 A ouvir música</option><option value="coding">💻 A programar</option></select>
+                                <label class="profile-field-label">Estado personalizado</label><input id="about-custom-status" maxlength="120" style="width:100%;padding:10px;background:#080d18;color:white;border:1px solid #334155;border-radius:8px;margin:5px 0 10px">
+                                <label class="profile-field-label">Ausente até</label><input id="about-vacation" type="date" style="width:100%;padding:10px;background:#080d18;color:white;border:1px solid #334155;border-radius:8px;margin:5px 0 10px">
+                                <button class="publish-button" type="button" onclick="guardarSobreMim()">Guardar</button>
+                                <button class="publish-button" type="button" style="background:#334155;color:white" onclick="document.getElementById('profile-about-editor').style.display='none'">Cancelar</button>
+                            </div>
                         </div>
 
                         <div class="profile-details">
@@ -18798,21 +18814,22 @@ def aeron_mobile_home():
 
                 </div>
 
-                <div class="section-heading" style="margin-top:22px">
-                    <h2 class="section-title">A minha garagem</h2>
-                    <p class="section-subtitle">Os automóveis que escolheste mostrar no teu perfil.</p>
-                </div>
-                <div id="profile-garage-list" class="profile-details" style="grid-template-columns:repeat(auto-fill,minmax(190px,1fr))">
-                    <div class="empty">A carregar garagem...</div>
-                </div>
-
                 <div class="section-heading">
                     <h2 class="section-title">As minhas publicações</h2>
                 </div>
+                <div id="my-posts"><div class="empty">A carregar publicações...</div></div>
 
-                <div id="my-posts">
-                    <div class="empty">A carregar publicações...</div>
+                <div class="section-heading" style="margin-top:22px">
+                    <h2 class="section-title">🚘 A minha garagem</h2>
+                    <p class="section-subtitle">Os automóveis que escolheste mostrar no teu perfil.</p>
                 </div>
+                <div id="profile-garage-list" class="profile-details" style="grid-template-columns:repeat(auto-fill,minmax(190px,1fr))"><div class="empty">A carregar garagem...</div></div>
+
+                <div class="section-heading" style="margin-top:22px">
+                    <h2 class="section-title">☆ Lista de desejos</h2>
+                    <p class="section-subtitle">Os automóveis que gostarias de ter.</p>
+                </div>
+                <div id="profile-wishlist-list" class="profile-details" style="grid-template-columns:repeat(auto-fill,minmax(190px,1fr))"><div class="empty">A carregar lista de desejos...</div></div>
 
             </section>
 
@@ -19400,6 +19417,8 @@ def aeron_mobile_home():
 
                     aplicarBanner(utilizador.banner);
                     carregarGaragemPerfil();
+                    carregarListaDesejosPerfil();
+                    carregarSobreMim();
 
                     return true;
 
@@ -20215,7 +20234,7 @@ def aeron_mobile_home():
                         const card = document.createElement("div");
                         card.style.cssText = "background:#080d18;border:1px solid #334155;border-radius:10px;padding:8px;overflow:hidden";
                         const preview = document.createElement("div");
-                        preview.style.cssText = "height:76px;border-radius:7px;background:#1e293b center/cover no-repeat;margin-bottom:8px";
+                        preview.style.cssText = "height:125px;border-radius:9px;background:#03060c center/contain no-repeat;margin-bottom:10px;border:1px solid #263449";
                         preview.style.backgroundImage = 'url("' + b.url + '")';
                         card.appendChild(preview);
                         const label = document.createElement("div");
@@ -20675,6 +20694,49 @@ def aeron_mobile_home():
                 } catch (e) { box.innerHTML = '<div class="empty">Não foi possível carregar a garagem.</div>'; }
             }
 
+            async function carregarListaDesejosPerfil() {
+                const box = document.getElementById("profile-wishlist-list");
+                if (!box) return;
+                try {
+                    const r = await fetch("/api/garage?collection=wishlist", {credentials:"same-origin"});
+                    const d = await r.json();
+                    if (!r.ok) throw new Error();
+                    box.innerHTML = "";
+                    if (!(d.items || []).length) { box.innerHTML = '<div class="empty">Ainda não adicionaste carros à tua lista de desejos.</div>'; return; }
+                    d.items.forEach(v => {
+                        const card=document.createElement("div"); card.className="post";
+                        if(v.photo_url){const im=document.createElement("img");im.src=v.photo_url;im.alt=(v.make||"")+" "+(v.model||"");im.style.cssText="width:100%;height:130px;object-fit:cover;border-radius:10px";card.appendChild(im)}
+                        const title=document.createElement("strong");title.textContent=(v.make||"")+" "+(v.model||"");
+                        const year=document.createElement("p");year.textContent=v.year||"Ano não indicado";year.style.color="#94a3b8";card.append(title,year);box.appendChild(card);
+                    });
+                } catch(e) { box.innerHTML='<div class="empty">Não foi possível carregar a lista de desejos.</div>'; }
+            }
+
+            async function carregarSobreMim() {
+                try {
+                    const r=await fetch("/api/aeron/profile/extra",{credentials:"same-origin"});
+                    const d=await r.json(); if(!r.ok||d.status!=="ok") throw new Error(d.error||"Erro");
+                    const p=d.profile||{};
+                    const map=[["about-profession","profession"],["about-birthday","birthday"],["about-interests","interests"],["about-website","website"],["about-status","activity_status"],["about-custom-status","custom_status"],["about-vacation","vacation_until"]];
+                    map.forEach(([id,key])=>{const el=document.getElementById(id);if(el)el.value=p[key]||""});
+                    const parts=[];
+                    if(p.profession)parts.push("Profissão: "+p.profession);
+                    if(p.birthday)parts.push("Aniversário: "+p.birthday.split("-").reverse().join("/"));
+                    if(p.interests)parts.push("Interesses: "+p.interests);
+                    if(p.website)parts.push("Website: "+p.website);
+                    if(p.activity_status)parts.push(({gaming:"🎮 A jogar",music:"🎵 A ouvir música",coding:"💻 A programar"}[p.activity_status]||p.activity_status));
+                    if(p.custom_status)parts.push(p.custom_status);
+                    if(p.vacation_until)parts.push("Ausente até "+p.vacation_until.split("-").reverse().join("/"));
+                    const box=document.getElementById("profile-about-display");
+                    if(box)box.textContent=parts.length?parts.join(" · "):"Ainda não adicionaste informações sobre ti.";
+                }catch(e){const box=document.getElementById("profile-about-display");if(box)box.textContent="Não foi possível carregar o Sobre Mim."}
+            }
+            function editarSobreMim(){const e=document.getElementById("profile-about-editor");if(e)e.style.display="block"}
+            async function guardarSobreMim(){
+                const payload={profession:document.getElementById("about-profession").value,birthday:document.getElementById("about-birthday").value,interests:document.getElementById("about-interests").value,website:document.getElementById("about-website").value,activity_status:document.getElementById("about-status").value,custom_status:document.getElementById("about-custom-status").value,vacation_until:document.getElementById("about-vacation").value};
+                try{const r=await fetch("/api/aeron/profile/extra",{method:"PUT",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});const d=await r.json();if(!r.ok||d.status!=="ok")throw new Error(d.error||"Não foi possível guardar.");document.getElementById("profile-about-editor").style.display="none";await carregarSobreMim();alert("Sobre Mim atualizado.")}catch(e){alert(e.message||"Erro ao guardar.")}
+            }
+
             // =============================================
             // PERFIS DE OUTROS UTILIZADORES E PUBLICAÇÕES
             // =============================================
@@ -20695,8 +20757,10 @@ def aeron_mobile_home():
                     const nome = document.createElement("h2"); nome.textContent = p.nome || p.username;
                     const username = document.createElement("p"); username.style.color = "#d4af37"; username.textContent = "@" + p.username + " · ID " + p.id;
                     const bio = document.createElement("p"); bio.style.cssText = "margin-top:12px;line-height:1.6;color:#cbd5e1"; bio.textContent = p.bio || "Sem biografia.";
+                    const about = document.createElement("p"); about.style.cssText = "margin-top:8px;line-height:1.6;color:#cbd5e1";
+                    about.textContent = [p.profession ? "Profissão: "+p.profession : "", p.interests ? "Interesses: "+p.interests : "", p.website ? "Website: "+p.website : ""].filter(Boolean).join(" · ") || "Este utilizador ainda não adicionou informações Sobre Mim.";
                     const stats = document.createElement("p"); stats.style.cssText = "margin-top:12px;color:#94a3b8"; stats.textContent = (p.seguidores || 0) + " seguidores · " + (p.seguindo || 0) + " a seguir";
-                    card.append(img,nome,username,bio,stats);
+                    card.append(img,nome,username,bio,about,stats);
                     if (Array.isArray(p.garage) && p.garage.length) {
                         const garageTitle = document.createElement("h3"); garageTitle.textContent = "Garagem"; garageTitle.style.marginTop = "18px"; card.appendChild(garageTitle);
                         const garageGrid = document.createElement("div"); garageGrid.style.cssText = "display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin-top:10px";
@@ -20717,7 +20781,9 @@ def aeron_mobile_home():
                         abrirPerfilPublico(p.id);
                     };
                     const msg = document.createElement("button"); msg.className = "publish-button"; msg.style.background = "#334155"; msg.style.color = "white"; msg.textContent = "Enviar mensagem"; msg.onclick = () => { abrirMensagens().then(() => abrirConversa({id:p.id,nome:p.nome,username:p.username,avatar:p.avatar})); };
-                    actions.append(follow,msg); card.appendChild(actions);
+                    const options=document.createElement("button");options.className="publish-button";options.style.background="#334155";options.style.color="white";options.textContent="⋮ Opções";
+                    options.onclick=async()=>{const choice=prompt("Escreve: SOBRE, BLOQUEAR ou DENUNCIAR");if(!choice)return;const c=choice.trim().toUpperCase();if(c==="SOBRE"){alert(about.textContent);return}if(c==="BLOQUEAR"){if(!confirm("Queres bloquear @"+p.username+"?"))return;const br=await fetch("/users/"+p.id+"/block",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({user_id:utilizador.id})});const bd=await br.json();if(!br.ok)alert(bd.error||"Não foi possível bloquear.");else{alert("Utilizador bloqueado.");mostrarFeed()}return}if(c==="DENUNCIAR"){const motivo=prompt("Indica o motivo da denúncia:");if(!motivo)return;const rr=await fetch("/users/"+p.id+"/report",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({user_id:utilizador.id,motivo})});const rd=await rr.json();alert(rd.error||"Denúncia enviada.");return}alert("Opção inválida.")};
+                    actions.append(follow,msg,options); card.appendChild(actions);
                     if (!p.pode_ver_publicacoes) {
                         postsBox.innerHTML = '<div class="empty">Esta conta é privada. Tens de aguardar que o teu pedido seja aceite.</div>';
                     } else {
@@ -23361,7 +23427,10 @@ def aeron_auto_hub():
 <nav class="tabs"><button class="active" data-tab="garage">🚘 A minha garagem</button><button data-tab="wishlist">☆ Lista de desejos</button><button data-tab="clubs">♧ Clubes</button><button data-tab="market">🛒 Marketplace</button><button data-tab="news">📰 Notícias</button></nav>
 <section id="panel-garage" class="panel active"><div class="grid"><div class="card"><h3>Adicionar à garagem</h3><form id="garage-form"><div class="formgrid"><label>Marca<input class="field" name="make" required maxlength="80"></label><label>Modelo<input class="field" name="model" required maxlength="100"></label><label>Ano<input class="field" name="year" type="number" min="1886" max="2100"></label><label>Versão<input class="field" name="version" maxlength="120"></label></div><label>Imagem (URL opcional)<input class="field" name="photo_url" type="url" placeholder="https://..."></label><label>Descrição<textarea class="field" name="description" rows="3"></textarea></label><button class="btn">Guardar carro</button></form></div><div class="card"><h3>A tua coleção</h3><p class="muted">Os carros que adicionares podem aparecer no teu perfil, conforme a tua opção de privacidade.</p><button class="btn" onclick="loadGarage()">Atualizar garagem</button></div></div><div id="garage-list" class="grid" style="margin-top:15px"></div></section>
 <section id="panel-wishlist" class="panel"><div class="card"><h3>Adicionar um carro desejado</h3><form id="wish-form"><div class="formgrid"><label>Marca<input class="field" name="make" required></label><label>Modelo<input class="field" name="model" required></label><label>Ano<input class="field" name="year" type="number" min="1886" max="2100"></label><label>Imagem (URL opcional)<input class="field" name="photo_url" type="url"></label></div><label>Notas<textarea class="field" name="description" rows="2"></textarea></label><button class="btn">Adicionar à lista</button></form></div><div id="wish-list" class="grid" style="margin-top:15px"></div></section>
-<section id="panel-clubs" class="panel"><div class="card"><h3>Clubes automóveis</h3><p class="muted">Entra nos clubes existentes e participa na comunidade.</p></div><div id="club-list" class="grid" style="margin-top:15px"></div></section>
+<section id="panel-clubs" class="panel">
+<div class="card"><div class="actions" style="justify-content:space-between;align-items:center"><div><h3>Clubes automóveis</h3><p class="muted">Comunidades por marca e estilo automóvel.</p></div><button class="btn" type="button" onclick="document.getElementById('create-club-form').style.display='block'">＋ Criar clube</button></div>
+<form id="create-club-form" style="display:none;margin-top:14px"><div class="formgrid"><label>Nome<input class="field" name="name" required minlength="3" maxlength="120"></label><label>Categoria / tema<input class="field" name="category" maxlength="60" placeholder="BMW, Honda, JDM..."></label></div><label>Descrição e regras<textarea class="field" name="description" rows="3" required minlength="10" maxlength="3000"></textarea></label><label>Visibilidade<select class="field" name="visibility"><option value="public">Público</option><option value="private">Privado</option></select></label><label>Imagem (URL opcional)<input class="field" name="image_url" type="url"></label><div class="actions"><button class="btn">Criar clube</button><button class="btn danger" type="button" onclick="document.getElementById('create-club-form').style.display='none'">Cancelar</button></div></form></div>
+<div id="club-list" class="grid" style="margin-top:15px"></div></section>
 <section id="panel-market" class="panel"><div class="grid"><div class="card"><h3>Publicar anúncio</h3><form id="market-form"><label>Categoria<select class="field" name="category"><option value="car">Automóvel</option><option value="parts">Peças</option><option value="wheels">Jantes e rodas</option><option value="accessories">Acessórios</option><option value="miniatures">Miniaturas</option><option value="equipment">Equipamentos</option></select></label><label>Título<input class="field" name="title" required maxlength="180"></label><div class="formgrid"><label>Marca<input class="field" name="brand"></label><label>Modelo<input class="field" name="model"></label><label>Ano<input class="field" name="year" type="number" min="1886" max="2100"></label><label>Preço (€)<input class="field" name="price" type="number" min="0" step="0.01" required></label></div><label>Estado<select class="field" name="condition"><option>Novo</option><option>Usado</option><option>Recondicionado</option></select></label><label>Localização<input class="field" name="location"></label><label>Imagem (URL)<input class="field" name="image_url" type="url"></label><label>Descrição<textarea class="field" name="description" rows="3" required></textarea></label><button class="btn">Publicar anúncio</button></form></div><div class="card"><h3>Pesquisar anúncios</h3><input class="field" id="market-search" placeholder="Palavra-chave"><div class="formgrid"><input class="field" id="market-brand" placeholder="Marca"><input class="field" id="market-model" placeholder="Modelo"><input class="field" id="market-year" type="number" placeholder="Ano"><input class="field" id="market-min-price" type="number" min="0" step="0.01" placeholder="Preço mínimo (€)"><input class="field" id="market-max-price" type="number" min="0" step="0.01" placeholder="Preço máximo (€)"></div><select class="field" id="market-category"><option value="">Todas as categorias</option><option value="car">Automóveis</option><option value="parts">Peças</option><option value="wheels">Jantes e rodas</option><option value="accessories">Acessórios</option><option value="miniatures">Miniaturas</option><option value="equipment">Equipamentos</option></select><button class="btn" onclick="loadMarket()">Pesquisar</button></div></div><div id="market-list" class="grid" style="margin-top:15px"></div></section>
 <section id="panel-news" class="panel"><div class="card"><h3>Notícias do mundo automóvel</h3><p class="muted">Feed de notícias públicas, com ligações para as fontes originais. A atualização depende da disponibilidade do feed externo.</p><div class="actions"><button class="btn" onclick="loadNews('all')">Todas</button><button class="btn" onclick="loadNews('combustion')">Motores a combustão</button><button class="btn" onclick="loadNews('sports')">Desportivos</button><button class="btn" onclick="loadNews('launches')">Novos lançamentos</button></div></div><div id="news-list" class="grid news" style="margin-top:15px"></div></section>
 </div><script>
@@ -23376,6 +23445,7 @@ async function deleteVehicle(id,collection){if(!confirm('Queres remover este ve�
 async function submitVehicle(form,collection){const data=Object.fromEntries(new FormData(form));data.collection=collection;if(!data.photo_url){try{const pic=await api('/api/auto/car-image?'+new URLSearchParams({make:data.make,model:data.model,year:data.year||''}));if(pic.items&&pic.items[0]){data.photo_url=pic.items[0].image_url;data.photo_source_url=pic.items[0].source_url}}catch(e){console.warn('Imagem automática indisponível',e)}}const d=await api('/api/garage',{method:'POST',body:JSON.stringify(data)});form.reset();collection==='owned'?loadGarage():loadWishlist()}
 document.getElementById('garage-form').addEventListener('submit',e=>{e.preventDefault();submitVehicle(e.target,'owned').catch(x=>alert(x.message))});document.getElementById('wish-form').addEventListener('submit',e=>{e.preventDefault();submitVehicle(e.target,'wishlist').catch(x=>alert(x.message))});
 async function loadClubs(){const d=await api('/api/auto/clubs');document.getElementById('club-list').innerHTML=d.items.map(c=>`<article class="card"><h3>${esc(c.name)}</h3><p class="muted">${esc(c.description)}</p><span class="tag">${c.member_count} membros</span><div class="actions" style="margin-top:12px"><button class="btn" onclick="joinClub('${esc(c.slug)}')">${c.joined?'Já és membro':'Entrar no clube'}</button><button class="btn" onclick="clubDetails('${esc(c.slug)}')">Ver clube</button></div></article>`).join('')||'<div class="empty">Ainda não existem clubes.</div>'}
+document.getElementById('create-club-form').addEventListener('submit',async e=>{e.preventDefault();try{const data=Object.fromEntries(new FormData(e.target));await api('/api/auto/clubs',{method:'POST',body:JSON.stringify(data)});e.target.reset();e.target.style.display='none';loadClubs()}catch(x){alert(x.message)}})
 async function joinClub(slug){await api('/api/auto/clubs/'+encodeURIComponent(slug)+'/join',{method:'POST',body:'{}'});loadClubs()}
 async function clubDetails(slug){const d=await api('/api/auto/clubs/'+encodeURIComponent(slug));const posts=d.posts||[];alert(d.club.name+'\n'+d.club.description+'\n\n'+posts.map(p=>'@'+p.username+': '+p.body).join('\n\n')+'\n\nA área de publicações completa está disponível através da API do clube.');}
 document.getElementById('market-form').addEventListener('submit',async e=>{e.preventDefault();try{const data=Object.fromEntries(new FormData(e.target));if(!data.image_url&&data.brand&&data.model){try{const pic=await api('/api/auto/car-image?'+new URLSearchParams({make:data.brand,model:data.model,year:data.year||''}));if(pic.items&&pic.items[0]){data.image_url=pic.items[0].image_url;data.image_source_url=pic.items[0].source_url}}catch(x){console.warn('Imagem automática indisponível',x)}}await api('/api/marketplace',{method:'POST',body:JSON.stringify(data)});e.target.reset();loadMarket()}catch(x){alert(x.message)}});
@@ -23771,10 +23841,10 @@ def aeron_api_auto_news():
     """Feed Google News RSS com links para as publicações originais; sem copiar artigos."""
     category = (request.args.get("category") or "all").lower()
     queries = {
-        "all": '(automóveis OR carros OR indústria automóvel) (lançamento OR novidades OR desportivo)',
-        "combustion": '(motor a gasolina OR motor diesel OR combustão OR V8 OR V12) automóvel -elétrico',
-        "sports": '(carro desportivo OR supercarro OR hypercar OR sports car)',
-        "launches": '(novo automóvel OR estreia automóvel OR lançamento carro OR novo modelo)',
+        "all": '(automóveis OR carros OR indústria automóvel) (lançamento OR novidades OR desportivo) -elétrico -eletrico -híbrido -hibrido -EV',
+        "combustion": '(motor a gasolina OR motor diesel OR combustão OR V8 OR V12) automóvel -elétrico -eletrico -híbrido -hibrido',
+        "sports": '(carro desportivo OR supercarro OR hypercar OR sports car) -elétrico -eletrico -híbrido -hibrido',
+        "launches": '(novo automóvel OR estreia automóvel OR lançamento carro OR novo modelo) -elétrico -eletrico -híbrido -hibrido',
     }
     if category not in queries:
         return _aeron_auto_json_error("Categoria de notícias inválida.")
