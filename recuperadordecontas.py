@@ -21467,29 +21467,34 @@ def aeron_mobile_home():
             function autorizarPedidoQR() { return responderPedidoQR("approve"); }
             function recusarPedidoQR() { return responderPedidoQR("reject"); }
 
-            document.getElementById("qr-image-input").addEventListener("change", async function() {
-                const file = this.files && this.files[0]; if (!file) return;
-                try {
-                    const bitmap = await createImageBitmap(file);
-                    let valor = "";
-                    if ("BarcodeDetector" in window) {
-                        const detector = new BarcodeDetector({formats:["qr_code"]});
-                        const codes = await detector.detect(bitmap);
-                        if (codes.length) valor = codes[0].rawValue || "";
-                    } else if (typeof window.jsQR === "function") {
-                        const canvas = document.getElementById("qr-canvas");
-                        const ctx = canvas.getContext("2d", {willReadFrequently:true});
-                        canvas.width = bitmap.width; canvas.height = bitmap.height;
-                        ctx.drawImage(bitmap,0,0);
-                        const frame = ctx.getImageData(0,0,canvas.width,canvas.height);
-                        const code = window.jsQR(frame.data,frame.width,frame.height,{inversionAttempts:"attemptBoth"});
-                        if (code) valor = code.data;
-                    }
-                    if (valor) mostrarResultadoQR(valor);
-                    else document.getElementById("qr-reader-result").textContent = "Não foi encontrado nenhum código QR nessa imagem.";
-                } catch (e) { document.getElementById("qr-reader-result").textContent = "Não foi possível ler esta imagem."; }
-                this.value = "";
-            });
+            // O site desktop remove a secção do leitor QR. Só registar o evento
+            // quando o campo existe, para não interromper o restante JavaScript.
+            const qrImageInput = document.getElementById("qr-image-input");
+            if (qrImageInput) {
+                qrImageInput.addEventListener("change", async function() {
+                    const file = this.files && this.files[0]; if (!file) return;
+                    try {
+                        const bitmap = await createImageBitmap(file);
+                        let valor = "";
+                        if ("BarcodeDetector" in window) {
+                            const detector = new BarcodeDetector({formats:["qr_code"]});
+                            const codes = await detector.detect(bitmap);
+                            if (codes.length) valor = codes[0].rawValue || "";
+                        } else if (typeof window.jsQR === "function") {
+                            const canvas = document.getElementById("qr-canvas");
+                            const ctx = canvas.getContext("2d", {willReadFrequently:true});
+                            canvas.width = bitmap.width; canvas.height = bitmap.height;
+                            ctx.drawImage(bitmap,0,0);
+                            const frame = ctx.getImageData(0,0,canvas.width,canvas.height);
+                            const code = window.jsQR(frame.data,frame.width,frame.height,{inversionAttempts:"attemptBoth"});
+                            if (code) valor = code.data;
+                        }
+                        if (valor) mostrarResultadoQR(valor);
+                        else document.getElementById("qr-reader-result").textContent = "Não foi encontrado nenhum código QR nessa imagem.";
+                    } catch (e) { document.getElementById("qr-reader-result").textContent = "Não foi possível ler esta imagem."; }
+                    this.value = "";
+                });
+            }
 
 
             // =============================================
