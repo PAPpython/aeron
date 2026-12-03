@@ -12453,14 +12453,18 @@ def listar_conversas(user_id):
             lida=False
         ).count()
 
+        ultima_apagada = MessageDeletedForEveryone.query.filter_by(message_id=msg.id).first() is not None
+        ultima_ocultada = MessageHidden.query.filter_by(message_id=msg.id, user_id=user_id).first() is not None
         ultima = {
-            "texto": msg.texto or "",
+            "texto": "ⓘ Esta mensagem foi apagada!" if ultima_apagada else ("Mensagem apagada para ti" if ultima_ocultada else (msg.texto or "")),
             "data": (
                 msg.data.strftime("%d/%m/%Y %H:%M:%S")
                 if msg.data else ""
             ),
             "minha": msg.from_user_id == user_id,
-            "lida": bool(msg.lida)
+            "lida": bool(msg.lida),
+            "tipo": getattr(msg, "tipo", "text") or "text",
+            "apagada": ultima_apagada or ultima_ocultada
         }
 
         dados_user = {
@@ -19050,9 +19054,9 @@ def aeron_mobile_home():
                 <div class="create-card">
 
                     <div style="display:flex;gap:7px;flex-wrap:wrap;margin-bottom:10px" class="composer-toolbar">
-                        <button type="button" class="publish-button" style="padding:8px 12px" onclick="aplicarFormatacaoPost('bold')"><strong>B</strong></button>
-                        <button type="button" class="publish-button" style="padding:8px 12px" onclick="aplicarFormatacaoPost('italic')"><em>I</em></button>
-                        <button type="button" class="publish-button" style="padding:8px 12px" onclick="aplicarFormatacaoPost('underline')"><u>U</u></button>
+                        <button type="button" class="publish-button" style="padding:8px 12px" onmousedown="event.preventDefault()" onclick="aplicarFormatacaoPost('bold')"><strong>B</strong></button>
+                        <button type="button" class="publish-button" style="padding:8px 12px" onmousedown="event.preventDefault()" onclick="aplicarFormatacaoPost('italic')"><em>I</em></button>
+                        <button type="button" class="publish-button" style="padding:8px 12px" onmousedown="event.preventDefault()" onclick="aplicarFormatacaoPost('underline')"><u>U</u></button>
                         <span style="color:#94a3b8;font-size:12px;align-self:center">Clica para formatar a palavra atual ou o texto escrito.</span>
                     </div>
                     <textarea id="post-text" maxlength="500" placeholder="O que gostarias de partilhar?" style="min-height:150px"></textarea>
@@ -19302,6 +19306,28 @@ def aeron_mobile_home():
             </section>
 
 
+            <style>
+                #messages-section .aeron-inbox-card{position:relative;display:flex;align-items:center;gap:13px;padding:15px 52px 15px 15px;margin:9px 0;border:1px solid #263b56;border-radius:17px;background:linear-gradient(135deg,#111d30,#0c1524);cursor:pointer;transition:transform .18s,border-color .18s;}
+                #messages-section .aeron-inbox-card:hover{transform:translateY(-2px);border-color:#d6b34f}
+                #messages-section .aeron-inbox-avatar{width:54px;height:54px;border-radius:50%;object-fit:cover;border:2px solid #d6b34f;flex:0 0 54px}
+                #messages-section .aeron-inbox-main{min-width:0;flex:1}
+                #messages-section .aeron-inbox-name{display:flex;gap:5px;align-items:baseline;flex-wrap:wrap;color:#f2d477;font-weight:800}
+                #messages-section .aeron-inbox-last{font-size:13px;color:#a6b3c5;margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+                #messages-section .aeron-inbox-last.unread{color:#39a9ff;font-weight:800}
+                #messages-section .aeron-inbox-meta{display:flex;justify-content:space-between;align-items:center;margin-top:5px;color:#74849a;font-size:11px}
+                #messages-section .aeron-inbox-dots{position:absolute;right:10px;top:10px;width:34px;height:34px;border:0;border-radius:50%;background:#22334b;color:#f3d16d;font-size:21px;cursor:pointer}
+                #messages-section .aeron-inbox-count{background:#1689e8;color:white;border-radius:20px;padding:2px 7px;font-weight:800}
+                .aeron-chat-composer{position:relative;padding:9px;border:1px solid #293d59;border-radius:30px;background:#101b2c}
+                .aeron-clip-wrap{position:relative;flex:0 0 auto}
+                .aeron-clip-button,.aeron-send-button{width:43px;height:43px;border:0;border-radius:50%;font-size:21px;cursor:pointer;background:#d8b64e;color:#101827;display:grid;place-items:center}
+                .aeron-send-button{font-size:19px;background:#1689e8;color:white}
+                .aeron-attach-menu{position:absolute;bottom:54px;left:0;z-index:30;width:235px;padding:8px;border:1px solid #344b69;border-radius:16px;background:#111e31;box-shadow:0 16px 38px #0009}
+                .aeron-attach-menu[hidden]{display:none}
+                .aeron-attach-menu label,.aeron-attach-menu button{display:flex;align-items:center;gap:11px;width:100%;padding:11px;border:0;border-radius:10px;background:transparent;color:#e8eef7;text-align:left;font:inherit;cursor:pointer}
+                .aeron-attach-menu label:hover,.aeron-attach-menu button:hover{background:#22344d}
+                .aeron-attach-menu label span{font-size:13px}
+                @media(max-width:600px){#messages-section .aeron-inbox-avatar{width:48px;height:48px;flex-basis:48px}.aeron-chat-composer{gap:6px!important;padding:6px}}
+            </style>
             <!-- MENSAGENS -->
             <section id="messages-section" class="panel">
                 <div class="section-heading">
@@ -19325,16 +19351,21 @@ def aeron_mobile_home():
                         </div>
                     </div>
                     <div id="chat-history" style="max-height:52vh;min-height:180px;overflow-y:auto;margin:15px 0;overscroll-behavior:contain"></div>
-                    <form id="chat-form" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-                        <input id="chat-input" maxlength="4000" placeholder="Escreve uma mensagem..." style="flex:1;min-width:120px;padding:12px;border-radius:9px;background:#080d18;color:white;border:1px solid #334155" required>
-                        <button class="publish-button" type="submit">Enviar</button>
+                    <form id="chat-form" class="aeron-chat-composer" style="display:flex;gap:9px;align-items:center;flex-wrap:nowrap">
+                        <div class="aeron-clip-wrap">
+                            <button id="chat-clip-button" class="aeron-clip-button" type="button" aria-label="Anexar ficheiro" title="Anexar ficheiro" onclick="alternarMenuAnexos()">📎</button>
+                            <div id="chat-attach-menu" class="aeron-attach-menu" hidden>
+                                <label>📷 <span>Fotografia</span><input id="chat-image-file" type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden onchange="enviarAnexoMensagem(this,'image',false)"></label>
+                                <label>🎬 <span>Vídeo</span><input id="chat-video-file" type="file" accept="video/mp4,video/webm,video/quicktime" hidden onchange="enviarAnexoMensagem(this,'video',false)"></label>
+                                <label>📄 <span>Documento</span><input id="chat-document-file" type="file" accept=".pdf,.doc,.docx,.txt,.odt,.rtf" hidden onchange="enviarAnexoMensagem(this,'document',false)"></label>
+                                <label>🎵 <span>Áudio</span><input id="chat-audio-file" type="file" accept="audio/*" hidden onchange="enviarAnexoMensagem(this,'audio',false)"></label>
+                                <label>1️⃣ <span>Foto de visualização única</span><input id="chat-once-file" type="file" accept="image/jpeg,image/png,image/webp" hidden onchange="enviarAnexoMensagem(this,'image',true)"></label>
+                                <button type="button" onclick="gravarAudioAeron()">🎙️ Gravar áudio</button>
+                            </div>
+                        </div>
+                        <input id="chat-input" maxlength="4000" placeholder="Mensagem..." style="flex:1;min-width:0;padding:13px 15px;border-radius:24px;background:#080d18;color:white;border:1px solid #334155" required>
+                        <button class="aeron-send-button" type="submit" aria-label="Enviar mensagem">➤</button>
                     </form>
-                    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:9px">
-                        <label class="publish-button" style="cursor:pointer">📷 Fotografia<input id="chat-image-file" type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden onchange="enviarAnexoMensagem(this,'image',false)"></label>
-                        <label class="publish-button" style="cursor:pointer">🎙️ Áudio<input id="chat-audio-file" type="file" accept="audio/*" hidden onchange="enviarAnexoMensagem(this,'audio',false)"></label>
-                        <label class="publish-button" style="cursor:pointer">👁️ Foto única<input id="chat-once-file" type="file" accept="image/jpeg,image/png,image/webp" hidden onchange="enviarAnexoMensagem(this,'image',true)"></label>
-                        <button id="chat-voice-record" class="publish-button" type="button" onclick="gravarAudioAeron()">🎙️ Gravar voz</button>
-                    </div>
                     <p style="color:#94a3b8;font-size:11px;margin:8px 0 0">As capturas de ecrã não podem ser impedidas de forma absoluta pelo site.</p>
                 </div>
             </section>
@@ -20971,45 +21002,36 @@ def aeron_mobile_home():
                     filtradas.forEach(c => {
                         const pessoa = c.user || c;
                         const card = document.createElement("div");
-                        card.className = "post";
-                        if (pessoa.banner) {
-                            const coverLink = document.createElement("a");
-                            coverLink.href = "/desktop/profile/" + encodeURIComponent(pessoa.id);
-                            coverLink.onclick = ev => ev.stopPropagation();
-                            const cover = document.createElement("img");
-                            cover.src = pessoa.banner;
-                            cover.alt = "Banner de " + (pessoa.username || "utilizador");
-                            cover.loading = "lazy";
-                            cover.style.cssText = "display:block;width:100%;height:86px;object-fit:cover;border-radius:10px;margin-bottom:10px";
-                            cover.onerror = function(){ this.style.display='none'; };
-                            coverLink.appendChild(cover);
-                            card.appendChild(coverLink);
-                        }
-                        const identity = document.createElement("div");
-                        identity.style.cssText = "display:flex;align-items:center;gap:10px";
+                        card.className = "aeron-inbox-card";
                         const avatarLink = document.createElement("a");
                         avatarLink.href = "/desktop/profile/" + encodeURIComponent(pessoa.id);
                         avatarLink.onclick = ev => ev.stopPropagation();
                         const avatar = document.createElement("img");
-                        avatar.className = "post-avatar";
-                        aplicarAvatar(avatar, pessoa.avatar);
+                        avatar.className = "aeron-inbox-avatar";
+                        aplicarAvatar(avatar, pessoa.avatar || pessoa.google_picture);
                         avatarLink.appendChild(avatar);
-                        const profileLink = document.createElement("a");
-                        profileLink.href = "/desktop/profile/" + encodeURIComponent(pessoa.id);
-                        profileLink.onclick = ev => ev.stopPropagation();
-                        profileLink.style.cssText = "color:#e7c96d;text-decoration:none";
-                        const title = document.createElement("strong");
-                        title.textContent = (pessoa.nome || pessoa.username || "Utilizador") + " (@" + (pessoa.username || "") + ") · Ver perfil";
-                        profileLink.appendChild(title);
-                        identity.append(avatarLink, profileLink);
-                        const preview = document.createElement("p");
-                        preview.style.cssText = "color:#94a3b8;font-size:12px;margin-top:8px;overflow-wrap:anywhere";
-                        preview.textContent = c.ultima_mensagem_texto || c.ultima_mensagem?.texto || "Sem mensagem";
-                        const meta = document.createElement("div"); meta.style.cssText="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:5px";
-                        const when = document.createElement("small"); when.style.color="#64748b"; when.textContent=(c.ultima_mensagem_data||"").split(" ").slice(-1)[0]||"";
+                        const main = document.createElement("div"); main.className = "aeron-inbox-main";
+                        const name = document.createElement("div"); name.className = "aeron-inbox-name";
+                        const fullName = [pessoa.nome, pessoa.apelido].filter(Boolean).join(" ") || pessoa.username || "Utilizador";
+                        const nameText = document.createElement("span"); nameText.textContent = fullName;
+                        const username = document.createElement("small"); username.style.cssText="color:#94a3b8;font-weight:500"; username.textContent="@"+(pessoa.username||"");
+                        name.append(nameText, username);
+                        const last = document.createElement("div"); last.className = "aeron-inbox-last" + (Number(c.unread_count)>0 ? " unread" : "");
+                        let lastText = c.ultima_mensagem_texto || c.ultima_mensagem?.texto || "Ainda não existem mensagens";
+                        if (c.ultima_mensagem?.tipo === "image") lastText = "📷 Fotografia";
+                        else if (c.ultima_mensagem?.tipo === "audio") lastText = "🎵 Áudio";
+                        else if (c.ultima_mensagem?.tipo === "video") lastText = "🎬 Vídeo";
+                        else if (c.ultima_mensagem?.tipo === "document") lastText = "📄 Documento";
+                        last.textContent = (c.ultima_mensagem?.minha ? "Tu: " : "") + lastText;
+                        const meta = document.createElement("div"); meta.className="aeron-inbox-meta";
+                        const when = document.createElement("span"); when.textContent=(c.ultima_mensagem_data||"").split(" ").slice(-1)[0]||"";
                         meta.appendChild(when);
-                        if (Number(c.unread_count)>0) { const unread=document.createElement("span"); unread.textContent=String(c.unread_count); unread.style.cssText="background:#b91c1c;color:white;border-radius:20px;min-width:22px;text-align:center;padding:3px 7px;font-size:11px"; meta.appendChild(unread); }
-                        card.appendChild(identity); card.appendChild(preview); card.appendChild(meta);
+                        if (Number(c.unread_count)>0) { const unread=document.createElement("span"); unread.className="aeron-inbox-count"; unread.textContent=String(c.unread_count); meta.appendChild(unread); }
+                        main.append(name,last,meta);
+                        card.append(avatarLink,main);
+                        const dots = document.createElement("button"); dots.type="button"; dots.className="aeron-inbox-dots"; dots.textContent="⋮"; dots.title="Opções da conversa";
+                        dots.onclick = ev => { ev.stopPropagation(); menuConversaPessoa(pessoa); };
+                        card.appendChild(dots);
                         if (tipo === "requests") {
                             const aceitar = document.createElement("button");
                             aceitar.className = "publish-button"; aceitar.style.marginTop = "10px"; aceitar.textContent = "Aceitar pedido";
@@ -21079,10 +21101,14 @@ def aeron_mobile_home():
                             const img = document.createElement("img"); img.src = "/messages/media/" + encodeURIComponent(m.id); img.alt = "Fotografia recebida"; img.loading = "lazy"; img.style.cssText = "display:block;max-width:100%;max-height:360px;border-radius:10px"; bubble.appendChild(img);
                         } else if (m.tipo === "audio" && m.media_url) {
                             const audio = document.createElement("audio"); audio.controls = true; audio.src = "/messages/media/" + encodeURIComponent(m.id); audio.style.maxWidth = "100%"; bubble.appendChild(audio);
+                        } else if (m.tipo === "video" && m.media_url) {
+                            const video=document.createElement("video"); video.controls=true; video.src="/messages/media/"+encodeURIComponent(m.id); video.style.cssText="display:block;max-width:100%;max-height:360px;border-radius:10px"; bubble.appendChild(video);
+                        } else if (m.tipo === "document" && m.media_url) {
+                            const doc=document.createElement("a"); doc.href="/messages/media/"+encodeURIComponent(m.id); doc.target="_blank"; doc.rel="noopener"; doc.textContent="📄 Abrir documento"; doc.style.color="#75bfff"; bubble.appendChild(doc);
                         } else if (m.view_once) {
                             const once = document.createElement("button"); once.className = "publish-button"; once.textContent = m.opened_at ? "👁️ Conteúdo já aberto" : "👁️ Abrir uma vez"; once.disabled = !!m.opened_at; once.onclick = () => abrirMediaUnica(m.id); bubble.appendChild(once);
                         }
-                        const text = document.createElement("div"); text.textContent = m.texto || (m.tipo === "image" ? "Fotografia" : m.tipo === "audio" ? "Mensagem de áudio" : ""); bubble.appendChild(text);
+                        const text = document.createElement("div"); text.textContent = m.texto || (m.tipo === "image" ? "Fotografia" : m.tipo === "audio" ? "Mensagem de áudio" : m.tipo === "video" ? "Vídeo" : m.tipo === "document" ? "Documento" : ""); bubble.appendChild(text);
                         const small = document.createElement("small"); small.style.cssText = "display:block;color:#94a3b8;margin-top:6px;font-size:10px"; small.textContent = (m.data || "") + (minha ? (m.lida ? " · Visto" + (m.read_at ? " às " + new Date(m.read_at).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}) : "") : m.delivered_at ? " · Entregue" : " · Enviada") : ""); bubble.appendChild(small);
                         if (m.reactions && m.reactions.length) { const rr=document.createElement("div"); rr.style.cssText="display:flex;gap:5px;margin-top:5px"; m.reactions.forEach(x=>{const b=document.createElement("span");b.textContent=x.emoji+" "+x.count;b.style.cssText="background:#0b1220;border-radius:12px;padding:3px 7px;font-size:12px";rr.appendChild(b)});bubble.appendChild(rr); }
                         const actions=document.createElement("div"); actions.style.cssText="display:flex;gap:5px;flex-wrap:wrap;margin-top:7px";
@@ -21116,7 +21142,23 @@ def aeron_mobile_home():
             });
 
 
-            async function menuConversaAeron() {
+            function menuConversaPessoa(pessoa) {
+                if (!pessoa || !pessoa.id) return;
+                conversaAtual = pessoa;
+                const escolha = prompt("Opções da conversa\n1 · 🚩 Denunciar\n2 · ⛔ Bloquear\n3 · 🗑️ Apagar conversa\nEscolhe 1, 2 ou 3:");
+                if (escolha === "1" || escolha === "2" || escolha === "3") menuConversaAeron(escolha);
+            }
+
+            function alternarMenuAnexos() {
+                const menu=document.getElementById("chat-attach-menu");
+                if(menu) menu.hidden=!menu.hidden;
+            }
+            document.addEventListener("click", function(ev){
+                const menu=document.getElementById("chat-attach-menu");
+                if(menu && !ev.target.closest(".aeron-clip-wrap")) menu.hidden=true;
+            });
+
+            async function menuConversaAeron(escolhaForcada) {
                 if (!conversaAtual) return;
                 const escolha = prompt("Opções da conversa:\\n1 — Denunciar utilizador\\n2 — Bloquear utilizador\\n3 — Apagar conversa\\nEscreve 1, 2 ou 3:");
                 if (escolha === "1") {
@@ -26461,7 +26503,7 @@ def aeron_upload_message():
     tipo = str(request.form.get("tipo") or "image").lower()
     view_once = str(request.form.get("view_once") or "0").lower() in ("1", "true", "yes")
     ficheiro = request.files.get("file")
-    if tipo not in ("image", "audio") or not ficheiro or not ficheiro.filename:
+    if tipo not in ("image", "audio", "video", "document") or not ficheiro or not ficheiro.filename:
         return jsonify(error="Anexo inválido."), 400
     destinatario = db.session.get(User, to_user_id)
     if not destinatario or user.id == to_user_id:
@@ -26471,8 +26513,10 @@ def aeron_upload_message():
     mime = (ficheiro.mimetype or "").lower().split(";", 1)[0].strip()
     extensao = os.path.splitext(ficheiro.filename)[1].lower()
     imagens = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/gif": ".gif"}
-    audios = {"audio/webm": ".webm", "audio/ogg": ".ogg", "audio/mpeg": ".mp3", "audio/mp4": ".m4a", "audio/wav": ".wav", "audio/x-wav": ".wav", "video/webm": ".webm"}
-    permitidos = imagens if tipo == "image" else audios
+    audios = {"audio/webm": ".webm", "audio/ogg": ".ogg", "audio/mpeg": ".mp3", "audio/mp4": ".m4a", "audio/wav": ".wav", "audio/x-wav": ".wav"}
+    videos = {"video/mp4": ".mp4", "video/webm": ".webm", "video/quicktime": ".mov"}
+    documentos = {"application/pdf": ".pdf", "application/msword": ".doc", "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx", "text/plain": ".txt", "application/vnd.oasis.opendocument.text": ".odt", "application/rtf": ".rtf", "text/rtf": ".rtf"}
+    permitidos = imagens if tipo == "image" else audios if tipo == "audio" else videos if tipo == "video" else documentos
     if mime not in permitidos:
         return jsonify(error="Formato de ficheiro não permitido."), 415
     if view_once and tipo != "image":
@@ -26492,7 +26536,7 @@ def aeron_upload_message():
     caminho = os.path.join(pasta, nome)
     try:
         ficheiro.save(caminho)
-        decisao_anexo = _aeron_moderar_anexo(user, caminho, tipo, mime, "anexo de mensagem privada")
+        decisao_anexo = _aeron_moderar_anexo(user, caminho, tipo, mime, "anexo de mensagem privada") if tipo in ("image", "audio") else None
         if decisao_anexo and not decisao_anexo.get("allowed", True):
             try: os.remove(caminho)
             except OSError: pass
