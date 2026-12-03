@@ -19240,6 +19240,14 @@ def aeron_mobile_home():
 
             <!-- PRIVACIDADE -->
 
+            <section id="blocked-section" class="panel" style="display:none">
+                <div class="section-heading">
+                    <h2 class="section-title">🚫 Utilizadores bloqueados</h2>
+                    <p class="section-subtitle">Gere as pessoas que bloqueaste na AERON.</p>
+                </div>
+                <div id="blocked-list"><div class="empty">A carregar utilizadores bloqueados...</div></div>
+            </section>
+
             <section id="privacy-section" class="panel">
 
                 <div class="section-heading">
@@ -19564,6 +19572,7 @@ def aeron_mobile_home():
                     "notifications-section",
                     "messages-section",
                     "friends-section",
+                    "blocked-section",
                     "aeron-ai-section",
                     "qr-reader-section",
                     "public-profile-section",
@@ -20964,8 +20973,10 @@ def aeron_mobile_home():
 
             async function abrirBloqueados() {
                 esconderPaineis();
-                document.getElementById("blocked-section").style.display = "block";
-                document.getElementById("menu").style.display = "none";
+                const blockedSection = document.getElementById("blocked-section");
+                if (!blockedSection) { alert("A área de utilizadores bloqueados não está disponível nesta página."); return; }
+                blockedSection.style.display = "block";
+                const menu = document.getElementById("menu"); if (menu) menu.style.display = "none";
                 atualizarNavegacao("");
                 const box = document.getElementById("blocked-list");
                 box.innerHTML = '<div class="empty">A carregar...</div>';
@@ -21887,18 +21898,20 @@ def aeron_mobile_home():
                 await carregarFeed();
             }
 
-            iniciar();
-
-            // Abre diretamente uma conversa quando o perfil pede /desktop/home?open_message=ID.
-            (async function abrirMensagemSolicitadaPeloPerfil(){
+            // Se vier de "Enviar mensagem", abre diretamente a área de mensagens.
+            // Evita executar em paralelo a inicialização normal do feed/perfil.
+            (async function iniciarPaginaDesktop(){
+                const params = new URLSearchParams(window.location.search);
+                const destinoId = Number(params.get("open_message") || 0);
+                if (!destinoId) {
+                    await iniciar();
+                    return;
+                }
                 try {
-                    const params = new URLSearchParams(window.location.search);
-                    const destinoId = Number(params.get("open_message") || 0);
-                    if (!destinoId) return;
-                    const valido = await carregarPerfil();
-                    if (!valido || !utilizador || !utilizador.id) return;
-                    // A navegação para a conversa não depende da visibilidade do perfil.
-                    // As regras de bloqueio continuam a ser aplicadas no envio da mensagem.
+                    if (!(await garantirUtilizadorAtual())) {
+                        window.location.replace("/desktop");
+                        return;
+                    }
                     await abrirMensagens();
                     await abrirConversa({id:destinoId,username:"Utilizador",nome:"Conversa",avatar:"default"});
                     params.delete("open_message");
@@ -21906,7 +21919,11 @@ def aeron_mobile_home():
                     history.replaceState({},"",window.location.pathname+(qs?"?"+qs:""));
                 } catch (e) {
                     console.error("AERON: não foi possível abrir a conversa pedida pelo perfil", e);
-                    alert(e.message || "Não foi possível abrir a conversa.");
+                    const box=document.getElementById("chat-history");
+                    if(box) box.textContent=e.message || "Não foi possível abrir a conversa.";
+                    // Mantém a pessoa na área de mensagens, em vez de a deixar no feed.
+                    const section=document.getElementById("messages-section");
+                    if(section) section.style.display="block";
                 }
             })();
 
@@ -24033,6 +24050,19 @@ def aeron_desktop_public_profile(user_id):
     created_label = target.created_at.strftime("%d/%m/%Y") if getattr(target, "created_at", None) else "Data não disponível"
     bio_text = (getattr(target,"bio",None) or "").strip()
     bio_html = f'<p style="margin:12px 0 0;color:#dbe5f3;white-space:pre-wrap">{escape(bio_text)}</p>' if bio_text else '<p style="margin:12px 0 0;color:#9eafc7">Ainda não existe uma biografia.</p>'
+    about_html = ""
+    if own_profile:
+        about_parts = []
+        if extra:
+            if extra.profession: about_parts.append("Profissão: " + str(extra.profession))
+            if extra.birthday: about_parts.append("Aniversário: " + extra.birthday.strftime("%d/%m/%Y"))
+            if extra.interests: about_parts.append("Interesses: " + str(extra.interests))
+            if extra.website: about_parts.append("Website: " + str(extra.website))
+            if extra.activity_status: about_parts.append({"gaming":"🎮 A jogar", "music":"🎵 A ouvir música", "coding":"💻 A programar"}.get(extra.activity_status, str(extra.activity_status)))
+            if extra.custom_status: about_parts.append(str(extra.custom_status))
+            if extra.vacation_until: about_parts.append("Ausente até " + extra.vacation_until.strftime("%d/%m/%Y"))
+        about_content = " · ".join(about_parts) if about_parts else "Ainda não adicionaste informações sobre ti."
+        about_html = f'<div class="section" style="padding:14px;background:#0b1728;border:1px solid #29415f;border-radius:12px"><h2 style="margin:0 0 8px;font-size:17px;color:#e7c96d">Sobre mim</h2><p style="margin:0;color:#dbe5f3;white-space:pre-wrap">{escape(about_content)}</p></div>'
 
     # Estatísticas e listas sociais só são públicas quando a conta é pública.
     target_is_public = bool(
@@ -24080,11 +24110,7 @@ def aeron_desktop_public_profile(user_id):
         )
 
     if own_profile:
-        menu_actions_html = (
-            '<details class="blocked-menu" ontoggle="if(this.open)loadBlockedUsers()">'
-            '<summary>🚫 Utilizadores bloqueados</summary>'
-            '<div id="blocked-users-list" class="blocked-users-list"><p class="muted">A carregar...</p></div></details>'
-        )
+        menu_actions_html = ""
     else:
         menu_actions_html = (
             f'<button type="button" onclick="aeronReportProfile()">🚩 Denunciar</button>'
@@ -24093,18 +24119,17 @@ def aeron_desktop_public_profile(user_id):
 
     template = r"""<!doctype html><html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Perfil AERON</title><style>
     *{box-sizing:border-box}body{margin:0;background:#080d18;color:#edf4ff;font-family:Arial;padding:22px}.wrap{max-width:900px;margin:auto}.topbar{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px}.back{display:inline-flex;padding:10px 14px;background:#d7b85f;color:#101827;border-radius:10px;text-decoration:none;font-weight:800}.profile{background:#101d30;padding:20px;border-radius:16px;margin-top:14px;border:1px solid #263d5b}.profile-head{display:flex;align-items:flex-start;gap:15px;position:relative;padding-right:52px}.identity{min-width:0}.avatar{width:82px;height:82px;border-radius:50%;object-fit:cover;flex-shrink:0}.menu{position:absolute;right:0;top:0}.menu summary{cursor:pointer;list-style:none;padding:9px 13px;border:1px solid #36547a;border-radius:10px;color:#e7c96d;font-size:22px;line-height:20px}.menu summary::-webkit-details-marker{display:none}.menu-pop{position:absolute;right:0;top:44px;z-index:30;width:220px;background:#0b1728;border:1px solid #36547a;border-radius:12px;padding:8px;box-shadow:0 12px 30px #0008}.menu-pop button,.menu-pop a{display:block;width:100%;text-align:left;background:none;border:0;color:#edf4ff;padding:10px;border-radius:8px;text-decoration:none;cursor:pointer;font-size:14px}.menu-pop button:hover,.menu-pop a:hover{background:#172a43}.more-info{padding:9px 10px;color:#e7c96d}.more-info summary{font-size:14px;border:0;padding:8px 0}.more-info p{color:#aabbd2;font-size:13px;margin:7px 0}.section{margin-top:22px}.section h2{font-size:20px}.vehicle-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}.muted{color:#9eafc7}.social-stats{display:flex;gap:18px;flex-wrap:wrap;margin-top:16px;padding:12px 0;border-top:1px solid #263d5b;border-bottom:1px solid #263d5b}.social-stats span{color:#aabbd2}.social-stats strong{color:#f3d77e;font-size:19px;margin-right:5px}.social-lists{display:flex;gap:12px;flex-wrap:wrap;margin-top:12px}.social-lists details,.blocked-menu{flex:1;min-width:190px;background:#0b1728;border:1px solid #29415f;border-radius:10px;padding:10px}.social-lists summary,.blocked-menu summary{cursor:pointer;color:#e7c96d;font-weight:700}.social-lists details div{margin-top:8px}.profile-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}.action-btn{display:inline-flex;align-items:center;justify-content:center;padding:11px 16px;border-radius:10px;text-decoration:none;font-weight:700;border:0;cursor:pointer}.action-btn.primary{background:#d7b85f;color:#101827}.action-btn.secondary{background:#263d5b;color:#edf4ff}.blocked-users-list{margin-top:10px}.blocked-person{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;border-top:1px solid #263d5b}.blocked-person a{color:#e7c96d;text-decoration:none}.blocked-person button{background:#263d5b;color:white;border:0;border-radius:8px;padding:7px 10px;cursor:pointer}.menu-pop{max-height:70vh;overflow:auto}@media(max-width:600px){body{padding:12px}.profile{padding:14px}.avatar{width:64px;height:64px}.profile-head{gap:10px;padding-right:46px}}
-    </style></head><body><main class="wrap"><div class="topbar"><a class="back" href="/desktop/home">← Voltar para AERON</a><span class="muted">AERON · Perfil</span></div>{{ banner_html|safe }}<section class="profile"><div class="profile-head"><img class="avatar" src="/avatar/{{ avatar }}" alt="Avatar"><div class="identity"><h1 style="margin:0 0 6px">{{ name }} {{ badge_html|safe }}</h1><p class="muted" style="margin:0 0 6px">@{{ username }} · ID: {{ target_id }}</p><small style="color:#e7c96d">{{ role_label }}</small>{{ profession_html|safe }}</div><details class="menu"><summary aria-label="Mais opções">⋯</summary><div class="menu-pop">{{ menu_actions_html|safe }}<details class="more-info"><summary>Mais informações</summary><p>Grupos: {{ group_count }}</p><p>Conta criada em: {{ created_label }}</p></details></div></details></div>{{ bio_html|safe }}{{ social_stats_html|safe }}{{ profile_actions_html|safe }}<div style="margin-top:12px">{{ links_html|safe }}</div></section><section class="section"><h2>Publicações</h2>{{ cards|safe }}</section><section class="section"><h2>🚘 A minha garagem</h2><p class="muted">Os automóveis que {{ owner_word }} mostrar no perfil.</p><div class="vehicle-grid">{{ garage_html|safe }}</div></section><section class="section"><h2>☆ Lista de desejos</h2><p class="muted">Os automóveis que {{ owner_word }} gostaria de ter.</p><div class="vehicle-grid">{{ wishlist_html|safe }}</div></section></main><script>
+    </style></head><body><main class="wrap"><div class="topbar"><a class="back" href="/desktop/home">← Voltar para AERON</a><span class="muted">AERON · Perfil</span></div>{{ banner_html|safe }}<section class="profile"><div class="profile-head"><img class="avatar" src="/avatar/{{ avatar }}" alt="Avatar"><div class="identity"><h1 style="margin:0 0 6px">{{ name }} {{ badge_html|safe }}</h1><p class="muted" style="margin:0 0 6px">@{{ username }} · ID: {{ target_id }}</p><small style="color:#e7c96d">{{ role_label }}</small>{{ profession_html|safe }}</div><details class="menu"><summary aria-label="Mais opções">⋯</summary><div class="menu-pop">{{ menu_actions_html|safe }}<details class="more-info"><summary>Mais informações</summary><p>Grupos: {{ group_count }}</p><p>Conta criada em: {{ created_label }}</p></details></div></details></div>{{ bio_html|safe }}{{ about_html|safe }}{{ social_stats_html|safe }}{{ profile_actions_html|safe }}<div style="margin-top:12px">{{ links_html|safe }}</div></section><section class="section"><h2>Publicações</h2>{{ cards|safe }}</section><section class="section"><h2>🚘 A minha garagem</h2><p class="muted">Os automóveis que {{ owner_word }} mostrar no perfil.</p><div class="vehicle-grid">{{ garage_html|safe }}</div></section><section class="section"><h2>☆ Lista de desejos</h2><p class="muted">Os automóveis que {{ owner_word }} gostaria de ter.</p><div class="vehicle-grid">{{ wishlist_html|safe }}</div></section></main><script>
 const AERON_VIEWER_ID={{ viewer_id|tojson }};
 const AERON_TARGET_ID={{ target_id|tojson }};
 const AERON_OWN_PROFILE={{ own_profile|tojson }};
 async function aeronToggleFollow(){const b=document.getElementById('profile-follow-btn');if(!b)return;const antes=b.textContent;b.disabled=true;try{const r=await fetch('/users/'+AERON_TARGET_ID+'/follow',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:AERON_VIEWER_ID})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível atualizar o seguimento.');if(d.pending){b.textContent='Pedido enviado · Cancelar';b.classList.remove('primary');b.classList.add('secondary')}else if(d.cancelled){b.textContent='Seguir';b.classList.remove('secondary');b.classList.add('primary')}else{b.textContent=d.following?'Deixar de seguir':'Seguir';b.classList.toggle('secondary',!!d.following);b.classList.toggle('primary',!d.following);const count=document.getElementById('profile-followers-count');if(count){const n=Number(count.textContent)||0;count.textContent=String(Math.max(0,n+(d.following?1:-1)))}}}catch(e){b.textContent=antes;alert(e.message)}finally{b.disabled=false}}
 async function aeronReportProfile(){const motivo=prompt('Motivo da denúncia:');if(!motivo)return;try{const r=await fetch('/users/'+AERON_TARGET_ID+'/report',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:AERON_VIEWER_ID,motivo})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível enviar a denúncia.');alert(d.message||d.msg||'Denúncia enviada.')}catch(e){alert(e.message)}}
 async function aeronBlockProfile(){if(!confirm('Queres bloquear este utilizador?'))return;try{const r=await fetch('/users/'+AERON_TARGET_ID+'/block',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:AERON_VIEWER_ID})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível bloquear.');alert('Utilizador bloqueado.');window.location.href='/desktop/home'}catch(e){alert(e.message)}}
-async function loadBlockedUsers(){const box=document.getElementById('blocked-users-list');if(!box)return;box.innerHTML='<p class="muted">A carregar...</p>';try{const r=await fetch('/mobile/messages/blocked',{credentials:'same-origin',cache:'no-store'});const d=await r.json();if(!r.ok)throw new Error(d.msg||d.error||'Não foi possível carregar a lista.');box.innerHTML='';(d.users||[]).forEach(p=>{const row=document.createElement('div');row.className='blocked-person';const a=document.createElement('a');a.href='/desktop/profile/'+p.id;a.textContent='@'+(p.username||p.nome||'utilizador');const b=document.createElement('button');b.textContent='Desbloquear';b.onclick=()=>aeronUnblockUser(p.id);row.append(a,b);box.appendChild(row)});if(!box.children.length)box.innerHTML='<p class="muted">Não tens utilizadores bloqueados.</p>'}catch(e){box.textContent=e.message}}
-async function aeronUnblockUser(id){if(!confirm('Queres desbloquear este utilizador?'))return;try{const r=await fetch('/mobile/messages/unblock/'+id,{method:'POST',credentials:'same-origin'});const d=await r.json();if(!r.ok)throw new Error(d.msg||d.error||'Não foi possível desbloquear.');loadBlockedUsers()}catch(e){alert(e.message)}}
+
 </script></body></html>"""
     owner_word = "escolheste" if own_profile else "escolheu"
-    return render_template_string(template, banner_html=banner_html, avatar=avatar, name=target.nome or target.username, username=target.username, target_id=target.id, viewer_id=viewer.id, own_profile=own_profile, bio_html=bio_html, social_stats_html=social_stats_html, profile_actions_html=profile_actions_html, menu_actions_html=menu_actions_html, cards="".join(cards) or "<p class='muted'>Ainda não existem publicações.</p>", badge_html=badge_html, role_label=role_label, profession_html=profession_html, links_html=links_html, group_count=group_count, created_label=created_label, garage_html=garage_html, wishlist_html=wishlist_html, owner_word=owner_word)
+    return render_template_string(template, banner_html=banner_html, avatar=avatar, name=target.nome or target.username, username=target.username, target_id=target.id, viewer_id=viewer.id, own_profile=own_profile, bio_html=bio_html, social_stats_html=social_stats_html, profile_actions_html=profile_actions_html, menu_actions_html=menu_actions_html, cards="".join(cards) or "<p class='muted'>Ainda não existem publicações.</p>", badge_html=badge_html, role_label=role_label, profession_html=profession_html, links_html=links_html, group_count=group_count, created_label=created_label, garage_html=garage_html, wishlist_html=wishlist_html, owner_word=owner_word, about_html=about_html)
 
 @app.route("/api/auto/upload-image", methods=["POST"])
 def aeron_auto_upload_image():
