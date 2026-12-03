@@ -49,9 +49,10 @@ BASE_DIR = os.path.abspath(os.path.dirname(__file__))
 
 # No Render, configura AERON_UPLOAD_FOLDER para a pasta de um Persistent Disk,
 # por exemplo: /var/data/uploads. Sem essa variável mantém o caminho antigo.
-UPLOAD_FOLDER = os.path.abspath(
-    os.environ.get("AERON_UPLOAD_FOLDER", os.path.join(BASE_DIR, "uploads"))
-)
+# Render usa filesystem efémero por omissão. Se existir Persistent Disk montado em
+# /var/data, este é o caminho predefinido; localmente continua a usar ./uploads.
+_upload_default = "/var/data/uploads" if os.environ.get("RENDER") else os.path.join(BASE_DIR, "uploads")
+UPLOAD_FOLDER = os.path.abspath(os.environ.get("AERON_UPLOAD_FOLDER", _upload_default))
 app.config["UPLOAD_FOLDER"] = UPLOAD_FOLDER
 
 # Criar as pastas de uploads necessárias.
@@ -141,6 +142,14 @@ def servir_avatar(filename):
         "filename": filename
     }), 404
     
+
+@app.errorhandler(500)
+def aeron_internal_server_error(error):
+    app.logger.exception("Erro interno em %s", request.path)
+    if request.path == "/login" or request.path.startswith("/api/") or request.is_json:
+        return jsonify(status="error", msg="Erro interno no servidor. Consulta os registos da aplicação para identificar a causa."), 500
+    return "Ocorreu um erro interno. Tenta novamente mais tarde.", 500
+
 # ================= CONFIG =================
 
 # Em produção, define SECRET_KEY nas variáveis de ambiente do servidor.
@@ -1405,7 +1414,18 @@ class Like(db.Model):
     post_id = db.Column(db.String, db.ForeignKey("posts.id", ondelete="CASCADE"))
     user_id = db.Column(db.Integer, db.ForeignKey("users.id"))
     # Compatibilidade: os gostos antigos passam a ser a reação 👍.
-    emoji = db.Column(db.String(16), nullable=False, default="👍")
+    emoji = db.Column(db.String(16), nullable=False, default="LIKE")
+
+
+class PostReaction(db.Model):
+    """Reações a publicações, separadas dos gostos simples."""
+    __tablename__ = "post_reactions"
+    id = db.Column(db.Integer, primary_key=True)
+    post_id = db.Column(db.String, db.ForeignKey("posts.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    emoji = db.Column(db.String(16), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    __table_args__ = (db.UniqueConstraint("post_id", "user_id", name="uq_post_reaction_user"),)
 
 
 class CommentLike(db.Model):
@@ -3191,12 +3211,14 @@ def listar_posts():
             "likes": _aeron_safe_count(Like, post_id=real_id),
 
             "comentarios": _aeron_safe_count(Comment, post_id=real_id),
+            "sponsored": bool(AeronSponsoredPost.query.filter_by(post_id=real_id).filter(AeronSponsoredPost.expires_at > datetime.utcnow()).first()) if "AeronSponsoredPost" in globals() else False,
 
             "autor": {
                 "id": autor.id,
                 "username": autor.username,
                 "nome": getattr(autor, "nome", None) or autor.username,
-                "avatar": autor.avatar
+                "avatar": autor.avatar,
+                "badges": _aeron_public_badges(autor)
             }
         })
 
@@ -3235,6 +3257,9 @@ def criar_post():
         return jsonify(status="error", error="Sessão inválida. Inicia sessão novamente."), 401
 
     autor_id = user.id
+    sponsored_requested = str(data.get("sponsored", "")).strip().lower() in ("1", "true", "yes", "on")
+    if sponsored_requested and int(getattr(user, "moedas", 0) or 0) < 2500:
+        return jsonify(status="error", error="Uma publicação patrocinada custa 2500 moedas. O teu saldo é insuficiente."), 403
 
     # ------------------------------------------
     # VALIDAR CONTA
@@ -3633,9 +3658,21 @@ def criar_post():
 
         
         # --------------------------------------
-        # RECOMPENSA E MISSÃO DA PUBLICAÇÃO
+        # PUBLICAÇÃO PATROCINADA (24 HORAS)
         # --------------------------------------
         agora = datetime.utcnow()
+        if sponsored_requested:
+            # Débito e registo ficam na mesma transação da publicação.
+            user.moedas = int(user.moedas or 0) - 2500
+            db.session.add(AeronSponsoredPost(post_id=post.id, user_id=user.id,
+                amount=2500, starts_at=agora, expires_at=agora + timedelta(hours=24)))
+            db.session.add(AeronCoinTransaction(user_id=user.id, admin_id=None,
+                amount=-2500, balance_after=user.moedas,
+                reason="Publicação patrocinada por 24 horas", source="sponsored_post"))
+
+        # --------------------------------------
+        # RECOMPENSA E MISSÃO DA PUBLICAÇÃO
+        # --------------------------------------
         hoje = agora.date()
 
         ultima_recompensa = user.ultima_recompensa_post
@@ -3702,6 +3739,7 @@ def criar_post():
         "formatacao": post.formatacao,
         "moedas": user.moedas,
         "recompensa_atribuida": recompensa_atribuida,
+        "sponsored": sponsored_requested,
         "autor": {
             "id": user.id,
             "username": user.username,
@@ -3808,60 +3846,88 @@ def apagar_post(post_id):
 
 @app.route("/posts/<post_id>/like", methods=["POST"])
 def like(post_id):
-    data = request.get_json(silent=True) or {}
+    """Alterna apenas o GOSTO. As reações são geridas em /reaction."""
+    user = mobile_user_atual()
+    if not user:
+        return jsonify(error="Inicia sessão para gostar desta publicação."), 401
+    post = db.session.get(Post, post_id)
+    if not post:
+        return jsonify(error="Publicação não encontrada."), 404
+    if existe_bloqueio(user.id, post.autor_id):
+        return jsonify(error="Não podes interagir com esta publicação."), 403
+    real_id = post.original_post_id or post.id
+    existente = Like.query.filter_by(post_id=real_id, user_id=user.id).first()
+    try:
+        if existente:
+            db.session.delete(existente)
+            liked = False
+        else:
+            db.session.add(Like(id=str(uuid.uuid4()), post_id=real_id, user_id=user.id, emoji="LIKE"))
+            liked = True
+            if int(post.autor_id) != user.id:
+                criar_notificacao(user_id=post.autor_id, tipo="like", origem_id=user.id,
+                    mensagem=f"{user.username} gostou da tua publicação.", post_id=real_id)
+        db.session.flush()
+        total = Like.query.filter_by(post_id=real_id).count()
+        db.session.commit()
+        return jsonify(status="ok", liked=liked, likes=total, post_id=real_id), 200
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Erro ao atualizar gosto da publicação %s", post_id)
+        return jsonify(error="Não foi possível atualizar o gosto."), 500
+
+
+@app.route("/posts/<post_id>/reaction", methods=["POST"])
+def aeron_post_reaction(post_id):
+    """Guarda uma reação independente do gosto simples; uma reação por pessoa/post."""
     user = mobile_user_atual()
     if not user:
         return jsonify(error="Inicia sessão para reagir."), 401
-    try:
-        user_id = int(data.get("user_id", user.id))
-    except (TypeError, ValueError):
-        return jsonify(error="user_id inválido"), 400
-    if user.id != user_id:
-        return jsonify(error="Não podes reagir em nome de outro utilizador."), 403
     post = db.session.get(Post, post_id)
     if not post:
-        return jsonify(error="Post não encontrado"), 404
-    if existe_bloqueio(user_id, post.autor_id):
-        return jsonify(error="Utilizador bloqueado"), 403
-    emoji = str(data.get("emoji") or "👍").strip()
+        return jsonify(error="Publicação não encontrada."), 404
+    if existe_bloqueio(user.id, post.autor_id):
+        return jsonify(error="Não podes interagir com esta publicação."), 403
+    data = request.get_json(silent=True) or {}
+    emoji = str(data.get("emoji") or "").strip()
     permitidos = {"👍", "❤️", "😂", "😮", "😢", "🙏", "🔥", "👏", "😍", "🎉"}
     if emoji not in permitidos:
-        return jsonify(error="Reação não permitida."), 400
+        return jsonify(error="Escolhe uma reação válida."), 400
     real_id = post.original_post_id or post.id
-    existente = Like.query.filter_by(post_id=real_id, user_id=user_id).first()
     try:
-        remover = bool(data.get("remove")) or (existente is not None and data.get("emoji") is None)
-        if remover:
-            if existente:
-                db.session.delete(existente)
-            Notification.query.filter_by(tipo="like", origem_id=user_id, post_id=real_id).delete(synchronize_session=False)
-            liked = False
-            minha_reacao = None
-        elif existente:
-            existente.emoji = emoji
-            liked = True
-            minha_reacao = emoji
+        row = PostReaction.query.filter_by(post_id=real_id, user_id=user.id).first()
+        if row:
+            row.emoji = emoji
         else:
-            db.session.add(Like(id=str(uuid.uuid4()), post_id=real_id, user_id=user_id, emoji=emoji))
-            if int(post.autor_id) != user_id:
-                criar_notificacao(user_id=post.autor_id, tipo="reaction", origem_id=user_id,
-                    mensagem=f"{user.username} reagiu {emoji} à tua publicação.", post_id=real_id)
-            liked = True
-            minha_reacao = emoji
+            row = PostReaction(post_id=real_id, user_id=user.id, emoji=emoji)
+            db.session.add(row)
         db.session.flush()
-        rows = Like.query.filter_by(post_id=real_id).all()
+        rows = PostReaction.query.filter_by(post_id=real_id).all()
         counts = {}
-        for row in rows:
-            e = getattr(row, "emoji", None) or "👍"
-            counts[e] = counts.get(e, 0) + 1
+        for item in rows:
+            counts[item.emoji] = counts.get(item.emoji, 0) + 1
         db.session.commit()
-        return jsonify({"liked": liked, "likes": len(rows), "post_id": real_id,
-                        "my_reaction": minha_reacao,
-                        "reactions": [{"emoji": e, "count": n} for e,n in sorted(counts.items())]}), 200
+        return jsonify(status="ok", my_reaction=emoji,
+                       reactions=[{"emoji": e, "count": n} for e, n in sorted(counts.items())]), 200
     except Exception:
         db.session.rollback()
-        app.logger.exception("Erro ao processar reação do post %s", post_id)
-        return jsonify(error="Não foi possível atualizar a reação"), 500
+        app.logger.exception("Erro ao guardar reação da publicação %s", post_id)
+        return jsonify(error="Não foi possível guardar a reação."), 500
+
+
+@app.route("/posts/<post_id>/reaction", methods=["DELETE"])
+def aeron_post_reaction_remove(post_id):
+    user = mobile_user_atual()
+    if not user:
+        return jsonify(error="Inicia sessão."), 401
+    post = db.session.get(Post, post_id)
+    if not post:
+        return jsonify(error="Publicação não encontrada."), 404
+    real_id = post.original_post_id or post.id
+    PostReaction.query.filter_by(post_id=real_id, user_id=user.id).delete(synchronize_session=False)
+    db.session.commit()
+    return jsonify(status="ok")
+
 
 @app.route("/posts/<post_id>/reactions", methods=["GET"])
 def listar_reacoes_publicacao(post_id):
@@ -3872,16 +3938,16 @@ def listar_reacoes_publicacao(post_id):
     if not post:
         return jsonify(error="Publicação não encontrada."), 404
     real_id = post.original_post_id or post.id
-    rows = Like.query.filter_by(post_id=real_id).all()
+    rows = PostReaction.query.filter_by(post_id=real_id).all()
     counts = {}
     mine = None
     for row in rows:
-        emoji = getattr(row, "emoji", None) or "👍"
-        counts[emoji] = counts.get(emoji, 0) + 1
+        counts[row.emoji] = counts.get(row.emoji, 0) + 1
         if row.user_id == user.id:
-            mine = emoji
+            mine = row.emoji
     return jsonify(total=len(rows), my_reaction=mine,
-                   reactions=[{"emoji":e,"count":n} for e,n in sorted(counts.items())]), 200
+                   reactions=[{"emoji": e, "count": n} for e, n in sorted(counts.items())]), 200
+
 
 # ================= COMPARTILHAR =================
 @app.route("/posts/<post_id>/share", methods=["POST"])
@@ -14174,6 +14240,8 @@ def mobile_register():
     password = data.get("password") or ""
     nascimento = (data.get("data_nascimento") or "").strip()
     captcha_answer = (data.get("captcha_answer") or "").strip()
+    promo_code_value = re.sub(r"\s+", "", str(data.get("promo_code") or "").upper())[:40]
+    promo_to_redeem = None
     captcha_expected = session.pop("aeron_register_captcha", None)
     captcha_created = session.pop("aeron_register_captcha_created", 0)
 
@@ -14187,6 +14255,21 @@ def mobile_register():
             status="error",
             msg="Captcha incorreto ou expirado. Atualiza o desafio e tenta novamente."
         ), 400
+
+    # -------------------------------------------------
+    # VALIDAR CÓDIGO PROMOCIONAL (opcional)
+    # -------------------------------------------------
+    if promo_code_value:
+        try:
+            promo_to_redeem = AeronPromoCode.query.filter_by(code=promo_code_value, active=True).with_for_update().first()
+            if (not promo_to_redeem or
+                (promo_to_redeem.expires_at and promo_to_redeem.expires_at <= datetime.utcnow()) or
+                promo_to_redeem.uses >= promo_to_redeem.max_uses):
+                return jsonify(status="error", msg="Código promocional inválido, expirado ou sem utilizações disponíveis."), 400
+        except Exception:
+            db.session.rollback()
+            app.logger.exception("Erro ao validar código promocional no registo")
+            return jsonify(status="error", msg="Não foi possível validar o código promocional."), 503
 
     # -------------------------------------------------
     # VALIDAR CAMPOS
@@ -14418,12 +14501,23 @@ def mobile_register():
             user.email_verificado = True
 
         db.session.add(user)
+        db.session.flush()
+        if promo_to_redeem:
+            # Revalidar limite e duplicação na mesma transação do registo.
+            promo_to_redeem.uses += 1
+            user.moedas = int(user.moedas or 0) + int(promo_to_redeem.coins)
+            db.session.add(AeronPromoRedemption(promo_id=promo_to_redeem.id, user_id=user.id))
+            db.session.add(AeronCoinTransaction(user_id=user.id, admin_id=None,
+                amount=int(promo_to_redeem.coins), balance_after=user.moedas,
+                reason="Código promocional de registo " + promo_to_redeem.code, source="promo_registration"))
         db.session.commit()
 
         return jsonify(
             status="ok",
-            msg="A tua conta AERON foi criada com sucesso!",
-            username=user.username
+            msg="A tua conta AERON foi criada com sucesso!" + (f" Recebeste {promo_to_redeem.coins} moedas." if promo_to_redeem else ""),
+            username=user.username,
+            promo_redeemed=bool(promo_to_redeem),
+            coins=int(user.moedas or 0)
         ), 201
 
     except IntegrityError:
@@ -14900,6 +14994,7 @@ def qr_login_authorize(token):
                         <strong>Antes de continuar</strong>
                         <p>É necessário ter pelo menos 18 anos e utilizar um endereço de email válido.</p>
                     </div>
+                    <div class="register-field"><label for="register-promo-code">Código promocional (opcional)</label><input type="text" id="register-promo-code" maxlength="40" autocomplete="off" placeholder="Introduz o teu código promocional"></div>
                     <div class="captcha-box">
                         <label for="register-captcha-answer" id="register-captcha-question">A carregar captcha...</label>
                         <input type="text" id="register-captcha-answer" inputmode="numeric" autocomplete="off" placeholder="Resposta do desafio" required>
@@ -15365,7 +15460,8 @@ def qr_login_authorize(token):
                                     email: email,
                                     password: password,
                                     data_nascimento: nascimento,
-                                    captcha_answer: captchaAnswer
+                                    captcha_answer: captchaAnswer,
+                                    promo_code: (document.getElementById("register-promo-code")?.value || "").trim()
                                 })
                             }
                         );
@@ -16680,6 +16776,7 @@ def aeron_mobile():
                             <input type="date" id="register-birth" required>
                             <p class="register-age-note">A criação de conta exige idade mínima de 18 anos.</p>
                         </div>
+                        <div class="register-field"><label for="register-promo-code">Código promocional (opcional)</label><input type="text" id="register-promo-code" maxlength="40" autocomplete="off" placeholder="Introduz o teu código promocional"></div>
                         <div class="register-captcha" style="background:#0b1220;border:1px solid #334155;border-radius:12px;padding:14px;margin:12px 0">
                             <label for="register-captcha-answer" id="register-captcha-question">A carregar captcha...</label>
                             <input type="text" id="register-captcha-answer" inputmode="numeric" autocomplete="off" placeholder="Resposta do captcha" required>
@@ -16757,7 +16854,7 @@ def aeron_mobile():
                     const response = await fetch("/mobile/register",{
                         method:"POST",credentials:"same-origin",
                         headers:{"Content-Type":"application/json"},
-                        body:JSON.stringify({username,email,password,data_nascimento:nascimento,captcha_answer:captchaAnswer})
+                        body:JSON.stringify({username,email,password,data_nascimento:nascimento,captcha_answer:captchaAnswer,promo_code:(document.getElementById("register-promo-code")?.value||"").trim()})
                     });
                     const data = await response.json();
                     if (!response.ok || data.status !== "ok") {
@@ -16802,11 +16899,14 @@ def aeron_mobile():
                         })
                     });
 
-                    const data = await response.json();
+                    const responseText = await response.text();
+                    let data = {};
+                    try { data = responseText ? JSON.parse(responseText) : {}; }
+                    catch (_) { throw new Error("O servidor devolveu uma resposta inválida (HTTP " + response.status + "). Verifica os registos do servidor."); }
 
                     if (!response.ok || data.status !== "ok") {
 
-                        message.textContent = data.msg || "Não foi possível iniciar sessão.";
+                        message.textContent = data.msg || data.error || "Não foi possível iniciar sessão.";
 
                         button.disabled = false;
                         button.textContent = "ENTRAR NA AERON";
@@ -16847,7 +16947,7 @@ def aeron_mobile():
 
                     console.error(error);
 
-                    message.textContent = "Erro de ligação ao servidor.";
+                    message.textContent = error && error.message ? error.message : "Erro de ligação ao servidor.";
 
                     button.disabled = false;
                     button.textContent = "ENTRAR NA AERON";
@@ -17239,6 +17339,34 @@ def mobile_notifications_read_all():
         return jsonify(status="error", msg="Não foi possível atualizar notificações."), 500
 
 
+@app.route("/api/aeron/liked-posts", methods=["GET"])
+def aeron_liked_posts():
+    user = mobile_user_atual()
+    if not user:
+        return jsonify(error="Inicia sessão para continuar."), 401
+    rows = Like.query.filter_by(user_id=user.id).order_by(Like.id.desc()).limit(200).all()
+    posts = []
+    seen = set()
+    for row in rows:
+        pid = row.post_id
+        if pid in seen: continue
+        seen.add(pid)
+        post = db.session.get(Post, pid)
+        if not post or existe_bloqueio(user.id, post.autor_id): continue
+        author = db.session.get(User, post.autor_id)
+        imgs = [x.caminho for x in _aeron_safe_rows(PostImage, post_id=post.id)]
+        posts.append({"id":post.id,"texto":post.texto,"data":post.data.strftime("%d/%m/%Y %H:%M") if post.data else "",
+                      "imagens":imgs,"autor":{"id":author.id,"username":author.username,"nome":author.nome or author.username,"avatar":mobile_url_avatar(author.avatar)} if author else {}})
+    return jsonify(status="ok", posts=posts)
+
+
+@app.route("/desktop/liked-posts", methods=["GET"])
+def aeron_liked_posts_page():
+    user = mobile_user_atual()
+    if not user: return redirect("/desktop")
+    return render_template_string(r"""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Publicações curtidas</title><style>body{margin:0;background:#080d18;color:#edf4ff;font:15px Arial;padding:22px}.wrap{max-width:900px;margin:auto}.post{background:#101d30;border:1px solid #2b405e;border-radius:15px;padding:16px;margin:14px 0}.muted{color:#9eafc7}a{color:#e7c96d}img{max-width:100%;max-height:420px;object-fit:contain;border-radius:12px;margin:8px 5px 0 0}</style><main class="wrap"><a href="/desktop/home">← Voltar à AERON</a><h1>♥ Publicações curtidas</h1><div id="posts" class="muted">A carregar...</div></main><script>async function load(){const box=document.getElementById('posts');try{const r=await fetch('/api/aeron/liked-posts',{credentials:'same-origin'});const d=await r.json();if(!r.ok)throw new Error(d.error||'Erro ao carregar');box.innerHTML='';(d.posts||[]).forEach(p=>{const el=document.createElement('article');el.className='post';const a=document.createElement('a');a.href='/desktop/profile/'+encodeURIComponent(p.autor.id);a.textContent=(p.autor.nome||p.autor.username)+' (@'+p.autor.username+')';el.appendChild(a);const date=document.createElement('div');date.className='muted';date.textContent=p.data||'';el.appendChild(date);const t=document.createElement('p');t.textContent=p.texto||'';el.appendChild(t);(p.imagens||[]).forEach(u=>{const im=document.createElement('img');im.src=u;im.alt='Imagem da publicação';el.appendChild(im)});box.appendChild(el)});if(!box.children.length)box.textContent='Ainda não gostaste de nenhuma publicação.'}catch(e){box.textContent=e.message}}load();</script></html>""")
+
+
 @app.route("/mobile/posts/<post_id>/likes", methods=["GET"])
 def mobile_post_likes(post_id):
     user = mobile_user_atual()
@@ -17260,13 +17388,9 @@ def mobile_post_likes(post_id):
                 "username": pessoa.username,
                 "nome": pessoa.nome or pessoa.username,
                 "avatar": mobile_url_avatar(pessoa.avatar),
-                "reaction": getattr(like_reg, "emoji", None) or "👍"
+                "reaction": "Gosto"
             })
-    counts = {}
-    for row in likes:
-        e = getattr(row, "emoji", None) or "👍"
-        counts[e] = counts.get(e, 0) + 1
-    return jsonify(users=resultado, total=len(likes), reactions=[{"emoji":e,"count":n} for e,n in sorted(counts.items())]), 200
+    return jsonify(users=resultado, total=len(likes)), 200
 
 
 @app.route("/mobile/follow-requests", methods=["GET"])
@@ -18989,6 +19113,7 @@ def aeron_mobile_home():
             <button onclick="abrirAmigos()">👥 Adicionar amigos</button>
             <button type="button" onclick="abrirBloqueados()">🚫 Utilizadores bloqueados</button>
             <button onclick="abrirCreditos()">⭐ Créditos</button>
+            <a href="/desktop/liked-posts" style="display:block;padding:13px 12px;color:#e2e8f0;text-decoration:none;font-size:13px">♥ Publicações curtidas</a>
             <a href="/desktop/switch-account" style="display:block;padding:13px 12px;color:#e2e8f0;text-decoration:none;font-size:13px">⇄ Trocar de conta</a>
             <button class="logout" onclick="terminarSessao()">↪ Terminar sessão</button>
             <details class="aeron-more-info-mobile"><summary>Mais informação</summary><a href="/desktop/terms">Termos e Condições</a><a href="/desktop/info">Site</a></details>
@@ -19077,6 +19202,20 @@ def aeron_mobile_home():
                         <span id="char-count">0</span>/500
                     </div>
 
+                    <div style="margin:14px 0;padding:13px;border:1px solid #3b4e6a;border-radius:12px;background:#0b1728">
+                        <label style="display:flex;align-items:center;gap:9px;color:#ffe08a;font-weight:800"><input id="post-sponsored" type="checkbox" style="width:auto;margin:0"> ⭐ Publicação patrocinada — 2500 moedas / 24 horas</label>
+                        <small style="display:block;color:#9eafc7;margin:7px 0 0 25px">A publicação fica destacada no feed durante 24 horas e atribui temporariamente o distintivo PATROCINADOR.</small>
+                    </div>
+                    <div style="margin:14px 0;padding:13px;border:1px solid #334b6b;border-radius:12px;background:#0b1728">
+                        <label style="display:flex;align-items:center;gap:9px;font-weight:800"><input id="post-create-poll-toggle" type="checkbox" style="width:auto;margin:0"> 📊 Adicionar votação</label>
+                        <div id="post-create-poll-fields" style="display:none;margin-top:10px">
+                            <input id="post-poll-question" maxlength="300" placeholder="Pergunta da votação" style="width:100%;margin:6px 0;padding:10px;background:#081322;color:white;border:1px solid #36547a;border-radius:8px">
+                            <input class="post-poll-option" maxlength="160" placeholder="Opção 1" style="width:100%;margin:6px 0;padding:10px;background:#081322;color:white;border:1px solid #36547a;border-radius:8px">
+                            <input class="post-poll-option" maxlength="160" placeholder="Opção 2" style="width:100%;margin:6px 0;padding:10px;background:#081322;color:white;border:1px solid #36547a;border-radius:8px">
+                            <input class="post-poll-option" maxlength="160" placeholder="Opção 3 (opcional)" style="width:100%;margin:6px 0;padding:10px;background:#081322;color:white;border:1px solid #36547a;border-radius:8px">
+                            <label style="display:flex;align-items:center;gap:8px;margin-top:8px"><input id="post-poll-allow-change" type="checkbox" style="width:auto;margin:0"> Permitir alterar o voto</label>
+                        </div>
+                    </div>
                     <div class="create-actions">
 
                         <label class="image-label" for="post-image">📷 Adicionar imagens</label>
@@ -19649,6 +19788,13 @@ def aeron_mobile_home():
 
             let utilizador = null;
             let publicacoes = [];
+            document.addEventListener("DOMContentLoaded", () => {
+                const toggle = document.getElementById("post-create-poll-toggle");
+                if (toggle) toggle.addEventListener("change", () => {
+                    const fields = document.getElementById("post-create-poll-fields");
+                    if (fields) fields.style.display = toggle.checked ? "block" : "none";
+                });
+            });
 
             // Heartbeat de presença: atividade real, com expiração no servidor.
             let aeronPresenceTimer = null;
@@ -19688,8 +19834,8 @@ def aeron_mobile_home():
                 }
 
                 valor = valor.replace(/^static\\/avatars\\//, "");
-                valor = valor.replace(/^static\//, "");
-                valor = valor.replace(/^avatars\//, "");
+                valor = valor.replace(/^static\\//, "");
+                valor = valor.replace(/^avatars\\//, "");
 
                 return "/avatar/" + encodeURIComponent(valor);
             }
@@ -20027,12 +20173,35 @@ def aeron_mobile_home():
                 }
             }
 
+            async function abrirEditorPublicacao(post) {
+                const overlay = document.createElement("div");
+                overlay.style.cssText = "position:fixed;inset:0;z-index:100000;background:#020617dd;display:flex;align-items:center;justify-content:center;padding:16px";
+                const panel = document.createElement("section");
+                panel.style.cssText = "width:min(620px,100%);background:#101d30;border:1px solid #d6b65b;border-radius:16px;padding:18px;color:#edf4ff;box-shadow:0 20px 70px #000b";
+                const title = document.createElement("h2"); title.textContent = "Editar publicação";
+                const note = document.createElement("p"); note.textContent = "Podes editar durante as primeiras 72 horas. As imagens existentes serão preservadas."; note.style.color="#9eafc7";
+                const area = document.createElement("textarea"); area.value = post.texto || ""; area.maxLength=10000; area.style.cssText="width:100%;min-height:180px;padding:12px;background:#080d18;color:#fff;border:1px solid #36547a;border-radius:10px;resize:vertical";
+                const actions = document.createElement("div"); actions.style.cssText="display:flex;gap:9px;justify-content:flex-end;margin-top:12px";
+                const cancel = document.createElement("button"); cancel.textContent="Cancelar"; cancel.className="publish-button"; cancel.style.background="#334155"; cancel.onclick=()=>overlay.remove();
+                const save = document.createElement("button"); save.textContent="Guardar alterações"; save.className="publish-button";
+                save.onclick=async()=>{save.disabled=true;try{const r=await fetch("/api/aeron/posts/"+encodeURIComponent(post.id)+"/edit",{method:"PATCH",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({texto:area.value})});const d=await r.json();if(!r.ok)throw new Error(d.error||d.msg||"Não foi possível editar.");overlay.remove();await carregarFeed();await carregarPerfil();}catch(e){alert(e.message)}finally{save.disabled=false}};
+                actions.append(cancel,save); panel.append(title,note,area,actions); overlay.appendChild(panel); overlay.addEventListener("click",e=>{if(e.target===overlay)overlay.remove()}); document.body.appendChild(overlay); area.focus();
+            }
+
             function criarCartaoPost(post, permitirApagar) {
 
                 const card = document.createElement("article");
 
                 card.className = "post";
                 card.dataset.postId = String(post.id || "");
+                if (post.sponsored) {
+                    card.style.border = "1px solid #d6ad42";
+                    card.style.background = "linear-gradient(145deg,#241d0d,#101d30 58%)";
+                    const sponsoredTag = document.createElement("div");
+                    sponsoredTag.textContent = "⭐ PUBLICAÇÃO PATROCINADA · DESTAQUE 24H";
+                    sponsoredTag.style.cssText = "display:inline-flex;margin-bottom:10px;padding:6px 9px;border-radius:7px;background:#60430b;color:#ffe08a;border:1px solid #d6ad42;font-size:10px;font-weight:900;letter-spacing:.5px";
+                    card.appendChild(sponsoredTag);
+                }
                 const perfilAutorId = autorIdPost(post);
                 if (perfilAutorId) {
                     card.style.cursor = "pointer";
@@ -20072,6 +20241,14 @@ def aeron_mobile_home():
                     autor.nome ||
                     autor.username ||
                     "Utilizador";
+                const badgeStyles = {admin:"background:#6b4b12;color:#ffe08a;border:1px solid #d6a83f",creator:"background:#482a72;color:#ead7ff;border:1px solid #a77be8",moderator:"background:#153e68;color:#c7e5ff;border:1px solid #4d9ce0",verified:"background:#123d68;color:#79c5ff;border:1px solid #2995ef",sponsor:"background:#60430b;color:#ffe08a;border:1px solid #e8b83f"};
+                (Array.isArray(autor.badges) ? autor.badges : []).forEach(badge => {
+                    const pill = document.createElement("span");
+                    pill.textContent = badge.label || "";
+                    pill.title = badge.kind === "verified" ? "Conta verificada" : badge.label;
+                    pill.style.cssText = "display:inline-flex;align-items:center;vertical-align:middle;margin-left:6px;padding:2px 6px;border-radius:6px;font-size:10px;font-weight:900;letter-spacing:.35px;" + (badgeStyles[badge.kind] || "background:#263449;color:#fff");
+                    nome.appendChild(pill);
+                });
                 if (perfilAutorId) {
                     nome.style.cursor = "pointer";
                     nome.style.textDecoration = "underline";
@@ -20128,29 +20305,18 @@ def aeron_mobile_home():
 
                 like.className = "like-button";
 
-                like.textContent = "♡ " + (Number(post.likes) || 0) + " Gostos";
-                like.title = "Gostar / reagir à publicação";
-
-                like.addEventListener("click", function() {
-                    const existing = card.querySelector(".aeron-post-reaction-picker");
-                    if (existing) { existing.remove(); return; }
-                    const picker = document.createElement("div");
-                    picker.className = "aeron-post-reaction-picker";
-                    picker.style.cssText = "display:flex;gap:7px;flex-wrap:wrap;padding:9px;margin:8px 0;background:#0b1728;border:1px solid #334b6b;border-radius:12px";
-                    const emojis = ["👍","❤️","😂","😮","😢","🙏","🔥","👏","😍","🎉"];
-                    async function enviar(emoji) {
-                        like.disabled = true;
-                        try {
-                            const response = await fetch("/posts/" + encodeURIComponent(post.id) + "/like", {method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({user_id:utilizador && utilizador.id ? utilizador.id : null,emoji:emoji || undefined,remove:!emoji})});
-                            const result = await response.json();
-                            if (!response.ok) throw new Error(result.msg || result.error || "Não foi possível atualizar a reação.");
-                            like.textContent = (result.reactions || []).map(x => x.emoji + " " + x.count).join("  ") + (result.liked ? " · A tua reação " + (result.my_reaction || "") : " · Reagir") + " · " + (Number(result.likes) || 0);
-                        } catch (error) { alert(error.message || "Erro de ligação ao servidor."); }
-                        finally { like.disabled = false; }
-                    }
-                    emojis.forEach(emoji => { const b=document.createElement("button"); b.type="button"; b.textContent=emoji; b.title="Reagir com "+emoji; b.style.cssText="border:0;border-radius:9px;padding:7px;background:#1e3049;font-size:20px;cursor:pointer"; b.onclick=()=>{picker.remove();enviar(emoji)}; picker.appendChild(b); });
-                    const remove=document.createElement("button"); remove.type="button"; remove.textContent="× Retirar"; remove.style.cssText="border:0;border-radius:9px;padding:7px;background:#263449;color:#fff;cursor:pointer"; remove.onclick=()=>{picker.remove();enviar("")}; picker.appendChild(remove);
-                    card.insertBefore(picker, stats);
+                like.textContent = "♡ " + (Number(post.likes) || 0) + " Gosto";
+                like.title = "Gostar desta publicação";
+                like.addEventListener("click", async function() {
+                    like.disabled = true;
+                    try {
+                        const response = await fetch("/posts/" + encodeURIComponent(post.id) + "/like", {method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:"{}"});
+                        const result = await response.json();
+                        if (!response.ok) throw new Error(result.msg || result.error || "Não foi possível atualizar o gosto.");
+                        like.textContent = (result.liked ? "♥ " : "♡ ") + (Number(result.likes) || 0) + " Gosto";
+                        like.dataset.liked = result.liked ? "1" : "0";
+                    } catch (error) { alert(error.message || "Erro de ligação ao servidor."); }
+                    finally { like.disabled = false; }
                 });
 
                 const comentarios = document.createElement("span");
@@ -20161,9 +20327,32 @@ def aeron_mobile_home():
                 stats.appendChild(like);
                 const reactionButton = document.createElement("button");
                 reactionButton.className = "like-button";
-                reactionButton.textContent = "☺ +";
-                reactionButton.title = "Adicionar reação";
-                reactionButton.onclick = () => like.click();
+                reactionButton.textContent = "☺ Reagir";
+                reactionButton.title = "Adicionar uma reação (independente do gosto)";
+                reactionButton.onclick = () => {
+                    const existing = card.querySelector(".aeron-post-reaction-picker");
+                    if (existing) { existing.remove(); return; }
+                    const picker = document.createElement("div");
+                    picker.className = "aeron-post-reaction-picker";
+                    picker.style.cssText = "display:flex;gap:7px;flex-wrap:wrap;padding:9px;margin:8px 0;background:#0b1728;border:1px solid #334b6b;border-radius:12px";
+                    ["👍","❤️","😂","😮","😢","🙏","🔥","👏","😍","🎉"].forEach(emoji => {
+                        const b = document.createElement("button"); b.type="button"; b.textContent=emoji;
+                        b.style.cssText="border:0;border-radius:9px;padding:7px;background:#1e3049;font-size:20px;cursor:pointer";
+                        b.onclick = async () => {
+                            b.disabled = true;
+                            try {
+                                const r = await fetch("/posts/" + encodeURIComponent(post.id) + "/reaction", {method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({emoji})});
+                                const d = await r.json(); if (!r.ok) throw new Error(d.error || "Não foi possível guardar a reação.");
+                                reactionButton.textContent = "☺ " + emoji;
+                                picker.remove();
+                            } catch(e) { alert(e.message); } finally { b.disabled=false; }
+                        };
+                        picker.appendChild(b);
+                    });
+                    const remove = document.createElement("button"); remove.type="button"; remove.textContent="×"; remove.title="Remover reação";
+                    remove.onclick=async()=>{try{const r=await fetch("/posts/"+encodeURIComponent(post.id)+"/reaction",{method:"DELETE",credentials:"same-origin"});if(!r.ok)throw new Error("Não foi possível remover a reação.");reactionButton.textContent="☺ Reagir";picker.remove()}catch(e){alert(e.message)}};
+                    picker.appendChild(remove); card.insertBefore(picker, stats);
+                };
                 stats.appendChild(reactionButton);
                 stats.appendChild(comentarios);
 
@@ -20185,6 +20374,12 @@ def aeron_mobile_home():
                     permitirApagar &&
                     utilizador && utilizador.id && String(autorIdPost(post)) === String(utilizador.id)
                 ) {
+
+                    const editar = document.createElement("button");
+                    editar.className = "like-button";
+                    editar.textContent = "✏️ Editar";
+                    editar.onclick = () => abrirEditorPublicacao(post);
+                    stats.appendChild(editar);
 
                     const apagar = document.createElement("button");
 
@@ -20474,6 +20669,12 @@ def aeron_mobile_home():
                     form.append("hashtags", "[]");
                     form.append("links", "[]");
                     form.append("mencoes", "[]");
+                    const sponsoredCheckbox = document.getElementById("post-sponsored");
+                    const isSponsored = !!(sponsoredCheckbox && sponsoredCheckbox.checked);
+                    if (isSponsored && !confirm("Promover esta publicação custa 2500 moedas e dura 24 horas. Confirmas?")) {
+                        button.disabled = false; button.textContent = "PUBLICAR"; return;
+                    }
+                    form.append("sponsored", isSponsored ? "1" : "0");
 
                     Array.from(postImage.files || []).forEach(file => form.append("imagem", file));
                     Array.from(postFiles.files || []).forEach(file => form.append("ficheiros", file));
@@ -20500,7 +20701,21 @@ def aeron_mobile_home():
                         return;
                     }
 
+                    let pollWarning = "";
+                    const pollToggle = document.getElementById("post-create-poll-toggle");
+                    if (pollToggle && pollToggle.checked) {
+                        const question = document.getElementById("post-poll-question").value.trim();
+                        const options = Array.from(document.querySelectorAll(".post-poll-option")).map(x => x.value.trim()).filter(Boolean);
+                        try {
+                            const pr = await fetch("/api/aeron/posts/" + encodeURIComponent(result.id) + "/poll", {method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({question,options,allow_change_vote:!!document.getElementById("post-poll-allow-change").checked})});
+                            const pd = await pr.json(); if (!pr.ok) throw new Error(pd.error || pd.msg || "Não foi possível criar a votação.");
+                        } catch (pollError) { pollWarning = " A publicação foi criada, mas a votação não foi guardada: " + pollError.message; }
+                    }
                     postText.value = "";
+                    const sponsoredCheckboxAfter = document.getElementById("post-sponsored"); if (sponsoredCheckboxAfter) sponsoredCheckboxAfter.checked = false;
+                    const pollToggleAfter = document.getElementById("post-create-poll-toggle"); if (pollToggleAfter) pollToggleAfter.checked = false;
+                    const pollFieldsAfter = document.getElementById("post-create-poll-fields"); if (pollFieldsAfter) pollFieldsAfter.style.display = "none";
+                    document.getElementById("post-poll-question").value = ""; document.querySelectorAll(".post-poll-option").forEach(x => x.value = "");
                     formatacaoPost = [];
                     document.getElementById("char-count").textContent = "0";
                     atualizarPrevisualizacaoFormatacao();
@@ -20508,10 +20723,7 @@ def aeron_mobile_home():
 
                     mensagem.style.color = "#4ade80";
 
-                    mensagem.textContent =
-                        result.recompensa_atribuida
-                        ? "Publicação criada! Recebeste 500 moedas."
-                        : "Publicação criada com sucesso!";
+                    mensagem.textContent = (result.sponsored ? "Publicação patrocinada criada! Foram descontadas 2500 moedas e o destaque dura 24 horas." : (result.recompensa_atribuida ? "Publicação criada! Recebeste 500 moedas." : "Publicação criada com sucesso!")) + pollWarning;
 
                     await carregarPerfil();
                     await carregarFeed();
@@ -21745,7 +21957,7 @@ def aeron_mobile_home():
                 let parsed;
                 try { parsed = new URL(qrLastValue, window.location.origin); }
                 catch (_) { result.textContent = "Código QR inválido."; return; }
-                const match = parsed.pathname.match(/^\/qr-login\/authorize\/([A-Za-z0-9._~-]+)\/?$/);
+                const match = parsed.pathname.match(/^\\/qr-login\\/authorize\\/([A-Za-z0-9._~-]+)\\/?$/);
                 if (!match || parsed.hostname !== window.location.hostname) {
                     result.textContent = "Este código QR não pertence a um pedido de acesso AERON.";
                     return;
@@ -24101,6 +24313,39 @@ def _aeron_is_admin(user):
     # Compatibilidade com o primeiro administrador legado e com a role admin.
     return bool(user and (getattr(user, "role", None) == "admin" or user.id == 1))
 
+def _aeron_public_badges(user):
+    """Devolve cargos reais da conta para apresentar no feed e no perfil."""
+    if not user:
+        return []
+    role = str(getattr(user, "role", "user") or "user").strip().lower()
+    extra = None
+    try:
+        extra = UserProfileExtra.query.filter_by(user_id=user.id).first()
+    except Exception:
+        db.session.rollback()
+    public_role = str(getattr(extra, "public_role", "") or "").strip().lower()
+    badges = []
+    if role in ("admin", "administrator") or user.id == 1:
+        badges.append({"label": "ADMIN", "kind": "admin"})
+    elif role in ("creator", "criador") or "criador" in public_role or "creator" in public_role:
+        badges.append({"label": "CRIADOR", "kind": "creator"})
+    elif role in ("moderator", "moderador"):
+        badges.append({"label": "MOD", "kind": "moderator"})
+    try:
+        sponsor_model = globals().get("AeronSponsoredPost")
+        if sponsor_model and sponsor_model.query.filter_by(user_id=user.id).filter(sponsor_model.expires_at > datetime.utcnow()).first():
+            badges.append({"label": "PATROCINADOR", "kind": "sponsor"})
+    except Exception:
+        db.session.rollback()
+    try:
+        badge_model = globals().get("AeronVerifiedBadge")
+        if badge_model and badge_model.query.filter_by(user_id=user.id).first():
+            badges.append({"label": "✓", "kind": "verified"})
+    except Exception:
+        db.session.rollback()
+    return badges
+
+
 def _aeron_ticket_access(ticket_id, user):
     ticket = db.session.get(Ticket, ticket_id)
     if not ticket:
@@ -24388,7 +24633,9 @@ def aeron_desktop_public_profile(user_id):
     try: links=json.loads(extra.external_links_json or "[]")[:3] if extra else []
     except Exception: links=[]
     links_html="".join(f'<a href="{escape(x.get("url",""))}" target="_blank" rel="noopener noreferrer" style="display:inline-flex;gap:7px;margin:5px;padding:9px 12px;border:1px solid #36547a;border-radius:9px;color:#e7c96d;text-decoration:none">{("📸" if "instagram" in x.get("url","").lower() else "▶️" if "youtube" in x.get("url","").lower() else "🔗")} {escape(x.get("label","Link"))}</a>' for x in links if isinstance(x,dict) and x.get("url"))
-    badge_html='<img src="https://img.icons8.com/?size=100&id=p9jKUHLk5ejE&format=png&color=000000" alt="Verificado" title="Conta verificada" style="width:19px;height:19px;vertical-align:middle;object-fit:contain" />' if verified else ''
+    role_badges = _aeron_public_badges(target)
+    badge_palette = {"admin": ("ADMIN", "background:#6b4b12;color:#ffe08a;border:1px solid #d6a83f"), "creator": ("CRIADOR", "background:#482a72;color:#ead7ff;border:1px solid #a77be8"), "moderator": ("MOD", "background:#153e68;color:#c7e5ff;border:1px solid #4d9ce0"), "verified": ("✓", "background:#123d68;color:#79c5ff;border:1px solid #2995ef"), "sponsor": ("PATROCINADOR", "background:#60430b;color:#ffe08a;border:1px solid #e8b83f")}
+    badge_html = "".join(f'<span title="{escape(item["label"])}" style="display:inline-flex;align-items:center;vertical-align:middle;margin-left:5px;padding:3px 7px;border-radius:6px;font-size:10px;font-weight:900;letter-spacing:.35px;{badge_palette.get(item["kind"], ("", "background:#263449;color:#fff"))[1]}">{escape(item["label"])}</span>' for item in role_badges)
     profession_html=f'<p style="color:#e7c96d;margin:5px 0">{escape(extra.professional_category or "Conta profissional")}</p><p style="margin:4px 0">{escape(extra.profession or "")}</p>' if extra and extra.professional_account else ''
     group_count = 0
     try:
@@ -25087,7 +25334,7 @@ def aeron_privacy_and_branding_injection(response):
             response.set_data(html)
             response.headers["Content-Length"] = str(len(response.get_data()))
         # Opção de troca de conta dentro do menu dos três pontos no Desktop.
-        if request.path == "/desktop/home" and 'aeron-switch-account-menu' not in html:
+        if request.path == "/desktop/home" and 'href="/desktop/switch-account"' not in html:
             menu_marker = '<div class="menu" id="menu">'
             menu_link = '<a id="aeron-switch-account-menu" href="/desktop/switch-account" style="display:block;padding:12px 14px;color:#e7c96d;text-decoration:none;font-weight:800">⇄ Trocar de conta</a>'
             logout_marker = '<button class="logout" onclick="terminarSessao()">'
@@ -25193,6 +25440,17 @@ class AeronAppRelease(db.Model):
     mandatory = db.Column(db.Boolean, nullable=False, default=False)
     active = db.Column(db.Boolean, nullable=False, default=True)
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+class AeronSponsoredPost(db.Model):
+    __tablename__ = "aeron_sponsored_posts"
+    id = db.Column(db.Integer, primary_key=True)
+    post_id = db.Column(db.String, db.ForeignKey("posts.id", ondelete="CASCADE"), nullable=False, unique=True, index=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    amount = db.Column(db.Integer, nullable=False, default=2500)
+    starts_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    expires_at = db.Column(db.DateTime, nullable=False, index=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
 
 class AeronPostEditAudit(db.Model):
     __tablename__ = "aeron_post_edit_audit"
@@ -26923,7 +27181,7 @@ def _aeron_migrate_message_columns():
             "tipo": "VARCHAR(20) NOT NULL DEFAULT 'text'", "media_url": "VARCHAR(500) NULL",
             "view_once": "BOOLEAN NOT NULL DEFAULT FALSE", "opened_at": "TIMESTAMP NULL"
         },
-        "likes": {"emoji": "VARCHAR(16) NOT NULL DEFAULT '👍'"},
+        "likes": {"emoji": "VARCHAR(16) NOT NULL DEFAULT 'LIKE'"},
         "message_reports": {"context": "TEXT NULL"}
     }
     inspector = inspect(db.engine)
@@ -26935,6 +27193,8 @@ def _aeron_migrate_message_columns():
             for coluna, definicao in colunas.items():
                 if coluna not in existentes:
                     conn.execute(text(f'ALTER TABLE "{tabela}" ADD COLUMN "{coluna}" {definicao}'))
+        if "likes" in tabelas and "emoji" in {c["name"] for c in inspect(db.engine).get_columns("likes")}:
+            conn.execute(text("UPDATE likes SET emoji = 'LIKE' WHERE emoji IS NULL OR emoji = '' OR emoji = '👍'"))
 
 # Executar migração aditiva depois de a função estar definida (também em WSGI/Render).
 try:
