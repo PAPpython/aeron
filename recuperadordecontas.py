@@ -19671,9 +19671,9 @@ def aeron_mobile_home():
                     return valor;
                 }
 
-                valor = valor.replace(/^static\\/avatars\\//, "");
-                valor = valor.replace(/^static\\//, "");
-                valor = valor.replace(/^avatars\\//, "");
+                valor = valor.replace(/^static\/avatars\//, "");
+                valor = valor.replace(/^static\//, "");
+                valor = valor.replace(/^avatars\//, "");
 
                 return "/avatar/" + encodeURIComponent(valor);
             }
@@ -21755,7 +21755,7 @@ def aeron_mobile_home():
                 let parsed;
                 try { parsed = new URL(qrLastValue, window.location.origin); }
                 catch (_) { result.textContent = "Código QR inválido."; return; }
-                const match = parsed.pathname.match(/^\\/qr-login\\/authorize\\/([A-Za-z0-9._~-]+)\\/?$/);
+                const match = parsed.pathname.match(/^\/qr-login\/authorize\/([A-Za-z0-9._~-]+)\/?$/);
                 if (!match || parsed.hostname !== window.location.hostname) {
                     result.textContent = "Este código QR não pertence a um pedido de acesso AERON.";
                     return;
@@ -22267,7 +22267,6 @@ def aeron_mobile_home():
     </html>
     """
 
-    html_home = html_home.replace("</body>", '\n    <script>\n    // Fallback independente: mantém o perfil preenchido mesmo se outro módulo da página falhar.\n    (function(){\n      async function aeronPerfilFallback(){\n        try{\n          const r=await fetch(\'/mobile/me\',{credentials:\'same-origin\',cache:\'no-store\'});\n          if(!r.ok) return;\n          const d=await r.json(); if(!d || d.status!==\'ok\') return;\n          const nome=d.nome || d.username || \'Utilizador\';\n          const set=(id,v)=>{const e=document.getElementById(id);if(e)e.textContent=v;};\n          set(\'profile-name\',nome);set(\'profile-username\',\'@\'+(d.username||\'\'));\n          set(\'profile-id\',d.id);set(\'profile-first-name\',nome);set(\'profile-identifier\',d.username||\'\');\n          set(\'profile-coins\',\'🪙 \'+(Number(d.moedas)||0));set(\'welcome-name\',nome);\n          set(\'welcome-user\',\'@\'+(d.username||\'\'));set(\'welcome-coins\',\'🪙 \'+(Number(d.moedas)||0)+\' moedas\');\n          function avatar(el,value){\n            if(!el)return;let u=String(value||\'\').trim();\n            if(!u)u=\'/static/avatars/default.png\';\n            else if(!/^https?:\\/\\//i.test(u)&&!u.startsWith(\'/\'))u=\'/avatar/\'+encodeURIComponent(u.replace(/^static\\/avatars\\//,\'\').replace(/^avatars\\//,\'\'));\n            el.onerror=function(){this.onerror=null;this.src=\'/static/avatars/default.png\';};\n            el.src=u+(u.includes(\'?\')?\'&\':\'?\')+\'v=\'+Date.now();\n          }\n          avatar(document.getElementById(\'profile-avatar\'),d.avatar);\n          avatar(document.getElementById(\'welcome-avatar\'),d.avatar);\n          const cover=document.getElementById(\'profile-cover\');\n          if(cover&&d.banner){\n            let b=String(d.banner).trim();\n            if(!/^https?:\\/\\//i.test(b)&&!b.startsWith(\'/\'))b=\'/banner/\'+encodeURIComponent(b.replace(/^static\\/banners\\//,\'\').replace(/^banners\\//,\'\'));\n            cover.style.backgroundImage=\'url("\'+b.replace(/"/g,\'\')+\'?v=\'+Date.now()+\'")\';\n          }\n          set(\'profile-bio\',d.bio||\'Ainda não existe uma biografia.\');\n        }catch(e){console.error(\'AERON: falha no carregamento de perfil (fallback)\',e);}\n      }\n      if(document.readyState===\'loading\')document.addEventListener(\'DOMContentLoaded\',aeronPerfilFallback);else aeronPerfilFallback();\n    })();\n    </script>\n' + "</body>", 1)
     pagina_home = render_template_string(html_home)
 
     if _aeron_admin_flag := (getattr(user, "role", None) == "admin" or user.id == 1):
