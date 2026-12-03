@@ -11,7 +11,7 @@ from flask import (
     redirect,
 )
 
-from sqlalchemy import func, or_
+from sqlalchemy import func, or_, and_
 from flask_sqlalchemy import SQLAlchemy
 from flask_cors import CORS
 
@@ -4557,15 +4557,28 @@ def unblock_user(user_id):
 #================= EDITAR POST =================
 @app.route("/posts/<post_id>", methods=["PUT"])
 def editar_post(post_id):
-    data = request.get_json(force=True)
-
-    post = Post.query.get(post_id)
-    if not post or post.autor_id != data["user_id"]:
-        return jsonify(error="Sem permissão"), 403
-
-    post.texto = data.get("texto", post.texto)
-    post.imagem = data.get("imagem", post.imagem)
-
+    # A identidade é sempre obtida da sessão no servidor; nunca confiar em user_id do JSON.
+    user = _aeron_current_user()
+    if not user:
+        return jsonify(error="Inicia sessão para continuar."), 401
+    post = db.session.get(Post, post_id)
+    if not post:
+        return jsonify(error="Publicação não encontrada."), 404
+    is_admin = _aeron_is_admin(user)
+    if post.autor_id != user.id and not is_admin:
+        return jsonify(error="Sem permissão."), 403
+    if post.autor_id == user.id and not is_admin:
+        published_at = getattr(post, "data", None) or datetime.utcnow()
+        if published_at < datetime.utcnow() - timedelta(hours=72):
+            return jsonify(error="O prazo de edição terminou. Só podes editar uma publicação durante as primeiras 72 horas."), 403
+    data = request.get_json(silent=True) or {}
+    if "texto" in data:
+        texto = str(data.get("texto") or "")
+        if len(texto) > 10000:
+            return jsonify(error="O texto excede o limite permitido."), 400
+        post.texto = texto
+    if "imagem" in data:
+        post.imagem = data.get("imagem")
     db.session.commit()
     return jsonify(status="ok")
 
@@ -19380,10 +19393,15 @@ def aeron_mobile_home():
             <!-- ADICIONAR AMIGOS -->
             <section id="friends-section" class="panel">
                 <div class="section-heading">
-                    <h2 class="section-title">Adicionar amigos</h2>
-                    <p class="section-subtitle">Pesquisa por ID ou username.</p>
+                    <h2 class="section-title">Amigos</h2>
+                    <p class="section-subtitle">Os teus amigos, presença e pesquisa de pessoas.</p>
+                </div>
+                <div class="post" style="margin-bottom:14px">
+                    <h3 style="margin:0 0 10px">A tua lista</h3>
+                    <div id="aeron-friends-list"><div class="empty">A carregar amigos...</div></div>
                 </div>
                 <div class="post">
+                    <h3 style="margin:0 0 10px">Encontrar pessoas</h3>
                     <div style="display:flex;gap:8px">
                         <input id="friend-search-input" placeholder="ID ou nome de utilizador" style="flex:1;min-width:0;padding:12px;border-radius:9px;background:#080d18;color:white;border:1px solid #334155">
                         <button class="publish-button" onclick="pesquisarAmigos()">Pesquisar</button>
@@ -19616,32 +19634,14 @@ def aeron_mobile_home():
 
         <!-- NAVEGAÇÃO INFERIOR -->
 
-        <nav class="bottom-nav">
-
-            <button id="nav-feed" class="active" onclick="mostrarFeed()">
-                <span>⌂</span>Feed
-            </button>
-
-            <button id="nav-profile" onclick="mostrarPerfil()">
-                <span>◉</span>Perfil
-            </button>
-
-            <button id="nav-create" class="create-nav" onclick="mostrarCriar()">
-                <span>+</span>Criar
-            </button>
-
-            <button id="nav-messages" onclick="abrirMensagens()">
-                <span>✉</span>Mensagens
-            </button>
-
-            <button id="nav-notifications" onclick="mostrarNotificacoes()">
-                <span>♧</span>Notificações
-            </button>
-
-            <button id="nav-auto" onclick="window.location.href='/auto'">
-                <span>🚗</span>Auto
-            </button>
-
+        <nav class="bottom-nav" aria-label="Navegação principal">
+            <button id="nav-feed" class="active" onclick="mostrarFeed()"><span>🏠</span>Feed</button>
+            <button id="nav-notifications" onclick="mostrarNotificacoes()"><span>🔔</span>Notificações</button>
+            <button id="nav-messages" onclick="abrirMensagens()"><span>✉️</span>Mensagem</button>
+            <button id="nav-create" class="create-nav" onclick="mostrarCriar()"><span>+</span>Criar</button>
+            <button id="nav-friends" onclick="abrirAmigos()"><span>👥</span>Amigos</button>
+            <button id="nav-auto" onclick="window.location.href='/auto'"><span>🚗</span>Auto</button>
+            <button id="nav-profile" onclick="mostrarPerfil()"><span>👤</span>Perfil</button>
         </nav>
 
         <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
@@ -19650,6 +19650,15 @@ def aeron_mobile_home():
             let utilizador = null;
             let publicacoes = [];
 
+            // Heartbeat de presença: atividade real, com expiração no servidor.
+            let aeronPresenceTimer = null;
+            async function enviarHeartbeatAeron(online=true, typingTo=null) {
+                try { await fetch('/api/aeron/presence', {method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'}, body:JSON.stringify({online:online, typing_to:typingTo})}); } catch (_) {}
+            }
+            document.addEventListener('visibilitychange', () => enviarHeartbeatAeron(!document.hidden));
+            window.addEventListener('pagehide', () => { try { navigator.sendBeacon('/api/aeron/presence', new Blob([JSON.stringify({online:false})], {type:'application/json'})); } catch (_) {} });
+            aeronPresenceTimer = setInterval(() => { if (!document.hidden) enviarHeartbeatAeron(true); }, 45000);
+            window.addEventListener('load', () => enviarHeartbeatAeron(true));
 
             // =============================================
             // IMAGENS
@@ -19678,7 +19687,7 @@ def aeron_mobile_home():
                     return valor;
                 }
 
-                valor = valor.replace(/^static\/avatars\//, "");
+                valor = valor.replace(/^static\\/avatars\\//, "");
                 valor = valor.replace(/^static\//, "");
                 valor = valor.replace(/^avatars\//, "");
 
@@ -21189,7 +21198,37 @@ def aeron_mobile_home():
                 document.getElementById("friends-section").style.display = "block";
                 document.getElementById("menu").style.display = "none";
                 atualizarNavegacao("");
-                document.getElementById("friend-search-input").focus();
+                carregarListaAmigos();
+                const pesquisa = document.getElementById("friend-search-input");
+                if (pesquisa) pesquisa.focus();
+            }
+
+            async function carregarListaAmigos() {
+                const box = document.getElementById("aeron-friends-list");
+                if (!box) return;
+                box.innerHTML = '<div class="empty">A carregar amigos...</div>';
+                try {
+                    const response = await fetch('/api/aeron/friends', {credentials:'same-origin', cache:'no-store'});
+                    const data = await response.json();
+                    if (!response.ok) throw new Error(data.error || 'Não foi possível carregar os amigos.');
+                    box.innerHTML = '';
+                    (data.friends || []).forEach(item => {
+                        const u = item.user || {};
+                        const card = document.createElement('div');
+                        card.style.cssText = 'display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid #263247;flex-wrap:wrap';
+                        const avatar = document.createElement('img'); avatar.className='post-avatar'; aplicarAvatar(avatar,u.avatar);
+                        const info = document.createElement('div'); info.style.flex='1';
+                        const name = document.createElement('strong'); name.textContent=(u.username || 'Utilizador');
+                        const status = document.createElement('div'); status.style.cssText='font-size:12px;color:#94a3b8;margin-top:3px';
+                        status.textContent = item.presence_visible ? (item.online ? '● Online' : (item.last_seen ? 'Offline · última atividade ' + new Date(item.last_seen).toLocaleString('pt-PT') : 'Offline')) : 'Estado oculto';
+                        info.append(name,status);
+                        const profile = document.createElement('button'); profile.className='publish-button'; profile.textContent='Perfil'; profile.onclick=()=>abrirPerfilPublico(u.id);
+                        const remove = document.createElement('button'); remove.className='publish-button'; remove.style.cssText='background:#334155;color:white'; remove.textContent='Remover';
+                        remove.onclick=async()=>{ if(!confirm('Remover este amigo?')) return; try { const r=await fetch('/api/aeron/friends/'+encodeURIComponent(u.id),{method:'DELETE',credentials:'same-origin'}); const d=await r.json(); if(!r.ok) throw new Error(d.error||'Erro ao remover.'); carregarListaAmigos(); } catch(e){ alert(e.message||'Erro de ligação.'); } };
+                        card.append(avatar,info,profile,remove); box.append(card);
+                    });
+                    if (!box.children.length) box.innerHTML='<div class="empty">Ainda não tens amigos adicionados.</div>';
+                } catch (error) { box.textContent=error.message || 'Erro ao carregar amigos.'; }
             }
 
             const friendSearchInput = document.getElementById("friend-search-input");
@@ -25169,6 +25208,7 @@ class AeronPostPoll(db.Model):
     post_id = db.Column(db.String, db.ForeignKey("posts.id"), nullable=False, unique=True)
     question = db.Column(db.String(300), nullable=False)
     multiple_choice = db.Column(db.Boolean, nullable=False, default=False)
+    allow_change_vote = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())
     expires_at = db.Column(db.DateTime, nullable=True)
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
 
@@ -25351,17 +25391,46 @@ def aeron_api_friends():
         db.session.commit()
         return jsonify(status="ok", friendship_status="pending"), 201
     rows = AeronFriendship.query.filter(
-        or_(AeronFriendship.user_low_id == user.id, AeronFriendship.user_high_id == user.id)
+        or_(AeronFriendship.user_low_id == user.id, AeronFriendship.user_high_id == user.id),
+        AeronFriendship.status == "accepted"
     ).all()
     result = []
+    now = datetime.utcnow()
     for row in rows:
         other_id = row.user_high_id if row.user_low_id == user.id else row.user_low_id
         other = db.session.get(User, other_id)
-        if other:
-            result.append({"user": _aeron_json_user(other), "status": row.status,
-                           "requested_by": row.requested_by_id,
-                           "since": row.accepted_at.isoformat() if row.accepted_at else None})
+        if not other:
+            continue
+        visible = bool(getattr(other, "mostrar_publicamente", True) and getattr(other, "mostrar_jpublicamente", True))
+        presence = db.session.get(AeronPresence, other.id) if visible else None
+        online = bool(presence and presence.is_online and presence.last_seen >= now - timedelta(seconds=90))
+        result.append({"user": _aeron_json_user(other), "status": "accepted",
+                       "requested_by": row.requested_by_id,
+                       "since": row.accepted_at.isoformat() if row.accepted_at else None,
+                       "presence_visible": visible,
+                       "online": online if visible else None,
+                       "last_seen": presence.last_seen.isoformat() if visible and presence else None})
     return jsonify(status="ok", friends=result)
+
+@app.route("/api/aeron/friends/<int:other_id>", methods=["DELETE"])
+def aeron_api_friend_remove(other_id):
+    user = _aeron_current_user()
+    if not user:
+        return _aeron_auto_json_error("Inicia sessão para continuar.", 401)
+    if other_id == user.id:
+        return _aeron_auto_json_error("Não podes remover a tua própria conta da lista.")
+    relation = _aeron_friendship_for(user.id, other_id)
+    if not relation or relation.status != "accepted":
+        return _aeron_auto_json_error("Esta amizade já não existe.", 404)
+    db.session.delete(relation)
+    # A amizade é bilateral: remover também os dois follows existentes.
+    Follow.query.filter(or_(
+        and_(Follow.follower_id == user.id, Follow.followed_id == other_id),
+        and_(Follow.follower_id == other_id, Follow.followed_id == user.id)
+    )).delete(synchronize_session=False)
+    db.session.commit()
+    return jsonify(status="ok", removed=True)
+
 
 @app.route("/api/aeron/friends/<int:other_id>/respond", methods=["POST"])
 def aeron_api_friend_respond(other_id):
@@ -25387,16 +25456,23 @@ def aeron_api_edit_post(post_id):
     post = db.session.get(Post, post_id)
     if not post:
         return _aeron_auto_json_error("Publicação não encontrada.", 404)
-    if post.autor_id != user.id and not _aeron_is_admin(user):
+    is_admin = _aeron_is_admin(user)
+    if post.autor_id != user.id and not is_admin:
         return _aeron_auto_json_error("Não tens permissão para editar esta publicação.", 403)
+    if post.autor_id == user.id and not is_admin:
+        published_at = getattr(post, "data", None) or datetime.utcnow()
+        if published_at < datetime.utcnow() - timedelta(hours=72):
+            return _aeron_auto_json_error("O prazo de edição terminou. Só podes editar durante as primeiras 72 horas.", 403)
     data = request.get_json(silent=True) or {}
-    new_text = str(data.get("texto") or "").strip()
+    new_text = str(data.get("texto") if "texto" in data else (post.texto or ""))
     if len(new_text) > 10000:
         return _aeron_auto_json_error("O texto excede o limite permitido.")
     db.session.add(AeronPostEditAudit(post_id=post.id, user_id=user.id, previous_text=post.texto))
-    post.texto = new_text
+    if "texto" in data:
+        post.texto = new_text
     if "formatacao" in data:
         post.formatacao = str(data.get("formatacao") or "")[:20000] or None
+    # Imagem e restantes campos não são tocados quando não são enviados.
     db.session.commit()
     return jsonify(status="ok", edited_at=datetime.utcnow().isoformat())
 
@@ -25416,7 +25492,8 @@ def aeron_api_create_poll(post_id):
     if not question or not isinstance(options, list) or not 2 <= len(options) <= 8:
         return _aeron_auto_json_error("A votação precisa de uma pergunta e entre 2 e 8 opções.")
     poll = AeronPostPoll(post_id=post_id, question=question,
-                         multiple_choice=bool(data.get("multiple_choice", False)))
+                         multiple_choice=bool(data.get("multiple_choice", False)),
+                         allow_change_vote=bool(data.get("allow_change_vote", False)))
     db.session.add(poll)
     db.session.flush()
     for option in options:
@@ -25445,11 +25522,14 @@ def aeron_api_vote_poll(poll_id):
     option = db.session.get(AeronPollOption, option_id)
     if not option or option.poll_id != poll.id:
         return _aeron_auto_json_error("Opção inválida.")
-    existing = AeronPollVote.query.filter_by(poll_id=poll.id, user_id=user.id).first()
-    if existing and not poll.multiple_choice:
-        return _aeron_auto_json_error("Já votaste nesta votação.")
-    if AeronPollVote.query.filter_by(poll_id=poll.id, user_id=user.id, option_id=option.id).first():
+    existing_votes = AeronPollVote.query.filter_by(poll_id=poll.id, user_id=user.id).all()
+    if any(v.option_id == option.id for v in existing_votes):
         return _aeron_auto_json_error("Já votaste nesta opção.")
+    if existing_votes and not poll.multiple_choice:
+        if not bool(getattr(poll, "allow_change_vote", False)):
+            return _aeron_auto_json_error("Já votaste nesta votação.")
+        for previous_vote in existing_votes:
+            db.session.delete(previous_vote)
     db.session.add(AeronPollVote(poll_id=poll.id, option_id=option.id, user_id=user.id))
     db.session.commit()
     options = AeronPollOption.query.filter_by(poll_id=poll.id).all()
@@ -25532,16 +25612,23 @@ def aeron_api_redeem_promo():
         return _aeron_auto_json_error("Inicia sessão para continuar.", 401)
     data = request.get_json(silent=True) or {}
     code_value = str(data.get("code") or "").strip().upper()
-    promo = AeronPromoCode.query.filter_by(code=code_value, active=True).with_for_update().first()
-    if not promo or (promo.expires_at and promo.expires_at <= datetime.utcnow()) or promo.uses >= promo.max_uses:
-        return _aeron_auto_json_error("Código inválido, expirado ou sem utilizações disponíveis.", 404)
-    if AeronPromoRedemption.query.filter_by(promo_id=promo.id, user_id=user.id).first():
-        return _aeron_auto_json_error("Já resgataste este código.")
-    promo.uses += 1
-    db.session.add(AeronPromoRedemption(promo_id=promo.id, user_id=user.id))
-    _aeron_log_coin_change(user, promo.coins, "Código promocional " + promo.code, "promo")
-    db.session.commit()
-    return jsonify(status="ok", coins_received=promo.coins, balance=user.moedas)
+    try:
+        promo = AeronPromoCode.query.filter_by(code=code_value, active=True).with_for_update().first()
+        if not promo or (promo.expires_at and promo.expires_at <= datetime.utcnow()) or promo.uses >= promo.max_uses:
+            db.session.rollback()
+            return _aeron_auto_json_error("Código inválido, expirado ou sem utilizações disponíveis.", 404)
+        if AeronPromoRedemption.query.filter_by(promo_id=promo.id, user_id=user.id).first():
+            db.session.rollback()
+            return _aeron_auto_json_error("Já resgataste este código.")
+        promo.uses += 1
+        db.session.add(AeronPromoRedemption(promo_id=promo.id, user_id=user.id))
+        _aeron_log_coin_change(user, promo.coins, "Código promocional " + promo.code, "promo")
+        db.session.commit()
+        return jsonify(status="ok", coins_received=promo.coins, balance=user.moedas)
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Falha transacional ao resgatar código AERON")
+        return _aeron_auto_json_error("Não foi possível resgatar o código. Tenta novamente.", 409)
 
 @app.route("/api/aeron/verification/apply", methods=["POST"])
 def aeron_api_verification_apply():
@@ -25734,7 +25821,8 @@ def aeron_api_presence_get(user_id):
     if not target:
         return _aeron_auto_json_error("Utilizador não encontrado.", 404)
     # O estado só é exposto se o utilizador permitir mostrar a atividade pública.
-    if not getattr(target, "mostrar_publicamente", True):
+    if (not getattr(target, "mostrar_publicamente", True)
+            or not getattr(target, "mostrar_jpublicamente", True)):
         return jsonify(status="ok", visible=False)
     row = db.session.get(AeronPresence, user_id)
     if not row:
@@ -26011,10 +26099,26 @@ def aeron_api_daily_birthdays():
     db.session.commit()
     return jsonify(status="ok", notifications_created=created)
 
+# Migração aditiva: permite alterar votos em votações já existentes sem apagar dados.
+def _aeron_migrate_poll_vote_change():
+    from sqlalchemy import inspect, text
+    inspector = inspect(db.engine)
+    if "aeron_post_polls" not in inspector.get_table_names():
+        return
+    columns = {column["name"] for column in inspector.get_columns("aeron_post_polls")}
+    if "allow_change_vote" not in columns:
+        dialect = db.engine.dialect.name
+        if dialect == "sqlite":
+            db.session.execute(text("ALTER TABLE aeron_post_polls ADD COLUMN allow_change_vote BOOLEAN NOT NULL DEFAULT 0"))
+        else:
+            db.session.execute(text("ALTER TABLE aeron_post_polls ADD COLUMN allow_change_vote BOOLEAN NOT NULL DEFAULT FALSE"))
+        db.session.commit()
+
 # Criar apenas as tabelas novas, mantendo as tabelas e registos antigos.
 try:
     with app.app_context():
         db.create_all()
+        _aeron_migrate_poll_vote_change()
 except Exception:
     app.logger.exception("Falha ao criar as tabelas adicionais AERON.")
 # ================= FIM DAS EXTENSÕES ADITIVAS =================
@@ -26053,6 +26157,50 @@ class AeronCommunityGroupMessage(db.Model):
     image_url = db.Column(db.String(1000), nullable=True)
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
 
+class AeronCommunityGroupActivity(db.Model):
+    __tablename__ = "aeron_community_group_activities"
+    id = db.Column(db.Integer, primary_key=True)
+    group_id = db.Column(db.Integer, db.ForeignKey("aeron_community_groups.id", ondelete="CASCADE"), nullable=False, index=True)
+    actor_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
+    target_user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
+    activity_type = db.Column(db.String(50), nullable=False)
+    details = db.Column(db.String(1000), nullable=False, default="")
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+class AeronCommunityGroupInvite(db.Model):
+    __tablename__ = "aeron_community_group_invites"
+    id = db.Column(db.Integer, primary_key=True)
+    group_id = db.Column(db.Integer, db.ForeignKey("aeron_community_groups.id", ondelete="CASCADE"), nullable=False, index=True)
+    inviter_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
+    invitee_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    status = db.Column(db.String(20), nullable=False, default="pending")
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    answered_at = db.Column(db.DateTime, nullable=True)
+
+class AeronCommunityGroupPoll(db.Model):
+    __tablename__ = "aeron_community_group_polls"
+    id = db.Column(db.Integer, primary_key=True)
+    group_id = db.Column(db.Integer, db.ForeignKey("aeron_community_groups.id", ondelete="CASCADE"), nullable=False, index=True)
+    creator_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
+    question = db.Column(db.String(300), nullable=False)
+    expires_at = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+class AeronCommunityGroupPollOption(db.Model):
+    __tablename__ = "aeron_community_group_poll_options"
+    id = db.Column(db.Integer, primary_key=True)
+    poll_id = db.Column(db.Integer, db.ForeignKey("aeron_community_group_polls.id", ondelete="CASCADE"), nullable=False, index=True)
+    label = db.Column(db.String(160), nullable=False)
+
+class AeronCommunityGroupPollVote(db.Model):
+    __tablename__ = "aeron_community_group_poll_votes"
+    id = db.Column(db.Integer, primary_key=True)
+    poll_id = db.Column(db.Integer, db.ForeignKey("aeron_community_group_polls.id", ondelete="CASCADE"), nullable=False, index=True)
+    option_id = db.Column(db.Integer, db.ForeignKey("aeron_community_group_poll_options.id", ondelete="CASCADE"), nullable=False)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    __table_args__ = (db.UniqueConstraint("poll_id", "user_id", name="uq_aeron_community_group_poll_user"),)
+
 # Cria apenas as novas tabelas de grupos; as tabelas existentes e os dados são preservados.
 with app.app_context():
     db.create_all()
@@ -26062,7 +26210,19 @@ def _aeron_group_member(group_id, user_id):
     return AeronCommunityGroupMember.query.filter_by(group_id=group_id, user_id=user_id, status="member").first()
 
 def _aeron_group_can_manage(group, user):
-    return bool(user and (group.owner_id == user.id or _aeron_is_admin(user)))
+    if not user:
+        return False
+    if group.owner_id == user.id or _aeron_is_admin(user):
+        return True
+    member = AeronCommunityGroupMember.query.filter_by(group_id=group.id, user_id=user.id, status="member").first()
+    return bool(member and member.role == "moderator")
+
+
+def _aeron_group_log(group_id, actor_id, activity_type, details="", target_user_id=None):
+    db.session.add(AeronCommunityGroupActivity(
+        group_id=group_id, actor_id=actor_id, target_user_id=target_user_id,
+        activity_type=activity_type[:50], details=str(details or "")[:1000]
+    ))
 
 @app.route("/api/aeron/groups", methods=["GET", "POST"])
 def aeron_api_groups():
@@ -26087,7 +26247,7 @@ def aeron_api_groups():
     db.session.add(g); db.session.flush(); db.session.add(AeronCommunityGroupMember(group_id=g.id,user_id=user.id,role="owner",status="member")); db.session.commit()
     return jsonify(status="ok",id=g.id),201
 
-@app.route("/api/aeron/groups/<int:group_id>", methods=["GET","DELETE"])
+@app.route("/api/aeron/groups/<int:group_id>", methods=["GET","DELETE","PATCH"])
 def aeron_api_group_detail(group_id):
     user=_aeron_auto_user()
     if not user: return _aeron_auto_json_error("Inicia sessão para continuar.",401)
@@ -26095,10 +26255,53 @@ def aeron_api_group_detail(group_id):
     if not g: return _aeron_auto_json_error("Grupo não encontrado.",404)
     member=_aeron_group_member(g.id,user.id)
     if request.method=="DELETE":
-        if not _aeron_group_can_manage(g,user): return _aeron_auto_json_error("Só o proprietário ou um administrador pode apagar o grupo.",403)
+        if not _aeron_group_can_manage(g,user) or (g.owner_id != user.id and not _aeron_is_admin(user)):
+            return _aeron_auto_json_error("Só o proprietário ou um administrador pode apagar o grupo.",403)
         AeronCommunityGroupMessage.query.filter_by(group_id=g.id).delete(synchronize_session=False)
         AeronCommunityGroupMember.query.filter_by(group_id=g.id).delete(synchronize_session=False)
+        AeronCommunityGroupActivity.query.filter_by(group_id=g.id).delete(synchronize_session=False)
+        AeronCommunityGroupInvite.query.filter_by(group_id=g.id).delete(synchronize_session=False)
         db.session.delete(g); db.session.commit(); return jsonify(status="ok")
+    if request.method=="PATCH":
+        if not _aeron_group_can_manage(g,user): return _aeron_auto_json_error("Não tens permissões para gerir este grupo.",403)
+        data=request.get_json(silent=True) or {}; action=str(data.get("action") or "update")
+        if action=="update":
+            old_name=g.name
+            name=str(data.get("name",g.name) or "").strip()[:120]
+            desc=str(data.get("description",g.description) or "").strip()[:3000]
+            if len(name)<3 or len(desc)<10: return _aeron_auto_json_error("Nome ou descrição inválidos.")
+            g.name=name; g.description=desc
+            if old_name != name: _aeron_group_log(g.id,user.id,"group_renamed",f"Nome alterado de {old_name} para {name}")
+            if "image_url" in data: _aeron_group_log(g.id,user.id,"group_photo_changed","Fotografia do grupo atualizada")
+        elif action in ("promote_moderator","remove_moderator","remove_member"):
+            try: target_id=int(data.get("user_id"))
+            except (TypeError,ValueError): return _aeron_auto_json_error("Utilizador inválido.")
+            target=AeronCommunityGroupMember.query.filter_by(group_id=g.id,user_id=target_id,status="member").first()
+            if not target or target.user_id==g.owner_id: return _aeron_auto_json_error("Membro não encontrado ou protegido.",404)
+            if action=="promote_moderator":
+                if g.owner_id!=user.id and not _aeron_is_admin(user): return _aeron_auto_json_error("Só o proprietário pode promover moderadores.",403)
+                target.role="moderator"; _aeron_group_log(g.id,user.id,"moderator_promoted", "Moderador promovido",target_id)
+            elif action=="remove_moderator":
+                if g.owner_id!=user.id and not _aeron_is_admin(user): return _aeron_auto_json_error("Só o proprietário pode remover moderadores.",403)
+                if target.role!="moderator": return _aeron_auto_json_error("Este membro não é moderador.")
+                target.role="member"; _aeron_group_log(g.id,user.id,"moderator_removed","Cargo de moderador removido",target_id)
+            else:
+                if target.role=="moderator" and g.owner_id!=user.id and not _aeron_is_admin(user): return _aeron_auto_json_error("Só o proprietário pode remover moderadores.",403)
+                db.session.delete(target); _aeron_group_log(g.id,user.id,"member_removed","Membro removido",target_id)
+        elif action=="transfer_owner":
+            if g.owner_id!=user.id: return _aeron_auto_json_error("Só o proprietário atual pode transferir a propriedade.",403)
+            if data.get("confirmed") is not True: return _aeron_auto_json_error("Confirma a transferência de propriedade.")
+            try: target_id=int(data.get("user_id"))
+            except (TypeError,ValueError): return _aeron_auto_json_error("Utilizador inválido.")
+            target=AeronCommunityGroupMember.query.filter_by(group_id=g.id,user_id=target_id,status="member").first()
+            if not target: return _aeron_auto_json_error("O novo proprietário tem de ser membro do grupo.")
+            previous_owner=g.owner_id
+            previous=AeronCommunityGroupMember.query.filter_by(group_id=g.id,user_id=previous_owner,status="member").first()
+            if previous: previous.role="member"
+            target.role="owner"; g.owner_id=target_id
+            _aeron_group_log(g.id,user.id,"ownership_transferred","Propriedade transferida",target_id)
+        else: return _aeron_auto_json_error("Ação inválida.")
+        db.session.commit(); return jsonify(status="ok")
     if g.visibility=="private" and not member and not _aeron_group_can_manage(g,user): return _aeron_auto_json_error("Este grupo é privado.",403)
     msgs=AeronCommunityGroupMessage.query.filter_by(group_id=g.id).order_by(AeronCommunityGroupMessage.created_at.asc()).limit(200).all()
     return jsonify(status="ok",group={"id":g.id,"name":g.name,"description":g.description,"visibility":g.visibility},messages=[{"id":m.id,"user_id":m.user_id,"username":(db.session.get(User,m.user_id).username if db.session.get(User,m.user_id) else "utilizador"),"body":m.body,"image_url":m.image_url,"created_at":m.created_at.isoformat(),"can_delete":bool(m.user_id==user.id or _aeron_group_can_manage(g,user))} for m in msgs])
@@ -26114,6 +26317,7 @@ def aeron_api_group_join(group_id):
     if g.visibility=="private":return _aeron_auto_json_error("Este grupo é privado. Envia um pedido de acesso.",403)
     if existing: existing.status="member"
     else: db.session.add(AeronCommunityGroupMember(group_id=g.id,user_id=user.id,status="member"))
+    _aeron_group_log(g.id,user.id,"member_joined","Membro entrou no grupo",user.id)
     db.session.commit();return jsonify(status="ok",joined=True)
 
 @app.route("/api/aeron/groups/<int:group_id>/request",methods=["POST"])
@@ -26144,7 +26348,8 @@ def aeron_api_group_requests(group_id):
     except (TypeError,ValueError):return _aeron_auto_json_error("Utilizador inválido.")
     row=AeronCommunityGroupMember.query.filter_by(group_id=g.id,user_id=uid,status="pending").first()
     if not row:return _aeron_auto_json_error("Pedido pendente não encontrado.",404)
-    if action=="accept":row.status="member"
+    if action=="accept":
+        row.status="member"; _aeron_group_log(g.id,user.id,"member_joined","Pedido de entrada aceite",uid)
     elif action=="reject":db.session.delete(row)
     else:return _aeron_auto_json_error("Ação inválida.")
     db.session.commit();return jsonify(status="ok")
@@ -26157,7 +26362,9 @@ def aeron_api_group_leave(group_id):
     if not g:return _aeron_auto_json_error("Grupo não encontrado.",404)
     m=AeronCommunityGroupMember.query.filter_by(group_id=g.id,user_id=user.id).first()
     if m and m.role=="owner":return _aeron_auto_json_error("O proprietário deve apagar o grupo ou transferir a propriedade.",409)
-    if m:db.session.delete(m);db.session.commit()
+    if m:
+        _aeron_group_log(g.id,user.id,"member_left","Membro saiu do grupo",user.id)
+        db.session.delete(m);db.session.commit()
     return jsonify(status="ok",joined=False)
 
 @app.route("/api/aeron/groups/<int:group_id>/messages",methods=["POST"])
@@ -26217,6 +26424,119 @@ class AeronVerifiedBadge(db.Model):
     user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, unique=True, index=True)
     verified_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
     reason = db.Column(db.String(120), nullable=False, default="1000 seguidores")
+
+
+@app.route("/api/aeron/groups/<int:group_id>/polls", methods=["GET", "POST"])
+def aeron_api_group_polls(group_id):
+    user=_aeron_auto_user()
+    if not user: return _aeron_auto_json_error("Inicia sessão para continuar.",401)
+    group=db.session.get(AeronCommunityGroup,group_id)
+    if not group: return _aeron_auto_json_error("Grupo não encontrado.",404)
+    if not _aeron_group_member(group_id,user.id): return _aeron_auto_json_error("Só os membros podem consultar ou votar.",403)
+    if request.method=="POST":
+        if not _aeron_group_can_manage(group,user): return _aeron_auto_json_error("Só o proprietário e moderadores podem criar votações.",403)
+        data=request.get_json(silent=True) or {}; question=str(data.get("question") or "").strip()[:300]; options=data.get("options")
+        if not question or not isinstance(options,list) or not 2<=len(options)<=8: return _aeron_auto_json_error("Indica uma pergunta e entre 2 e 8 opções.")
+        expires=None
+        if data.get("duration_hours") is not None:
+            try: hours=int(data.get("duration_hours"))
+            except (TypeError,ValueError): return _aeron_auto_json_error("Duração inválida.")
+            if not 1<=hours<=720: return _aeron_auto_json_error("A duração deve ser entre 1 e 720 horas.")
+            expires=datetime.utcnow()+timedelta(hours=hours)
+        poll=AeronCommunityGroupPoll(group_id=group_id,creator_id=user.id,question=question,expires_at=expires)
+        db.session.add(poll); db.session.flush()
+        labels=[]
+        for raw in options:
+            label=str(raw or "").strip()[:160]
+            if label and label not in labels:
+                labels.append(label); db.session.add(AeronCommunityGroupPollOption(poll_id=poll.id,label=label))
+        if len(labels)<2:
+            db.session.rollback(); return _aeron_auto_json_error("A votação precisa de pelo menos duas opções diferentes.")
+        _aeron_group_log(group_id,user.id,"poll_created",question)
+        db.session.commit(); return jsonify(status="ok",poll_id=poll.id),201
+    polls=AeronCommunityGroupPoll.query.filter_by(group_id=group_id).order_by(AeronCommunityGroupPoll.created_at.desc()).limit(100).all()
+    result=[]
+    for poll in polls:
+        options=AeronCommunityGroupPollOption.query.filter_by(poll_id=poll.id).all()
+        own_vote=AeronCommunityGroupPollVote.query.filter_by(poll_id=poll.id,user_id=user.id).first()
+        result.append({"id":poll.id,"question":poll.question,"created_at":poll.created_at.isoformat(),"expires_at":poll.expires_at.isoformat() if poll.expires_at else None,"closed":bool(poll.expires_at and poll.expires_at<=datetime.utcnow()),"voted":bool(own_vote),"options":[{"id":o.id,"label":o.label,"votes":AeronCommunityGroupPollVote.query.filter_by(poll_id=poll.id,option_id=o.id).count()} for o in options]})
+    return jsonify(status="ok",items=result)
+
+@app.route("/api/aeron/group-polls/<int:poll_id>/vote", methods=["POST"])
+def aeron_api_group_poll_vote(poll_id):
+    user=_aeron_auto_user()
+    if not user: return _aeron_auto_json_error("Inicia sessão para continuar.",401)
+    poll=db.session.get(AeronCommunityGroupPoll,poll_id)
+    if not poll: return _aeron_auto_json_error("Votação não encontrada.",404)
+    if not _aeron_group_member(poll.group_id,user.id): return _aeron_auto_json_error("Só os membros podem votar.",403)
+    if poll.expires_at and poll.expires_at<=datetime.utcnow(): return _aeron_auto_json_error("Esta votação já terminou.",409)
+    if AeronCommunityGroupPollVote.query.filter_by(poll_id=poll.id,user_id=user.id).first(): return _aeron_auto_json_error("Já votaste nesta votação.",409)
+    data=request.get_json(silent=True) or {}
+    try: option_id=int(data.get("option_id"))
+    except (TypeError,ValueError): return _aeron_auto_json_error("Opção inválida.")
+    option=db.session.get(AeronCommunityGroupPollOption,option_id)
+    if not option or option.poll_id!=poll.id: return _aeron_auto_json_error("Opção inválida.")
+    db.session.add(AeronCommunityGroupPollVote(poll_id=poll.id,option_id=option.id,user_id=user.id))
+    db.session.commit()
+    options=AeronCommunityGroupPollOption.query.filter_by(poll_id=poll.id).all()
+    return jsonify(status="ok",results=[{"option_id":o.id,"label":o.label,"votes":AeronCommunityGroupPollVote.query.filter_by(poll_id=poll.id,option_id=o.id).count()} for o in options])
+
+
+@app.route("/api/aeron/groups/<int:group_id>/activity", methods=["GET"])
+def aeron_api_group_activity(group_id):
+    user=_aeron_auto_user()
+    if not user: return _aeron_auto_json_error("Inicia sessão para continuar.",401)
+    group=db.session.get(AeronCommunityGroup,group_id)
+    if not group: return _aeron_auto_json_error("Grupo não encontrado.",404)
+    if not _aeron_group_member(group_id,user.id) and not _aeron_group_can_manage(group,user):
+        return _aeron_auto_json_error("Só os membros podem consultar o histórico.",403)
+    rows=AeronCommunityGroupActivity.query.filter_by(group_id=group_id).order_by(AeronCommunityGroupActivity.created_at.desc()).limit(200).all()
+    return jsonify(status="ok",items=[{"id":r.id,"type":r.activity_type,"actor_id":r.actor_id,"target_user_id":r.target_user_id,"details":r.details,"created_at":r.created_at.isoformat()} for r in rows])
+
+@app.route("/api/aeron/groups/<int:group_id>/invites", methods=["POST"])
+def aeron_api_group_invite_create(group_id):
+    user=_aeron_auto_user()
+    if not user: return _aeron_auto_json_error("Inicia sessão para continuar.",401)
+    group=db.session.get(AeronCommunityGroup,group_id)
+    if not group: return _aeron_auto_json_error("Grupo não encontrado.",404)
+    if not _aeron_group_can_manage(group,user): return _aeron_auto_json_error("Só o proprietário ou moderadores podem convidar.",403)
+    data=request.get_json(silent=True) or {}
+    try: invitee_id=int(data.get("user_id"))
+    except (TypeError,ValueError): return _aeron_auto_json_error("Utilizador inválido.")
+    if invitee_id==user.id or not db.session.get(User,invitee_id): return _aeron_auto_json_error("Utilizador inválido.")
+    if _aeron_group_member(group_id,invitee_id): return _aeron_auto_json_error("Este utilizador já é membro.")
+    pending=AeronCommunityGroupInvite.query.filter_by(group_id=group_id,invitee_id=invitee_id,status="pending").first()
+    if pending: return _aeron_auto_json_error("Já existe um convite pendente.")
+    invite=AeronCommunityGroupInvite(group_id=group_id,inviter_id=user.id,invitee_id=invitee_id)
+    db.session.add(invite); db.session.commit()
+    return jsonify(status="ok",invite_id=invite.id),201
+
+@app.route("/api/aeron/group-invites", methods=["GET"])
+def aeron_api_group_invites():
+    user=_aeron_auto_user()
+    if not user: return _aeron_auto_json_error("Inicia sessão para continuar.",401)
+    rows=AeronCommunityGroupInvite.query.filter_by(invitee_id=user.id,status="pending").order_by(AeronCommunityGroupInvite.created_at.desc()).all()
+    return jsonify(status="ok",items=[{"id":r.id,"group_id":r.group_id,"group_name":(db.session.get(AeronCommunityGroup,r.group_id).name if db.session.get(AeronCommunityGroup,r.group_id) else "Grupo eliminado"),"inviter_id":r.inviter_id,"created_at":r.created_at.isoformat()} for r in rows])
+
+@app.route("/api/aeron/group-invites/<int:invite_id>/respond", methods=["POST"])
+def aeron_api_group_invite_respond(invite_id):
+    user=_aeron_auto_user()
+    if not user: return _aeron_auto_json_error("Inicia sessão para continuar.",401)
+    invite=db.session.get(AeronCommunityGroupInvite,invite_id)
+    if not invite or invite.invitee_id!=user.id or invite.status!="pending": return _aeron_auto_json_error("Convite indisponível.",404)
+    data=request.get_json(silent=True) or {}; action=data.get("action")
+    group=db.session.get(AeronCommunityGroup,invite.group_id)
+    if not group: return _aeron_auto_json_error("Grupo não encontrado.",404)
+    invite.status="accepted" if action=="accept" else "rejected" if action=="reject" else invite.status
+    if invite.status=="pending": return _aeron_auto_json_error("Ação inválida.")
+    invite.answered_at=datetime.utcnow()
+    if invite.status=="accepted":
+        existing=AeronCommunityGroupMember.query.filter_by(group_id=group.id,user_id=user.id).first()
+        if existing: existing.status="member"
+        else: db.session.add(AeronCommunityGroupMember(group_id=group.id,user_id=user.id,role="member",status="member"))
+        _aeron_group_log(group.id,user.id,"member_joined","Membro entrou através de convite",user.id)
+    db.session.commit()
+    return jsonify(status="ok",accepted=invite.status=="accepted")
 
 
 def _aeron_atualizar_selo_verificado(user):
