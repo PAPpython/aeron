@@ -3023,7 +3023,7 @@ def listar_posts():
             ~Post.autor_id.in_(ids_bloqueados)
         )
 
-    posts = query.order_by(Post.data.desc()).all()
+    posts = query.order_by(Post.data.desc()).limit(100).all()
 
     res = []
 
@@ -4215,88 +4215,56 @@ def report_post(post_id):
 
 
 # ================= DENUNCIAR UTILIZADOR =================
-@app.route("/users/<user_id>/report", methods=["POST"])
+@app.route("/users/<int:user_id>/report", methods=["POST"])
 def report_user(user_id):
+    """Regista denúncias de perfil na mesma tabela consultada em /admin/tickets?section=reports."""
+    reporter = mobile_user_atual()
+    if not reporter:
+        return jsonify(error="Inicia sessão para denunciar um perfil."), 401
+
+    reported = db.session.get(User, user_id)
+    if not reported or getattr(reported, "apagado", False):
+        return jsonify(error="Utilizador não encontrado."), 404
+    if reporter.id == reported.id:
+        return jsonify(error="Não podes denunciar a tua própria conta."), 400
+
     data = request.get_json(silent=True) or {}
-
-    reporter_id = data.get("user_id")
-    motivo = (data.get("motivo") or "").strip()
-
-    if reporter_id is None:
-        return jsonify(error="Utilizador denunciante inválido"), 400
-
-    try:
-        reporter_id = int(reporter_id)
-        reported_id = int(user_id)
-    except (TypeError, ValueError):
-        return jsonify(error="ID de utilizador inválido"), 400
-
+    motivo = str(data.get("motivo") or "").strip()[:2000]
     if not motivo:
-        return jsonify(error="Motivo obrigatório"), 400
+        return jsonify(error="Indica o motivo da denúncia."), 400
 
-    reporter = db.session.get(User, reporter_id)
-    reported = db.session.get(User, reported_id)
-
-    if not reporter or not reported:
-        return jsonify(error="Utilizador não encontrado"), 404
-
-    if reporter_id == reported_id:
-        return jsonify(
-            error="Não podes denunciar a tua própria conta"
-        ), 403
-
-    if existe_bloqueio(reporter_id, reported_id):
-        return jsonify(
-            error="Não podes denunciar este utilizador"
-        ), 403
-
-    # Evitar denúncias duplicadas do mesmo denunciante
     existente = ReportUser.query.filter_by(
-        reported_user_id=reported_id,
-        reporter_id=reporter_id
+        reported_user_id=reported.id,
+        reporter_id=reporter.id
     ).first()
-
     if existente:
-        return jsonify(
-            error="Já denunciaste este utilizador"
-        ), 409
+        return jsonify(error="Já existe uma denúncia tua para este perfil."), 409
 
     try:
         denuncia = ReportUser(
             id=str(uuid.uuid4()),
-            reported_user_id=reported_id,
-            reporter_id=reporter_id,
+            reported_user_id=reported.id,
+            reporter_id=reporter.id,
             motivo=motivo
         )
-
         db.session.add(denuncia)
         db.session.flush()
 
-        # Avisar todos os administradores
-        admins = User.query.filter_by(role="admin").all()
-
-        for admin in admins:
+        for admin in User.query.filter_by(role="admin").all():
             criar_notificacao(
                 user_id=admin.id,
                 tipo="report_user",
                 origem_id=reporter.id,
-                mensagem=(
-                    f"{reporter.username} denunciou o utilizador "
-                    f"{reported.username}. Motivo: {motivo}"
-                )
+                mensagem=(f"{reporter.username} denunciou o perfil "
+                          f"{reported.username}. Motivo: {motivo}")
             )
 
         db.session.commit()
-
-        return jsonify(status="ok"), 200
-
+        return jsonify(status="ok", message="Denúncia enviada para a equipa de moderação."), 201
     except Exception:
         db.session.rollback()
-        app.logger.exception("Erro ao denunciar utilizador")
-
-        return jsonify(
-            error="Não foi possível registar a denúncia"
-        ), 500
+        app.logger.exception("Erro ao registar denúncia do perfil %s", user_id)
+        return jsonify(error="Não foi possível registar a denúncia."), 500
 
 # ================= SEGUIR / DEIXAR DE SEGUIR =================
 
@@ -4362,7 +4330,11 @@ def follow_user(user_id):
         return jsonify(error="Não podes seguir este utilizador"), 403
 
     # Contas privadas recebem pedido de seguimento, não um Follow direto.
-    conta_privada = bool(getattr(followed, "perfil_privado", False) or not getattr(followed, "mostrar_jpublicamente", True))
+    mostrar_publicamente = getattr(followed, "mostrar_jpublicamente", None)
+    conta_privada = bool(
+        getattr(followed, "perfil_privado", False)
+        or (mostrar_publicamente is False)
+    )
     if conta_privada:
         pendente = FollowRequest.query.filter_by(sender_id=follower_id, receiver_id=followed_id, status="pending").first()
         if pendente:
@@ -18811,6 +18783,10 @@ def aeron_mobile_home():
                 👥 Adicionar amigos
             </button>
 
+            <button type="button" onclick="abrirBloqueados()">
+                🚫 Utilizadores bloqueados
+            </button>
+
             <button onclick="abrirAeronAI()">
                 ✨ AERON AI
             </button>
@@ -19734,9 +19710,11 @@ def aeron_mobile_home():
                     );
 
                     aplicarBanner(utilizador.banner);
-                    carregarGaragemPerfil();
-                    carregarListaDesejosPerfil();
-                    carregarSobreMim();
+                    await Promise.all([
+                        carregarGaragemPerfil(),
+                        carregarListaDesejosPerfil(),
+                        carregarSobreMim()
+                    ]);
 
                     return true;
 
@@ -20027,14 +20005,20 @@ def aeron_mobile_home():
                         throw new Error("A sessão expirou. Inicia sessão novamente.");
                     }
 
-                    const response = await fetch(
-                        "/posts",
-                        {
+                    feed.innerHTML = '<div class="empty">A carregar publicações...</div>';
+                    const controller = new AbortController();
+                    const timeout = setTimeout(() => controller.abort(), 20000);
+                    let response;
+                    try {
+                        response = await fetch("/posts", {
                             credentials: "same-origin",
                             cache: "no-store",
-                            headers: { "Accept": "application/json" }
-                        }
-                    );
+                            headers: { "Accept": "application/json" },
+                            signal: controller.signal
+                        });
+                    } finally {
+                        clearTimeout(timeout);
+                    }
 
                     if (!response.ok) {
                         const detalhe = await response.text().catch(() => "");
@@ -20075,9 +20059,11 @@ def aeron_mobile_home():
 
                 } catch (error) {
                     console.error("AERON feed: erro ao carregar publicações", error);
-                    feed.textContent = error && error.message
-                        ? "Não foi possível carregar as publicações: " + error.message
-                        : "Erro ao carregar publicações. Atualiza a página e tenta novamente.";
+                    feed.textContent = error && error.name === "AbortError"
+                        ? "O servidor demorou demasiado tempo a responder ao feed. Atualiza a página e tenta novamente."
+                        : (error && error.message
+                            ? "Não foi possível carregar as publicações: " + error.message
+                            : "Erro ao carregar publicações. Atualiza a página e tenta novamente.");
                 }
             }
 
@@ -21050,49 +21036,87 @@ def aeron_mobile_home():
             async function carregarGaragemPerfil() {
                 const box = document.getElementById("profile-garage-list");
                 if (!box) return;
+                box.innerHTML = '<div class="empty">A carregar garagem...</div>';
                 try {
-                    let items = Array.isArray(utilizador && utilizador.garage) ? utilizador.garage : null;
-                    if (!items) {
-                        const r = await fetch("/api/garage?collection=owned", {credentials:"same-origin", cache:"no-store", headers:{"Accept":"application/json"}});
-                        const d = await r.json();
-                        if (!r.ok) throw new Error(d.error || "Erro ao carregar garagem (HTTP " + r.status + ").");
-                        items = Array.isArray(d.items) ? d.items : [];
-                    }
+                    const r = await fetch("/api/garage?collection=owned", {
+                        credentials: "same-origin", cache: "no-store",
+                        headers: {"Accept": "application/json"}
+                    });
+                    const d = await r.json();
+                    if (!r.ok || d.status === "error") throw new Error(d.error || "Erro ao carregar garagem (HTTP " + r.status + ").");
+                    const items = Array.isArray(d.items) ? d.items : [];
                     box.innerHTML = "";
-                    if (!items.length) { box.innerHTML = '<div class="empty">Ainda não adicionaste automóveis à tua garagem.</div>'; return; }
+                    if (!items.length) {
+                        box.innerHTML = '<div class="empty">Ainda não adicionaste automóveis à tua garagem.</div>';
+                        return;
+                    }
                     items.forEach(v => {
                         const card = document.createElement("div");
                         card.className = "post";
                         card.style.minWidth = "0";
-                        if (v.photo_url) { const image = document.createElement("img"); image.src = v.photo_url; image.alt = (v.make || "") + " " + (v.model || ""); image.style.cssText = "width:100%;height:130px;object-fit:cover;border-radius:10px"; image.onerror = function(){this.style.display="none"}; card.appendChild(image); }
-                        const title = document.createElement("strong"); title.textContent = (v.make || "") + " " + (v.model || "");
-                        const year = document.createElement("p"); year.style.color = "#94a3b8"; year.textContent = v.year || "Ano não indicado";
-                        card.append(title, year); box.appendChild(card);
+                        if (v.photo_url) {
+                            const image = document.createElement("img");
+                            image.src = v.photo_url;
+                            image.alt = (v.make || "") + " " + (v.model || "");
+                            image.style.cssText = "width:100%;height:130px;object-fit:cover;border-radius:10px";
+                            image.onerror = function(){ this.style.display = "none"; };
+                            card.appendChild(image);
+                        }
+                        const title = document.createElement("strong");
+                        title.textContent = (v.make || "") + " " + (v.model || "");
+                        const year = document.createElement("p");
+                        year.style.color = "#94a3b8";
+                        year.textContent = v.year || "Ano não indicado";
+                        card.append(title, year);
+                        box.appendChild(card);
                     });
-                } catch (e) { console.error("AERON: erro ao carregar garagem", e); const msg=String(e.message || "Não foi possível carregar a garagem.").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;", "'":"&#39;"}[c])); box.innerHTML = '<div class="empty">'+msg+'</div>'; }
+                } catch (e) {
+                    console.error("AERON: erro ao carregar garagem", e);
+                    box.innerHTML = '<div class="empty">' + String(e.message || "Não foi possível carregar a garagem.").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])) + '</div>';
+                }
             }
 
             async function carregarListaDesejosPerfil() {
                 const box = document.getElementById("profile-wishlist-list");
                 if (!box) return;
+                box.innerHTML = '<div class="empty">A carregar lista de desejos...</div>';
                 try {
-                    let items = Array.isArray(utilizador && utilizador.wishlist) ? utilizador.wishlist : null;
-                    if (!items) {
-                        const r = await fetch("/api/garage?collection=wishlist", {credentials:"same-origin", cache:"no-store", headers:{"Accept":"application/json"}});
-                        const d = await r.json();
-                        if (!r.ok) throw new Error(d.error || "Não foi possível carregar a lista de desejos (HTTP " + r.status + ").");
-                        if (!d || !Array.isArray(d.items)) throw new Error("Resposta inválida da lista de desejos.");
-                        items = d.items;
-                    }
-                    box.innerHTML = "";
-                    if (!items.length) { box.innerHTML = '<div class="empty">Ainda não adicionaste carros à tua lista de desejos.</div>'; return; }
-                    items.forEach(v => {
-                        const card=document.createElement("div"); card.className="post";
-                        if(v.photo_url){const im=document.createElement("img");im.src=v.photo_url;im.alt=(v.make||"")+" "+(v.model||"");im.style.cssText="width:100%;height:130px;object-fit:cover;border-radius:10px";im.onerror=function(){this.style.display="none"};card.appendChild(im)}
-                        const title=document.createElement("strong");title.textContent=(v.make||"")+" "+(v.model||"");
-                        const year=document.createElement("p");year.textContent=v.year||"Ano não indicado";year.style.color="#94a3b8";card.append(title,year);box.appendChild(card);
+                    const r = await fetch("/api/garage?collection=wishlist", {
+                        credentials: "same-origin", cache: "no-store",
+                        headers: {"Accept": "application/json"}
                     });
-                } catch(e) { console.error("AERON: erro ao carregar lista de desejos", e); const msg=String(e.message || "Não foi possível carregar a lista de desejos.").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;", "'":"&#39;"}[c])); box.innerHTML='<div class="empty">'+msg+'</div>'; }
+                    const d = await r.json();
+                    if (!r.ok || d.status === "error") throw new Error(d.error || "Erro ao carregar lista de desejos (HTTP " + r.status + ").");
+                    const items = Array.isArray(d.items) ? d.items : [];
+                    box.innerHTML = "";
+                    if (!items.length) {
+                        box.innerHTML = '<div class="empty">Ainda não adicionaste carros à tua lista de desejos.</div>';
+                        return;
+                    }
+                    items.forEach(v => {
+                        const card = document.createElement("div");
+                        card.className = "post";
+                        card.style.minWidth = "0";
+                        if (v.photo_url) {
+                            const image = document.createElement("img");
+                            image.src = v.photo_url;
+                            image.alt = (v.make || "") + " " + (v.model || "");
+                            image.style.cssText = "width:100%;height:130px;object-fit:cover;border-radius:10px";
+                            image.onerror = function(){ this.style.display = "none"; };
+                            card.appendChild(image);
+                        }
+                        const title = document.createElement("strong");
+                        title.textContent = (v.make || "") + " " + (v.model || "");
+                        const year = document.createElement("p");
+                        year.textContent = v.year || "Ano não indicado";
+                        year.style.color = "#94a3b8";
+                        card.append(title, year);
+                        box.appendChild(card);
+                    });
+                } catch (e) {
+                    console.error("AERON: erro ao carregar lista de desejos", e);
+                    box.innerHTML = '<div class="empty">' + String(e.message || "Não foi possível carregar a lista de desejos.").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])) + '</div>';
+                }
             }
 
             async function carregarSobreMim() {
@@ -21873,11 +21897,10 @@ def aeron_mobile_home():
                     if (!destinoId) return;
                     const valido = await carregarPerfil();
                     if (!valido || !utilizador || !utilizador.id) return;
-                    const pr = await fetch("/users/" + encodeURIComponent(destinoId) + "/profile?viewer_id=" + encodeURIComponent(utilizador.id), {credentials:"same-origin",cache:"no-store"});
-                    const pessoa = await pr.json();
-                    if (!pr.ok) throw new Error(pessoa.error || "Não foi possível abrir este perfil.");
+                    // A navegação para a conversa não depende da visibilidade do perfil.
+                    // As regras de bloqueio continuam a ser aplicadas no envio da mensagem.
                     await abrirMensagens();
-                    await abrirConversa({id:pessoa.id,username:pessoa.username,nome:pessoa.nome,avatar:pessoa.avatar,banner:pessoa.banner});
+                    await abrirConversa({id:destinoId,username:"Utilizador",nome:"Conversa",avatar:"default"});
                     params.delete("open_message");
                     const qs=params.toString();
                     history.replaceState({},"",window.location.pathname+(qs?"?"+qs:""));
@@ -24037,8 +24060,8 @@ def aeron_desktop_public_profile(user_id):
         ) or '<span class="muted">Ainda não segue ninguém.</span>'
         social_stats_html = (
             f'<div class="social-stats"><span><strong>{public_posts_count}</strong> Publicações</span>'
-            f'<span><strong>{followers_count}</strong> Seguidores</span>'
-            f'<span><strong>{following_count}</strong> A seguir</span></div>'
+            f'<span><strong id="profile-followers-count">{followers_count}</strong> Seguidores</span>'
+            f'<span><strong id="profile-following-count">{following_count}</strong> A seguir</span></div>'
             f'<div class="social-lists"><details><summary>Seguidores ({followers_count})</summary><div>{followers_links}</div></details>'
             f'<details><summary>A seguir ({following_count})</summary><div>{following_links}</div></details></div>'
         )
@@ -24070,11 +24093,11 @@ def aeron_desktop_public_profile(user_id):
 
     template = r"""<!doctype html><html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Perfil AERON</title><style>
     *{box-sizing:border-box}body{margin:0;background:#080d18;color:#edf4ff;font-family:Arial;padding:22px}.wrap{max-width:900px;margin:auto}.topbar{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px}.back{display:inline-flex;padding:10px 14px;background:#d7b85f;color:#101827;border-radius:10px;text-decoration:none;font-weight:800}.profile{background:#101d30;padding:20px;border-radius:16px;margin-top:14px;border:1px solid #263d5b}.profile-head{display:flex;align-items:flex-start;gap:15px;position:relative;padding-right:52px}.identity{min-width:0}.avatar{width:82px;height:82px;border-radius:50%;object-fit:cover;flex-shrink:0}.menu{position:absolute;right:0;top:0}.menu summary{cursor:pointer;list-style:none;padding:9px 13px;border:1px solid #36547a;border-radius:10px;color:#e7c96d;font-size:22px;line-height:20px}.menu summary::-webkit-details-marker{display:none}.menu-pop{position:absolute;right:0;top:44px;z-index:30;width:220px;background:#0b1728;border:1px solid #36547a;border-radius:12px;padding:8px;box-shadow:0 12px 30px #0008}.menu-pop button,.menu-pop a{display:block;width:100%;text-align:left;background:none;border:0;color:#edf4ff;padding:10px;border-radius:8px;text-decoration:none;cursor:pointer;font-size:14px}.menu-pop button:hover,.menu-pop a:hover{background:#172a43}.more-info{padding:9px 10px;color:#e7c96d}.more-info summary{font-size:14px;border:0;padding:8px 0}.more-info p{color:#aabbd2;font-size:13px;margin:7px 0}.section{margin-top:22px}.section h2{font-size:20px}.vehicle-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}.muted{color:#9eafc7}.social-stats{display:flex;gap:18px;flex-wrap:wrap;margin-top:16px;padding:12px 0;border-top:1px solid #263d5b;border-bottom:1px solid #263d5b}.social-stats span{color:#aabbd2}.social-stats strong{color:#f3d77e;font-size:19px;margin-right:5px}.social-lists{display:flex;gap:12px;flex-wrap:wrap;margin-top:12px}.social-lists details,.blocked-menu{flex:1;min-width:190px;background:#0b1728;border:1px solid #29415f;border-radius:10px;padding:10px}.social-lists summary,.blocked-menu summary{cursor:pointer;color:#e7c96d;font-weight:700}.social-lists details div{margin-top:8px}.profile-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}.action-btn{display:inline-flex;align-items:center;justify-content:center;padding:11px 16px;border-radius:10px;text-decoration:none;font-weight:700;border:0;cursor:pointer}.action-btn.primary{background:#d7b85f;color:#101827}.action-btn.secondary{background:#263d5b;color:#edf4ff}.blocked-users-list{margin-top:10px}.blocked-person{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;border-top:1px solid #263d5b}.blocked-person a{color:#e7c96d;text-decoration:none}.blocked-person button{background:#263d5b;color:white;border:0;border-radius:8px;padding:7px 10px;cursor:pointer}.menu-pop{max-height:70vh;overflow:auto}@media(max-width:600px){body{padding:12px}.profile{padding:14px}.avatar{width:64px;height:64px}.profile-head{gap:10px;padding-right:46px}}
-    </style></head><body><main class="wrap"><div class="topbar"><a class="back" href="/desktop/home">← Voltar ao Desktop</a><span class="muted">AERON · Perfil</span></div>{{ banner_html|safe }}<section class="profile"><div class="profile-head"><img class="avatar" src="/avatar/{{ avatar }}" alt="Avatar"><div class="identity"><h1 style="margin:0 0 6px">{{ name }} {{ badge_html|safe }}</h1><p class="muted" style="margin:0 0 6px">@{{ username }} · ID: {{ target_id }}</p><small style="color:#e7c96d">{{ role_label }}</small>{{ profession_html|safe }}</div><details class="menu"><summary aria-label="Mais opções">⋯</summary><div class="menu-pop">{{ menu_actions_html|safe }}<details class="more-info"><summary>Mais informações</summary><p>Grupos: {{ group_count }}</p><p>Conta criada em: {{ created_label }}</p></details></div></details></div>{{ bio_html|safe }}{{ social_stats_html|safe }}{{ profile_actions_html|safe }}<div style="margin-top:12px">{{ links_html|safe }}</div></section><section class="section"><h2>Publicações</h2>{{ cards|safe }}</section><section class="section"><h2>🚘 A minha garagem</h2><p class="muted">Os automóveis que {{ owner_word }} mostrar no perfil.</p><div class="vehicle-grid">{{ garage_html|safe }}</div></section><section class="section"><h2>☆ Lista de desejos</h2><p class="muted">Os automóveis que {{ owner_word }} gostaria de ter.</p><div class="vehicle-grid">{{ wishlist_html|safe }}</div></section></main><script>
+    </style></head><body><main class="wrap"><div class="topbar"><a class="back" href="/desktop/home">← Voltar para AERON</a><span class="muted">AERON · Perfil</span></div>{{ banner_html|safe }}<section class="profile"><div class="profile-head"><img class="avatar" src="/avatar/{{ avatar }}" alt="Avatar"><div class="identity"><h1 style="margin:0 0 6px">{{ name }} {{ badge_html|safe }}</h1><p class="muted" style="margin:0 0 6px">@{{ username }} · ID: {{ target_id }}</p><small style="color:#e7c96d">{{ role_label }}</small>{{ profession_html|safe }}</div><details class="menu"><summary aria-label="Mais opções">⋯</summary><div class="menu-pop">{{ menu_actions_html|safe }}<details class="more-info"><summary>Mais informações</summary><p>Grupos: {{ group_count }}</p><p>Conta criada em: {{ created_label }}</p></details></div></details></div>{{ bio_html|safe }}{{ social_stats_html|safe }}{{ profile_actions_html|safe }}<div style="margin-top:12px">{{ links_html|safe }}</div></section><section class="section"><h2>Publicações</h2>{{ cards|safe }}</section><section class="section"><h2>🚘 A minha garagem</h2><p class="muted">Os automóveis que {{ owner_word }} mostrar no perfil.</p><div class="vehicle-grid">{{ garage_html|safe }}</div></section><section class="section"><h2>☆ Lista de desejos</h2><p class="muted">Os automóveis que {{ owner_word }} gostaria de ter.</p><div class="vehicle-grid">{{ wishlist_html|safe }}</div></section></main><script>
 const AERON_VIEWER_ID={{ viewer_id|tojson }};
 const AERON_TARGET_ID={{ target_id|tojson }};
 const AERON_OWN_PROFILE={{ own_profile|tojson }};
-async function aeronToggleFollow(){const b=document.getElementById('profile-follow-btn');if(!b)return;b.disabled=true;try{const r=await fetch('/users/'+AERON_TARGET_ID+'/follow',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:AERON_VIEWER_ID})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível atualizar o seguimento.');if(d.pending)b.textContent='Pedido enviado · Cancelar';else if(d.cancelled)b.textContent='Seguir';else b.textContent=d.following?'Deixar de seguir':'Seguir';}catch(e){alert(e.message)}finally{b.disabled=false}}
+async function aeronToggleFollow(){const b=document.getElementById('profile-follow-btn');if(!b)return;const antes=b.textContent;b.disabled=true;try{const r=await fetch('/users/'+AERON_TARGET_ID+'/follow',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:AERON_VIEWER_ID})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível atualizar o seguimento.');if(d.pending){b.textContent='Pedido enviado · Cancelar';b.classList.remove('primary');b.classList.add('secondary')}else if(d.cancelled){b.textContent='Seguir';b.classList.remove('secondary');b.classList.add('primary')}else{b.textContent=d.following?'Deixar de seguir':'Seguir';b.classList.toggle('secondary',!!d.following);b.classList.toggle('primary',!d.following);const count=document.getElementById('profile-followers-count');if(count){const n=Number(count.textContent)||0;count.textContent=String(Math.max(0,n+(d.following?1:-1)))}}}catch(e){b.textContent=antes;alert(e.message)}finally{b.disabled=false}}
 async function aeronReportProfile(){const motivo=prompt('Motivo da denúncia:');if(!motivo)return;try{const r=await fetch('/users/'+AERON_TARGET_ID+'/report',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:AERON_VIEWER_ID,motivo})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível enviar a denúncia.');alert(d.message||d.msg||'Denúncia enviada.')}catch(e){alert(e.message)}}
 async function aeronBlockProfile(){if(!confirm('Queres bloquear este utilizador?'))return;try{const r=await fetch('/users/'+AERON_TARGET_ID+'/block',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:AERON_VIEWER_ID})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível bloquear.');alert('Utilizador bloqueado.');window.location.href='/desktop/home'}catch(e){alert(e.message)}}
 async function loadBlockedUsers(){const box=document.getElementById('blocked-users-list');if(!box)return;box.innerHTML='<p class="muted">A carregar...</p>';try{const r=await fetch('/mobile/messages/blocked',{credentials:'same-origin',cache:'no-store'});const d=await r.json();if(!r.ok)throw new Error(d.msg||d.error||'Não foi possível carregar a lista.');box.innerHTML='';(d.users||[]).forEach(p=>{const row=document.createElement('div');row.className='blocked-person';const a=document.createElement('a');a.href='/desktop/profile/'+p.id;a.textContent='@'+(p.username||p.nome||'utilizador');const b=document.createElement('button');b.textContent='Desbloquear';b.onclick=()=>aeronUnblockUser(p.id);row.append(a,b);box.appendChild(row)});if(!box.children.length)box.innerHTML='<p class="muted">Não tens utilizadores bloqueados.</p>'}catch(e){box.textContent=e.message}}
@@ -24674,8 +24697,9 @@ def aeron_privacy_and_branding_injection(response):
         if request.path == "/desktop/home" and 'aeron-switch-account-menu' not in html:
             menu_marker = '<div class="menu" id="menu">'
             menu_link = '<a id="aeron-switch-account-menu" href="/desktop/switch-account" style="display:block;padding:12px 14px;color:#e7c96d;text-decoration:none;font-weight:800">⇄ Trocar de conta</a>'
-            if menu_marker in html:
-                html = html.replace(menu_marker, menu_marker + menu_link, 1)
+            logout_marker = '<button class="logout" onclick="terminarSessao()">'
+            if menu_marker in html and logout_marker in html:
+                html = html.replace(logout_marker, menu_link + logout_marker, 1)
                 response.set_data(html)
                 response.headers["Content-Length"] = str(len(response.get_data()))
         if "id=\"aeron-privacy-layer\"" not in html and re.search(r"</body>",html,re.I):
