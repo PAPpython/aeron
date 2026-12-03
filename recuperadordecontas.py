@@ -2971,6 +2971,22 @@ def check_recovery_email():
 
 
 # ================= POSTS LIST =================
+def _aeron_safe_rows(model, **filters):
+    try:
+        return model.query.filter_by(**filters).all()
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Tabela/consulta opcional indisponível no feed: %s", getattr(model, "__tablename__", model))
+        return []
+
+def _aeron_safe_count(model, **filters):
+    try:
+        return model.query.filter_by(**filters).count()
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Contagem opcional indisponível no feed: %s", getattr(model, "__tablename__", model))
+        return 0
+
 @app.route("/posts", methods=["GET"])
 def listar_posts():
 
@@ -3036,9 +3052,14 @@ def listar_posts():
         if p.original_post_id and p.original_post_id not in ids_posts_imagens:
             ids_posts_imagens.append(p.original_post_id)
 
-        registos_imagem = PostImage.query.filter(
-            PostImage.post_id.in_(ids_posts_imagens)
-        ).all()
+        try:
+            registos_imagem = PostImage.query.filter(
+                PostImage.post_id.in_(ids_posts_imagens)
+            ).all()
+        except Exception:
+            db.session.rollback()
+            app.logger.exception("Não foi possível carregar imagens do feed para o post %s", p.id)
+            registos_imagem = []
 
         for img in registos_imagem:
             caminho_img = (img.caminho or "").strip()
@@ -3069,9 +3090,7 @@ def listar_posts():
         # ======================================
         ficheiros = []
 
-        for f in PostFile.query.filter_by(
-            post_id=p.id
-        ).all():
+        for f in _aeron_safe_rows(PostFile, post_id=p.id):
 
             ficheiros.append({
                 "id": f.id,
@@ -3085,9 +3104,7 @@ def listar_posts():
         # ======================================
         hashtags = []
 
-        for h in PostHashtag.query.filter_by(
-            post_id=p.id
-        ).all():
+        for h in _aeron_safe_rows(PostHashtag, post_id=p.id):
 
             hashtags.append(h.hashtag)
 
@@ -3097,9 +3114,7 @@ def listar_posts():
         # ======================================
         links = []
 
-        for link in PostLink.query.filter_by(
-            post_id=p.id
-        ).all():
+        for link in _aeron_safe_rows(PostLink, post_id=p.id):
 
             links.append(link.url)
 
@@ -3109,9 +3124,7 @@ def listar_posts():
         # ======================================
         mencoes = []
 
-        for mencao in PostMention.query.filter_by(
-            post_id=p.id
-        ).all():
+        for mencao in _aeron_safe_rows(PostMention, post_id=p.id):
 
             utilizador_mencionado = db.session.get(
                 User,
@@ -3148,13 +3161,9 @@ def listar_posts():
                 if p.data else None
             ),
 
-            "likes": Like.query.filter_by(
-                post_id=real_id
-            ).count(),
+            "likes": _aeron_safe_count(Like, post_id=real_id),
 
-            "comentarios": Comment.query.filter_by(
-                post_id=real_id
-            ).count(),
+            "comentarios": _aeron_safe_count(Comment, post_id=real_id),
 
             "autor": {
                 "id": autor.id,
@@ -8086,10 +8095,12 @@ def admin_tickets():
 
             </div>
 
-            <a class="button primary"
-               href="/admin/ticket/{t.id}">
-                Abrir ticket →
-            </a>
+            <div class="actions">
+                <a class="button primary" href="/admin/ticket/{t.id}">Abrir ticket →</a>
+                <form method="POST" action="/admin/ticket/{t.id}/delete" onsubmit="return confirm('Apagar definitivamente o ticket #{t.id} e as respetivas mensagens? Esta ação não pode ser anulada.');">
+                    <button class="button danger" type="submit">🗑 Apagar ticket</button>
+                </form>
+            </div>
 
         </article>
         """
@@ -8282,6 +8293,9 @@ def admin_tickets():
                 </a>
 
                 {resolver_html}
+                <form method="POST" action="/admin/report/{r.id}/delete" onsubmit="return confirm('Apagar definitivamente esta denúncia?');">
+                    <button class="button danger" type="submit">🗑 Apagar denúncia</button>
+                </form>
 
             </div>
 
@@ -8437,6 +8451,9 @@ def admin_tickets():
                 </a>
 
                 {resolver_html}
+                <form method="POST" action="/admin/message-report/{r.id}/delete" onsubmit="return confirm('Apagar definitivamente esta denúncia de mensagem?');">
+                    <button class="button danger" type="submit">🗑 Apagar denúncia</button>
+                </form>
 
             </div>
 
@@ -9057,6 +9074,75 @@ def admin_tickets():
     </html>
     """
 
+@app.route("/admin/ticket/<int:ticket_id>/delete", methods=["POST"])
+def aeron_admin_delete_ticket(ticket_id):
+    admin_id = session.get("admin_ticket_id")
+    if not admin_id or not is_admin(admin_id):
+        return redirect("/admin/tickets/login")
+    ticket = db.session.get(Ticket, ticket_id)
+    if not ticket:
+        return "Ticket não encontrado.", 404
+    try:
+        # Remover primeiro as mensagens para respeitar a chave estrangeira.
+        TicketMessage.query.filter_by(ticket_id=ticket.id).delete(synchronize_session=False)
+        ticket_title = str(ticket.title or "")
+        db.session.delete(ticket)
+        db.session.commit()
+        try:
+            registar_acao_admin(admin_id=int(admin_id), action="ticket_deleted", target_type="ticket", target_id=ticket_id, description=f"Ticket #{ticket_id} apagado ({ticket_title[:100]})")
+        except Exception:
+            app.logger.exception("Não foi possível registar a eliminação do ticket %s", ticket_id)
+        return redirect("/admin/tickets")
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Erro ao apagar ticket %s", ticket_id)
+        return "Não foi possível apagar o ticket. Verifica se existem outros registos associados.", 500
+
+
+@app.route("/admin/report/<int:report_id>/delete", methods=["POST"])
+def aeron_admin_delete_report(report_id):
+    admin_id = session.get("admin_ticket_id")
+    if not admin_id or not is_admin(admin_id):
+        return redirect("/admin/tickets/login")
+    report = db.session.get(Report, report_id)
+    if not report:
+        return "Denúncia não encontrada.", 404
+    try:
+        db.session.delete(report)
+        db.session.commit()
+        try:
+            registar_acao_admin(admin_id=int(admin_id), action="report_deleted", target_type="report", target_id=report_id, description=f"Denúncia #{report_id} apagada")
+        except Exception:
+            app.logger.exception("Não foi possível registar a eliminação da denúncia %s", report_id)
+        return redirect("/admin/tickets?section=reports")
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Erro ao apagar denúncia %s", report_id)
+        return "Não foi possível apagar a denúncia.", 500
+
+
+@app.route("/admin/message-report/<int:report_id>/delete", methods=["POST"])
+def aeron_admin_delete_message_report(report_id):
+    admin_id = session.get("admin_ticket_id")
+    if not admin_id or not is_admin(admin_id):
+        return redirect("/admin/tickets/login")
+    report = db.session.get(MessageReport, report_id)
+    if not report:
+        return "Denúncia de mensagem não encontrada.", 404
+    try:
+        db.session.delete(report)
+        db.session.commit()
+        try:
+            registar_acao_admin(admin_id=int(admin_id), action="message_report_deleted", target_type="message_report", target_id=report_id, description=f"Denúncia de mensagem #{report_id} apagada")
+        except Exception:
+            app.logger.exception("Não foi possível registar a eliminação da denúncia de mensagem %s", report_id)
+        return redirect("/admin/tickets?section=reports")
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Erro ao apagar denúncia de mensagem %s", report_id)
+        return "Não foi possível apagar a denúncia de mensagem.", 500
+
+
 @app.route("/admin/report/<int:report_id>/resolve", methods=["POST"])
 def resolver_denuncia_report(report_id):
     admin_id = session.get("admin_ticket_id") or session.get("user_id")
@@ -9218,6 +9304,14 @@ def request_close_user(ticket_id):
     ticket = Ticket.query.get(ticket_id)
     if not ticket:
         return "Ticket não encontrado", 404
+    try:
+        viewer_id = int(session.get("user_id") or 0)
+    except (TypeError, ValueError):
+        viewer_id = 0
+    if not viewer_id or viewer_id != int(ticket.user_id):
+        return "Não tens autorização para pedir o fecho deste ticket.", 403
+    if str(ticket.status or "").lower() in ("closed", "fechado", "fechada", "resolved", "resolvido", "resolvida"):
+        return "Este ticket já está fechado.", 409
 
     ticket.close_requested_by = "user"
     ticket.close_pending = True
@@ -9268,17 +9362,8 @@ def get_user_by_email():
 
 @app.route("/ticket/<int:ticket_id>/request-close/admin", methods=["POST"])
 def request_close_admin(ticket_id):
-
-    ticket = Ticket.query.get(ticket_id)
-    if not ticket:
-        return "Ticket não encontrado", 404
-
-    ticket.close_requested_by = "admin"
-    ticket.close_pending = True
-
-    db.session.commit()
-
-    return redirect(f"/admin/ticket/{ticket_id}")
+    # O pedido de fecho é uma ação exclusiva do titular do ticket.
+    return "Apenas o utilizador pode pedir o fecho do ticket.", 403
 
 @app.route("/ticket/<int:ticket_id>/confirm-close", methods=["POST"])
 def confirm_close(ticket_id):
@@ -9286,6 +9371,14 @@ def confirm_close(ticket_id):
     ticket = Ticket.query.get(ticket_id)
     if not ticket:
         return "Ticket não encontrado", 404
+    try:
+        viewer_id = int(session.get("user_id") or 0)
+    except (TypeError, ValueError):
+        viewer_id = 0
+    if not viewer_id or viewer_id != int(ticket.user_id):
+        return "Apenas o utilizador que criou o ticket pode confirmar o fecho.", 403
+    if not bool(getattr(ticket, "close_pending", False)) or str(getattr(ticket, "close_requested_by", "") or "").lower() != "user":
+        return "Não existe um pedido de fecho pendente do utilizador.", 409
 
     ja_estava_fechado = str(ticket.status or "").lower() in {
         "closed", "fechado", "fechada", "resolved", "resolvido", "resolvida"
@@ -10135,6 +10228,12 @@ def ping():
 def view_ticket(ticket_id):
 
     ticket = Ticket.query.get_or_404(ticket_id)
+    try:
+        viewer_id = int(session.get("user_id") or 0)
+    except (TypeError, ValueError):
+        viewer_id = 0
+    if not viewer_id or viewer_id != int(ticket.user_id):
+        return "Não tens autorização para consultar este ticket.", 403
 
     user = User.query.get(ticket.user_id)
     admin = User.query.get(ticket.admin_id) if ticket.admin_id else None
@@ -10621,6 +10720,14 @@ def ticket_reply(ticket_id):
 @app.route("/ticket/<int:ticket_id>/request-close/user", methods=["POST"])
 def ticket_request_close_user(ticket_id):
     ticket = Ticket.query.get_or_404(ticket_id)
+    try:
+        viewer_id = int(session.get("user_id") or 0)
+    except (TypeError, ValueError):
+        viewer_id = 0
+    if not viewer_id or viewer_id != int(ticket.user_id):
+        return "Não tens autorização para pedir o fecho deste ticket.", 403
+    if str(ticket.status or "").lower() in ("closed", "fechado", "fechada", "resolved", "resolvido", "resolvida"):
+        return "Este ticket já está fechado.", 409
     ticket.close_pending = True
     ticket.close_requested_by = "user"
     db.session.commit()
@@ -10632,6 +10739,14 @@ def ticket_request_close_user(ticket_id):
 @app.route("/ticket/<int:ticket_id>/confirm-close", methods=["POST"])
 def ticket_confirm_close(ticket_id):
     ticket = Ticket.query.get_or_404(ticket_id)
+    try:
+        viewer_id = int(session.get("user_id") or 0)
+    except (TypeError, ValueError):
+        viewer_id = 0
+    if not viewer_id or viewer_id != int(ticket.user_id):
+        return "Apenas o utilizador que criou o ticket pode confirmar o fecho.", 403
+    if not bool(getattr(ticket, "close_pending", False)) or str(getattr(ticket, "close_requested_by", "") or "").lower() != "user":
+        return "Não existe um pedido de fecho pendente do utilizador.", 409
     ticket.status = "closed"
     ticket.close_pending = False
     db.session.commit()
@@ -15938,6 +16053,34 @@ def mobile_email_envio(destino, assunto, corpo_html):
 # IDENTIFICAR UTILIZADOR
 # =====================================================
 
+def _aeron_garage_payload(user_id, collection):
+    """Lê uma coleção do utilizador sem depender do painel AERON AUTO."""
+    try:
+        # db.create_all() não apaga dados; checkfirst também protege instalações
+        # onde a tabela ainda não tenha sido criada.
+        GarageVehicle.__table__.create(bind=db.engine, checkfirst=True)
+        rows = (GarageVehicle.query
+                .filter_by(user_id=user_id, collection=collection)
+                .order_by(GarageVehicle.created_at.desc())
+                .all())
+        return [{
+            "id": x.id,
+            "collection": x.collection,
+            "make": x.make,
+            "model": x.model,
+            "year": x.year,
+            "version": x.version,
+            "description": x.description,
+            "photo_url": x.photo_url,
+            "photo_source_url": x.photo_source_url,
+            "is_public": x.is_public,
+            "created_at": x.created_at.isoformat() if x.created_at else None
+        } for x in rows]
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Erro ao carregar a coleção %s do utilizador %s", collection, user_id)
+        return None
+
 @app.route("/mobile/me", methods=["GET"])
 def mobile_me():
 
@@ -15970,6 +16113,10 @@ def mobile_me():
         "email_recuperacao": (
             getattr(user, "email_recuperacao", "") or ""
         ),
+        # Enviar as coleções juntamente com o perfil evita chamadas paralelas
+        # que, na versão desktop, podiam ficar presas em carregamento.
+        "garage": _aeron_garage_payload(user.id, "owned") or [],
+        "wishlist": _aeron_garage_payload(user.id, "wishlist") or [],
         "privacidade": mobile_privacidade(user)
     }), 200
 
@@ -18841,7 +18988,6 @@ def aeron_mobile_home():
                             <div id="profile-profession-label" style="color:#9eafc7;font-size:12px;margin-top:3px"></div>
                         </div>
 
-                        <a href="/avisos" style="display:inline-flex;align-items:center;gap:7px;margin-top:12px;padding:9px 13px;border:1px solid #8a7135;border-radius:10px;color:#e7c96d;text-decoration:none">🔔 Avisos da conta</a>
                         <div class="profile-actions" style="display:flex;gap:9px;flex-wrap:wrap;margin-top:15px">
                         <button class="publish-button" type="button" onclick="abrirEditorAvatar()">🖼 Alterar avatar</button>
                         <button class="publish-button" type="button" onclick="abrirEditorBanner()">🎨 Alterar banner</button>
@@ -18991,6 +19137,8 @@ def aeron_mobile_home():
                     </p>
 
                 </div>
+
+                <a href="/avisos" style="display:inline-flex;align-items:center;gap:7px;margin:0 0 14px;padding:10px 14px;border:1px solid #8a7135;border-radius:10px;color:#e7c96d;text-decoration:none;background:#101d30">🔔 Avisos da conta</a>
 
                 <div class="post" id="notifications-list">
                     A carregar notificações...
@@ -20860,17 +21008,20 @@ def aeron_mobile_home():
                 const box = document.getElementById("profile-garage-list");
                 if (!box) return;
                 try {
-                    const r = await fetch("/api/garage?collection=owned", {credentials:"same-origin"});
-                    const d = await r.json();
-                    if (!r.ok) throw new Error(d.error || "Erro ao carregar garagem");
+                    let items = Array.isArray(utilizador && utilizador.garage) ? utilizador.garage : null;
+                    if (!items) {
+                        const r = await fetch("/api/garage?collection=owned", {credentials:"same-origin", cache:"no-store", headers:{"Accept":"application/json"}});
+                        const d = await r.json();
+                        if (!r.ok) throw new Error(d.error || "Erro ao carregar garagem (HTTP " + r.status + ").");
+                        items = Array.isArray(d.items) ? d.items : [];
+                    }
                     box.innerHTML = "";
-                    const items = Array.isArray(d.items) ? d.items : [];
                     if (!items.length) { box.innerHTML = '<div class="empty">Ainda não adicionaste automóveis à tua garagem.</div>'; return; }
                     items.forEach(v => {
                         const card = document.createElement("div");
                         card.className = "post";
                         card.style.minWidth = "0";
-                        if (v.photo_url) { const image = document.createElement("img"); image.src = v.photo_url; image.alt = (v.make || "") + " " + (v.model || ""); image.style.cssText = "width:100%;height:130px;object-fit:cover;border-radius:10px"; card.appendChild(image); }
+                        if (v.photo_url) { const image = document.createElement("img"); image.src = v.photo_url; image.alt = (v.make || "") + " " + (v.model || ""); image.style.cssText = "width:100%;height:130px;object-fit:cover;border-radius:10px"; image.onerror = function(){this.style.display="none"}; card.appendChild(image); }
                         const title = document.createElement("strong"); title.textContent = (v.make || "") + " " + (v.model || "");
                         const year = document.createElement("p"); year.style.color = "#94a3b8"; year.textContent = v.year || "Ano não indicado";
                         card.append(title, year); box.appendChild(card);
@@ -20882,15 +21033,19 @@ def aeron_mobile_home():
                 const box = document.getElementById("profile-wishlist-list");
                 if (!box) return;
                 try {
-                    const r = await fetch("/api/garage?collection=wishlist", {credentials:"same-origin"});
-                    const d = await r.json();
-                    if (!r.ok) throw new Error(d.error || "Não foi possível carregar a lista de desejos (HTTP " + r.status + ").");
-                    if (!d || !Array.isArray(d.items)) throw new Error("Resposta inválida da lista de desejos.");
+                    let items = Array.isArray(utilizador && utilizador.wishlist) ? utilizador.wishlist : null;
+                    if (!items) {
+                        const r = await fetch("/api/garage?collection=wishlist", {credentials:"same-origin", cache:"no-store", headers:{"Accept":"application/json"}});
+                        const d = await r.json();
+                        if (!r.ok) throw new Error(d.error || "Não foi possível carregar a lista de desejos (HTTP " + r.status + ").");
+                        if (!d || !Array.isArray(d.items)) throw new Error("Resposta inválida da lista de desejos.");
+                        items = d.items;
+                    }
                     box.innerHTML = "";
-                    if (!(d.items || []).length) { box.innerHTML = '<div class="empty">Ainda não adicionaste carros à tua lista de desejos.</div>'; return; }
-                    d.items.forEach(v => {
+                    if (!items.length) { box.innerHTML = '<div class="empty">Ainda não adicionaste carros à tua lista de desejos.</div>'; return; }
+                    items.forEach(v => {
                         const card=document.createElement("div"); card.className="post";
-                        if(v.photo_url){const im=document.createElement("img");im.src=v.photo_url;im.alt=(v.make||"")+" "+(v.model||"");im.style.cssText="width:100%;height:130px;object-fit:cover;border-radius:10px";card.appendChild(im)}
+                        if(v.photo_url){const im=document.createElement("img");im.src=v.photo_url;im.alt=(v.make||"")+" "+(v.model||"");im.style.cssText="width:100%;height:130px;object-fit:cover;border-radius:10px";im.onerror=function(){this.style.display="none"};card.appendChild(im)}
                         const title=document.createElement("strong");title.textContent=(v.make||"")+" "+(v.model||"");
                         const year=document.createElement("p");year.textContent=v.year||"Ano não indicado";year.style.color="#94a3b8";card.append(title,year);box.appendChild(card);
                     });
@@ -23240,9 +23395,7 @@ def open_ticket(ticket_id):
 
                 {"".join([])}
 
-                {"<form method='POST' action='/ticket/" + str(ticket.id) + "/confirm-close'><button class='button green' type='submit'>✔ Confirmar fecho</button></form>" if not is_closed and close_pending else ""}
-
-                {"<form method='POST' action='/ticket/" + str(ticket.id) + "/request-close/admin'><button class='button red' type='submit'>🔒 Pedir fecho</button></form>" if not is_closed and not close_pending else ""}
+                <p style="color:#94a3b8;font-size:12px">O fecho e a confirmação são efetuados pelo utilizador na sua área de suporte.</p>
 
                 {"<form method='POST' action='/ticket/" + str(ticket.id) + "/reopen'><button class='button green' type='submit'>🔓 Reabrir ticket</button></form>" if is_closed else ""}
 
@@ -23715,16 +23868,63 @@ def aeron_desktop_public_profile(user_id):
         return "Perfil não encontrado.", 404
     if not getattr(target, "mostrar_jpublicamente", True) and viewer.id != target.id and not _aeron_is_admin(viewer):
         return "Este perfil é privado.", 403
+
+    from markupsafe import escape
     posts = Post.query.filter_by(autor_id=target.id).order_by(Post.data.desc()).limit(50).all()
     cards = []
     for post in posts:
         body = escape(post.texto or "")
-        image = (f'<img src="{escape(post.imagem)}" style="max-width:100%;border-radius:12px;margin-top:8px">' if post.imagem else "")
+        image_urls = []
+        try:
+            if getattr(post, "imagem", None):
+                image_urls.append(post.imagem)
+            if "PostImage" in globals():
+                for pi in PostImage.query.filter_by(post_id=post.id).all():
+                    value = getattr(pi, "image_url", None) or getattr(pi, "url", None) or getattr(pi, "caminho", None)
+                    if value and value not in image_urls:
+                        image_urls.append(value)
+        except Exception:
+            db.session.rollback()
+            app.logger.exception("Erro ao carregar imagens do perfil %s", target.id)
+        images_html = "".join(f'<img src="{escape(str(url))}" alt="Imagem da publicação" loading="lazy" style="max-width:100%;max-height:520px;object-fit:contain;border-radius:12px;margin-top:8px">' for url in image_urls)
         stamp = post.data.strftime("%d/%m/%Y %H:%M") if post.data else ""
-        cards.append(f'<article style="background:#101d30;border:1px solid #263d5b;border-radius:14px;padding:15px;margin:12px 0"><div style="white-space:pre-wrap">{body}</div>{image}<small style="color:#9eafc7">{stamp}</small></article>')
+        cards.append(f'<article style="background:#101d30;border:1px solid #263d5b;border-radius:14px;padding:15px;margin:12px 0"><div style="white-space:pre-wrap">{body}</div>{images_html}<small style="color:#9eafc7">{escape(stamp)}</small></article>')
+
+    # No perfil próprio, o utilizador vê as suas duas coleções completas.
+    # Nos perfis de terceiros, só são apresentados veículos marcados como públicos.
+    own_profile = viewer.id == target.id
+    garage_items = []
+    wishlist_items = []
+    try:
+        GarageVehicle.__table__.create(bind=db.engine, checkfirst=True)
+        base_query = GarageVehicle.query.filter_by(user_id=target.id)
+        if not own_profile:
+            base_query = base_query.filter_by(is_public=True)
+        garage_items = base_query.filter_by(collection="owned").order_by(GarageVehicle.created_at.desc()).all()
+        wishlist_items = base_query.filter_by(collection="wishlist").order_by(GarageVehicle.created_at.desc()).all()
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Erro ao carregar garagem/lista de desejos do perfil %s", target.id)
+
+    def vehicle_cards(items, empty_text):
+        if not items:
+            return f'<p style="color:#9eafc7">{empty_text}</p>'
+        output=[]
+        for vehicle in items:
+            photo = getattr(vehicle, "photo_url", None)
+            photo_html = f'<img src="{escape(str(photo))}" alt="{escape(str(vehicle.make))} {escape(str(vehicle.model))}" loading="lazy" style="width:100%;height:150px;object-fit:cover;border-radius:10px;margin-bottom:9px">' if photo else ''
+            title = " ".join(str(x) for x in [vehicle.make, vehicle.model] if x)
+            subtitle = " · ".join(str(x) for x in [getattr(vehicle,"year",None), getattr(vehicle,"version",None)] if x)
+            description = getattr(vehicle,"description",None) or ""
+            output.append(f'<article style="background:#0b1728;border:1px solid #29415f;border-radius:12px;padding:12px;min-width:0">{photo_html}<strong>{escape(title)}</strong><div style="color:#9eafc7;font-size:13px;margin-top:4px">{escape(subtitle)}</div><p style="white-space:pre-wrap;color:#cbd5e1">{escape(str(description))}</p></article>')
+        return ''.join(output)
+
+    garage_html = vehicle_cards(garage_items, "Ainda não existem automóveis na garagem.")
+    wishlist_html = vehicle_cards(wishlist_items, "Ainda não existem automóveis na lista de desejos.")
+
     avatar = escape(str(getattr(target, "avatar", "") or "default.png"))
     banner = escape(str(getattr(target, "banner", "") or ""))
-    banner_html = f'<div style="height:150px;background:center/cover url(\'/banner/{banner}\');border-radius:14px"></div>' if banner else ""
+    banner_html = f'<div style="height:170px;background:center/cover url(\'/banner/{banner}\');border-radius:14px"></div>' if banner else ""
     extra = UserProfileExtra.query.filter_by(user_id=target.id).first()
     verified = bool(AeronVerifiedBadge.query.filter_by(user_id=target.id).first()) or _aeron_atualizar_selo_verificado(target)
     role_label = (extra.public_role if extra else None) or ("Administrador" if target.role == "admin" else "Moderador" if target.role == "moderator" else "Utilizador")
@@ -23733,15 +23933,21 @@ def aeron_desktop_public_profile(user_id):
     except Exception: links=[]
     links_html="".join(f'<a href="{escape(x.get("url",""))}" target="_blank" rel="noopener noreferrer" style="display:inline-flex;gap:7px;margin:5px;padding:9px 12px;border:1px solid #36547a;border-radius:9px;color:#e7c96d;text-decoration:none">{("📸" if "instagram" in x.get("url","").lower() else "▶️" if "youtube" in x.get("url","").lower() else "🔗")} {escape(x.get("label","Link"))}</a>' for x in links if isinstance(x,dict) and x.get("url"))
     badge_html='<img src="https://img.icons8.com/?size=100&id=p9jKUHLk5ejE&format=png&color=000000" alt="Verificado" title="Conta verificada" style="width:19px;height:19px;vertical-align:middle;object-fit:contain" />' if verified else ''
-    profession_html=f'<p style="color:#e7c96d">{escape(extra.professional_category or "Conta profissional")}</p><p>{escape(extra.profession or "")}</p>' if extra and extra.professional_account else ''
-    template = """<!doctype html><html lang=\"pt\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Perfil AERON</title><body style=\"margin:0;background:#080d18;color:#edf4ff;font-family:Arial;padding:22px\"><main style=\"max-width:850px;margin:auto\"><a href=\"/auto\" style=\"color:#e5c76b\">Voltar à AERON AUTO</a>{{ banner_html|safe }}<section style=\"background:#101d30;padding:20px;border-radius:16px;margin-top:14px\"><div style=\"display:flex;align-items:center;gap:15px\"><img src=\"/avatar/{{ avatar }}\" style=\"width:82px;height:82px;border-radius:50%;object-fit:cover\"><div><h1 style=\"margin:0\">{{ name }}{{ badge_html|safe }}</h1><p style=\"color:#9eafc7\">@{{ username }} · ID: {{ target_id }}</p><small style=\"color:#e7c96d\">{{ role_label }}</small>{{ profession_html|safe }}</div></div><details style="margin-left:auto;position:relative"><summary style="cursor:pointer;list-style:none;padding:8px 12px;border:1px solid #36547a;border-radius:10px;color:#e7c96d">⋯</summary><div style="position:absolute;right:0;top:40px;z-index:20;min-width:180px;background:#0b1728;border:1px solid #36547a;border-radius:10px;padding:8px"><button type="button" style="display:block;width:100%;text-align:left;background:none;border:0;color:#fca5a5;padding:9px;cursor:pointer" onclick="(function(){const motivo=prompt('Motivo da denúncia:');if(!motivo)return;fetch('/users/{{ target_id }}/report',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:{{ viewer_id }},motivo})}).then(r=>r.json()).then(d=>alert(d.error||'Denúncia enviada.')).catch(()=>alert('Erro ao denunciar.'))})()">Denunciar</button><button type="button" style="display:block;width:100%;text-align:left;background:none;border:0;color:#fca5a5;padding:9px;cursor:pointer" onclick="fetch('/users/{{ target_id }}/block',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:{{ viewer_id }}})}).then(r=>{if(!r.ok)throw Error('Não foi possível bloquear.');alert('Utilizador bloqueado.')}).catch(e=>alert(e.message))">Bloquear</button><a href="#profile-more-info" style="display:block;color:#e7c96d;padding:9px;text-decoration:none">Mais informações</a></div></details><div>{{ links_html|safe }}</div><details id="profile-more-info" style="margin-top:15px;background:#0b1728;border:1px solid #29415f;border-radius:12px;padding:12px"><summary style="cursor:pointer;color:#e7c96d;font-weight:800">Mais informações · Sobre mim</summary><p style="margin-top:10px;white-space:pre-wrap">{{ bio }}</p><p style="color:#aabbd2;margin-top:8px">Grupos: {{ group_count }}</p><p style="color:#aabbd2">Conta criada em: {{ created_label }}</p></details></section><h2>Publicações</h2>{{ cards|safe }}</main></body></html>"""
+    profession_html=f'<p style="color:#e7c96d;margin:5px 0">{escape(extra.professional_category or "Conta profissional")}</p><p style="margin:4px 0">{escape(extra.profession or "")}</p>' if extra and extra.professional_account else ''
     group_count = 0
     try:
         if "AeronCommunityGroupMember" in globals(): group_count = AeronCommunityGroupMember.query.filter_by(user_id=target.id, status="member").count()
     except Exception:
-        group_count = 0
+        db.session.rollback()
     created_label = target.created_at.strftime("%d/%m/%Y") if getattr(target, "created_at", None) else "Data não disponível"
-    return render_template_string(template, banner_html=banner_html, avatar=avatar, name=target.nome or target.username, username=target.username, target_id=target.id, viewer_id=viewer.id, bio=target.bio or "", cards="".join(cards) or "<p>Ainda não existem publicações.</p>", badge_html=badge_html, role_label=role_label, profession_html=profession_html, links_html=links_html, group_count=group_count, created_label=created_label)
+    bio_text = (getattr(target,"bio",None) or "").strip()
+    bio_html = f'<p style="margin:12px 0 0;color:#dbe5f3;white-space:pre-wrap">{escape(bio_text)}</p>' if bio_text else '<p style="margin:12px 0 0;color:#9eafc7">Ainda não existe uma biografia.</p>'
+
+    template = r"""<!doctype html><html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Perfil AERON</title><style>
+    *{box-sizing:border-box}body{margin:0;background:#080d18;color:#edf4ff;font-family:Arial;padding:22px}.wrap{max-width:900px;margin:auto}.topbar{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px}.back{display:inline-flex;padding:10px 14px;background:#d7b85f;color:#101827;border-radius:10px;text-decoration:none;font-weight:800}.profile{background:#101d30;padding:20px;border-radius:16px;margin-top:14px;border:1px solid #263d5b}.profile-head{display:flex;align-items:flex-start;gap:15px;position:relative;padding-right:52px}.identity{min-width:0}.avatar{width:82px;height:82px;border-radius:50%;object-fit:cover;flex-shrink:0}.menu{position:absolute;right:0;top:0}.menu summary{cursor:pointer;list-style:none;padding:9px 13px;border:1px solid #36547a;border-radius:10px;color:#e7c96d;font-size:22px;line-height:20px}.menu summary::-webkit-details-marker{display:none}.menu-pop{position:absolute;right:0;top:44px;z-index:30;width:220px;background:#0b1728;border:1px solid #36547a;border-radius:12px;padding:8px;box-shadow:0 12px 30px #0008}.menu-pop button,.menu-pop a{display:block;width:100%;text-align:left;background:none;border:0;color:#edf4ff;padding:10px;border-radius:8px;text-decoration:none;cursor:pointer;font-size:14px}.menu-pop button:hover,.menu-pop a:hover{background:#172a43}.more-info{padding:9px 10px;color:#e7c96d}.more-info summary{font-size:14px;border:0;padding:8px 0}.more-info p{color:#aabbd2;font-size:13px;margin:7px 0}.section{margin-top:22px}.section h2{font-size:20px}.vehicle-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}.muted{color:#9eafc7}@media(max-width:600px){body{padding:12px}.profile{padding:14px}.avatar{width:64px;height:64px}.profile-head{gap:10px;padding-right:46px}}
+    </style></head><body><main class="wrap"><div class="topbar"><a class="back" href="/desktop/home">← Voltar ao Desktop</a><span class="muted">AERON · Perfil</span></div>{{ banner_html|safe }}<section class="profile"><div class="profile-head"><img class="avatar" src="/avatar/{{ avatar }}" alt="Avatar"><div class="identity"><h1 style="margin:0 0 6px">{{ name }} {{ badge_html|safe }}</h1><p class="muted" style="margin:0 0 6px">@{{ username }} · ID: {{ target_id }}</p><small style="color:#e7c96d">{{ role_label }}</small>{{ profession_html|safe }}</div><details class="menu"><summary aria-label="Mais opções">⋯</summary><div class="menu-pop"><button type="button" onclick="(function(){const motivo=prompt('Motivo da denúncia:');if(!motivo)return;fetch('/users/{{ target_id }}/report',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:{{ viewer_id }},motivo})}).then(r=>r.json()).then(d=>alert(d.error||'Denúncia enviada.')).catch(()=>alert('Erro ao denunciar.'))})()">🚩 Denunciar</button><button type="button" onclick="fetch('/users/{{ target_id }}/block',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:{{ viewer_id }}})}).then(r=>{if(!r.ok)throw Error('Não foi possível bloquear.');alert('Utilizador bloqueado.')}).catch(e=>alert(e.message))">🚫 Bloquear</button><details class="more-info"><summary>Mais informações</summary><p>Grupos: {{ group_count }}</p><p>Conta criada em: {{ created_label }}</p></details></div></details></div>{{ bio_html|safe }}<div style="margin-top:12px">{{ links_html|safe }}</div></section><section class="section"><h2>Publicações</h2>{{ cards|safe }}</section><section class="section"><h2>🚘 A minha garagem</h2><p class="muted">Os automóveis que {{ owner_word }} mostrar no perfil.</p><div class="vehicle-grid">{{ garage_html|safe }}</div></section><section class="section"><h2>☆ Lista de desejos</h2><p class="muted">Os automóveis que {{ owner_word }} gostaria de ter.</p><div class="vehicle-grid">{{ wishlist_html|safe }}</div></section></main></body></html>"""
+    owner_word = "escolheste" if own_profile else "escolheu"
+    return render_template_string(template, banner_html=banner_html, avatar=avatar, name=target.nome or target.username, username=target.username, target_id=target.id, viewer_id=viewer.id, bio_html=bio_html, cards="".join(cards) or "<p class='muted'>Ainda não existem publicações.</p>", badge_html=badge_html, role_label=role_label, profession_html=profession_html, links_html=links_html, group_count=group_count, created_label=created_label, garage_html=garage_html, wishlist_html=wishlist_html, owner_word=owner_word)
 
 @app.route("/api/auto/upload-image", methods=["POST"])
 def aeron_auto_upload_image():
@@ -23773,23 +23979,30 @@ def aeron_auto_serve_image(filename):
 
 @app.route("/api/garage", methods=["GET", "POST"])
 def aeron_api_garage():
-    user = _aeron_auto_user()
+    # Usa a mesma sessão que autentica /mobile/me e /desktop/home.
+    user = mobile_user_atual()
     if not user:
-        return _aeron_auto_json_error("Inicia sessão para continuar.", 401)
+        return _aeron_auto_json_error("A sessão expirou. Inicia sessão novamente.", 401)
     if request.method == "GET":
         collection = (request.args.get("collection") or "owned").lower()
         if collection not in ("owned", "wishlist"):
             return _aeron_auto_json_error("Coleção inválida.")
-        query = GarageVehicle.query.filter_by(user_id=user.id, collection=collection)
-        if collection == "owned" and request.args.get("profile") == "1":
-            query = query.filter_by(is_public=True)
-        items = query.order_by(GarageVehicle.created_at.desc()).all()
-        return jsonify(status="ok", items=[{
-            "id": x.id, "collection": x.collection, "make": x.make, "model": x.model,
-            "year": x.year, "version": x.version, "description": x.description,
-            "photo_url": x.photo_url, "photo_source_url": x.photo_source_url, "is_public": x.is_public,
-            "created_at": x.created_at.isoformat() if x.created_at else None
-        } for x in items])
+        try:
+            GarageVehicle.__table__.create(bind=db.engine, checkfirst=True)
+            query = GarageVehicle.query.filter_by(user_id=user.id, collection=collection)
+            if collection == "owned" and request.args.get("profile") == "1":
+                query = query.filter_by(is_public=True)
+            items = query.order_by(GarageVehicle.created_at.desc()).all()
+            return jsonify(status="ok", items=[{
+                "id": x.id, "collection": x.collection, "make": x.make, "model": x.model,
+                "year": x.year, "version": x.version, "description": x.description,
+                "photo_url": x.photo_url, "photo_source_url": x.photo_source_url, "is_public": x.is_public,
+                "created_at": x.created_at.isoformat() if x.created_at else None
+            } for x in items])
+        except Exception:
+            db.session.rollback()
+            app.logger.exception("Erro ao consultar %s do utilizador %s", collection, user.id)
+            return _aeron_auto_json_error("Não foi possível consultar esta coleção. Verifica os registos da base de dados no Render.", 500)
     data = request.get_json(silent=True) or {}
     collection = str(data.get("collection") or "owned").lower()
     make = str(data.get("make") or "").strip()[:80]
