@@ -58,6 +58,7 @@ app.config["UPLOAD_FOLDER"] = UPLOAD_FOLDER
 os.makedirs(os.path.join(UPLOAD_FOLDER, "fotos"), exist_ok=True)
 os.makedirs(os.path.join(UPLOAD_FOLDER, "aeron_auto"), exist_ok=True)
 os.makedirs(os.path.join(UPLOAD_FOLDER, "messages"), exist_ok=True)
+os.makedirs(os.path.join(UPLOAD_FOLDER, "posts"), exist_ok=True)
 app.config["MAX_CONTENT_LENGTH"] = int(os.environ.get("AERON_MAX_UPLOAD_BYTES", 20 * 1024 * 1024))
 
 google_login_state = {
@@ -220,6 +221,12 @@ def _login_failure(identifier):
             row.locked_until = now + LOGIN_LOCK_TIME
     db.session.commit()
     app.logger.warning("Tentativa de login inválida registada para identificador protegido")
+
+def _login_remaining(identifier):
+    key = _login_throttle_keys(identifier)[0]
+    row = LoginThrottle.query.filter_by(throttle_key=key).first()
+    return max(0, LOGIN_MAX_FAILURES - int(row.failures or 0)) if row else LOGIN_MAX_FAILURES
+
 
 def _login_success(identifier):
     for key in _login_throttle_keys(identifier):
@@ -2615,7 +2622,8 @@ def login():
 
     if not user:
         _login_failure(identificador)
-        return jsonify(status="error", msg="Utilizador não encontrado"), 404
+        restantes = _login_remaining(identificador)
+        return jsonify(status="error", msg="Dados de acesso inválidos. " + (f"Restam {restantes} tentativa(s)." if restantes else "Acesso temporariamente bloqueado por 15 minutos."), attempts_remaining=restantes, max_attempts=LOGIN_MAX_FAILURES), 401
 
     # ================= VERIFICAR PASSWORD =================
 
@@ -2636,7 +2644,8 @@ def login():
                 )
             ), 401
 
-        return jsonify(status="error", msg="Palavra-passe incorreta."), 401
+        restantes = _login_remaining(identificador)
+        return jsonify(status="error", msg=("Palavra-passe inválida. " + (f"Restam {restantes} tentativa(s)." if restantes else "Acesso temporariamente bloqueado por 15 minutos.")), attempts_remaining=restantes, max_attempts=LOGIN_MAX_FAILURES), 401
 
     # ================= ESTADO DA CONTA =================
 
@@ -3198,6 +3207,22 @@ def listar_posts():
 # ==========================================
 # CRIAR PUBLICAÇÃO
 # ==========================================
+@app.route("/uploads/posts/<path:filename>")
+def aeron_serve_post_image(filename):
+    """Serve imagens de publicações guardadas no volume persistente."""
+    folder = os.path.join(app.config.get("UPLOAD_FOLDER", UPLOAD_FOLDER), "posts")
+    safe_name = os.path.basename(filename)
+    if not safe_name or safe_name != filename or not os.path.isfile(os.path.join(folder, safe_name)):
+        # Compatibilidade com publicações antigas que ainda existam no static/posts.
+        legacy = os.path.join(BASE_DIR, "static", "posts")
+        if safe_name and os.path.isfile(os.path.join(legacy, safe_name)):
+            return send_from_directory(legacy, safe_name)
+        return jsonify(error="Imagem não encontrada no armazenamento persistente."), 404
+    response = send_from_directory(folder, safe_name, conditional=True)
+    response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    return response
+
+
 @app.route("/posts", methods=["POST"])
 def criar_post():
 
@@ -3458,7 +3483,7 @@ def criar_post():
     for imagem_upload in imagens:
         decisao_imagem = _aeron_moderar_imagem(user, imagem_upload, "imagem de publicação")
         if decisao_imagem and not decisao_imagem.get("allowed", True):
-            return jsonify(status="blocked", error=decisao_imagem.get("message", "A imagem viola as regras da comunidade."), moderation=decisao_imagem), 422
+            return jsonify(status="unavailable" if decisao_imagem.get("unavailable") else "blocked", error=decisao_imagem.get("message", "A imagem viola as regras da comunidade."), moderation=decisao_imagem), (503 if decisao_imagem.get("unavailable") else 422)
 
     # ------------------------------------------
     # PREPARAR PUBLICAÇÃO
@@ -3530,11 +3555,8 @@ def criar_post():
         # --------------------------------------
         # GUARDAR IMAGENS
         # --------------------------------------
-        pasta_posts = os.path.join(
-            BASE_DIR,
-            "static",
-            "posts"
-        )
+        # Armazenamento persistente (Render Persistent Disk), não no filesystem efémero da app.
+        pasta_posts = os.path.join(app.config.get("UPLOAD_FOLDER", UPLOAD_FOLDER), "posts")
 
         os.makedirs(
             pasta_posts,
@@ -3560,7 +3582,7 @@ def criar_post():
             db.session.add(
                 PostImage(
                     post_id=post.id,
-                    caminho="/static/posts/" + nome
+                    caminho="/uploads/posts/" + nome
                 )
             )
 
@@ -3729,18 +3751,22 @@ def _apagar_publicacao_completa(post, user_id):
     Post.query.filter(Post.id.in_(ids_apagar)).delete(synchronize_session=False)
     db.session.commit()
 
-    # Só remover ficheiros locais dentro de static/posts ou static/files.
+    # Apagar apenas ficheiros pertencentes às pastas geridas pela AERON.
     base = os.path.abspath(BASE_DIR)
+    uploads_base = os.path.abspath(app.config.get("UPLOAD_FOLDER", UPLOAD_FOLDER))
     for caminho in caminhos_fisicos:
         if not caminho:
             continue
         relativo = str(caminho).replace("\\", "/").lstrip("/")
-        if relativo.startswith("static/"):
+        if relativo.startswith("uploads/posts/") or relativo.startswith("uploads/files/"):
+            absoluto = os.path.abspath(os.path.join(uploads_base, relativo.split("/", 1)[1]))
+            permitidos = (os.path.join(uploads_base, "posts") + os.sep, os.path.join(uploads_base, "files") + os.sep)
+        elif relativo.startswith("static/"):
             absoluto = os.path.abspath(os.path.join(base, relativo))
+            permitidos = (os.path.join(base, "static", "posts") + os.sep, os.path.join(base, "static", "files") + os.sep)
         else:
-            absoluto = os.path.abspath(os.path.join(base, relativo))
-        if not (absoluto.startswith(os.path.join(base, "static", "posts") + os.sep)
-                or absoluto.startswith(os.path.join(base, "static", "files") + os.sep)):
+            continue
+        if not absoluto.startswith(permitidos):
             continue
         try:
             if os.path.isfile(absoluto):
@@ -16767,8 +16793,7 @@ def aeron_mobile():
 
                     if (!response.ok || data.status !== "ok") {
 
-                        message.textContent =
-                            data.msg || "Não foi possível iniciar sessão.";
+                        message.textContent = data.msg || "Não foi possível iniciar sessão.";
 
                         button.disabled = false;
                         button.textContent = "ENTRAR NA AERON";
@@ -18943,48 +18968,18 @@ def aeron_mobile_home():
 
 
         <div class="menu" id="menu">
-
-            <button onclick="abrirLink('/suporte/new')">
-                🎧 Suporte
-            </button>
-
-            <button onclick="abrirAmigos()">
-                👥 Adicionar amigos
-            </button>
-
-            <button type="button" onclick="abrirBloqueados()">
-                🚫 Utilizadores bloqueados
-            </button>
-
-            <button onclick="abrirAeronAI()">
-                ✨ AERON AI
-            </button>
-
-            <button onclick="abrirLeitorQR()">
-                📷 Leitor QR
-            </button>
-
-            <button onclick="abrirPrivacidade()">
-                🔒 Privacidade e Segurança
-            </button>
-
-            <button onclick="abrirSessoes()">
-                💻 Sessões
-            </button>
-
-            <button onclick="abrirCreditos()">
-                ⭐ Créditos
-            </button>
-
-            <button onclick="abrirLink('/mobile/authorized')">
-                🔐 Entradas autorizadas por QR
-            </button>
-
-            <button class="logout" onclick="terminarSessao()">
-                ↪ Terminar sessão
-            </button>
-
-        <details class="aeron-more-info-mobile"><summary>Mais informação</summary><a href="/desktop/download">Download AERON</a></details></div>
+            <button id="aeron-support-menu" onclick="abrirLink('/suporte/new')">🎧 Suporte</button>
+            <button onclick="abrirPrivacidade()">🔒 Privacidade e Segurança</button>
+            <button onclick="abrirAeronAI()">✨ AERON AI</button>
+            <button onclick="abrirSessoes()">💻 Sessões</button>
+            <button onclick="abrirLink('/mobile/authorized')">🔐 Entradas autorizadas por QR</button>
+            <button onclick="abrirAmigos()">👥 Adicionar amigos</button>
+            <button type="button" onclick="abrirBloqueados()">🚫 Utilizadores bloqueados</button>
+            <button onclick="abrirCreditos()">⭐ Créditos</button>
+            <a href="/desktop/switch-account" style="display:block;padding:13px 12px;color:#e2e8f0;text-decoration:none;font-size:13px">⇄ Trocar de conta</a>
+            <button class="logout" onclick="terminarSessao()">↪ Terminar sessão</button>
+            <details class="aeron-more-info-mobile"><summary>Mais informação</summary><a href="/desktop/terms">Termos e Condições</a><a href="/desktop/info">Site</a></details>
+        </div>
 
 
         <main>
@@ -20124,61 +20119,29 @@ def aeron_mobile_home():
 
                 like.className = "like-button";
 
-                like.textContent =
-                    "♡ " + (Number(post.likes) || 0) + " gostos";
+                like.textContent = "♡ " + (Number(post.likes) || 0) + " Gostos";
+                like.title = "Gostar / reagir à publicação";
 
-                like.addEventListener("click", async function() {
-
-                    like.disabled = true;
-                    const escolha = prompt("Escolhe uma reação: 👍 ❤️ 😂 😮 😢 🙏 🔥 👏 😍 🎉\\nDeixa vazio para remover a tua reação.", "👍");
-                    if (escolha === null) { like.disabled = false; return; }
-                    const emoji = escolha.trim();
-                    const permitidas = ["👍","❤️","😂","😮","😢","🙏","🔥","👏","😍","🎉"];
-                    if (emoji && !permitidas.includes(emoji)) { alert("Reação não permitida."); like.disabled = false; return; }
-
-                    try {
-
-                        const response = await fetch(
-                            "/posts/" + encodeURIComponent(post.id) + "/like",
-                            {
-                                method: "POST",
-                                credentials: "same-origin",
-                                headers: {
-                                    "Content-Type": "application/json"
-                                },
-                                body: JSON.stringify({
-                                    user_id: utilizador && utilizador.id ? utilizador.id : null,
-                                    emoji: emoji || undefined,
-                                    remove: !emoji
-                                })
-                            }
-                        );
-
-                        const result = await response.json();
-
-                        if (response.ok) {
-
-                            like.textContent =
-                                (result.reactions || []).map(x => x.emoji + " " + x.count).join("  ") +
-                                (result.liked ? " · A tua reação " + (result.my_reaction || "") : " · Reagir") +
-                                " · " + (Number(result.likes) || 0);
-
-                        } else {
-
-                            alert(
-                                result.msg ||
-                                result.error ||
-                                "Não foi possível atualizar o gosto."
-                            );
-                        }
-
-                    } catch (error) {
-
-                        alert("Erro de ligação ao servidor.");
-
+                like.addEventListener("click", function() {
+                    const existing = card.querySelector(".aeron-post-reaction-picker");
+                    if (existing) { existing.remove(); return; }
+                    const picker = document.createElement("div");
+                    picker.className = "aeron-post-reaction-picker";
+                    picker.style.cssText = "display:flex;gap:7px;flex-wrap:wrap;padding:9px;margin:8px 0;background:#0b1728;border:1px solid #334b6b;border-radius:12px";
+                    const emojis = ["👍","❤️","😂","😮","😢","🙏","🔥","👏","😍","🎉"];
+                    async function enviar(emoji) {
+                        like.disabled = true;
+                        try {
+                            const response = await fetch("/posts/" + encodeURIComponent(post.id) + "/like", {method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({user_id:utilizador && utilizador.id ? utilizador.id : null,emoji:emoji || undefined,remove:!emoji})});
+                            const result = await response.json();
+                            if (!response.ok) throw new Error(result.msg || result.error || "Não foi possível atualizar a reação.");
+                            like.textContent = (result.reactions || []).map(x => x.emoji + " " + x.count).join("  ") + (result.liked ? " · A tua reação " + (result.my_reaction || "") : " · Reagir") + " · " + (Number(result.likes) || 0);
+                        } catch (error) { alert(error.message || "Erro de ligação ao servidor."); }
+                        finally { like.disabled = false; }
                     }
-
-                    like.disabled = false;
+                    emojis.forEach(emoji => { const b=document.createElement("button"); b.type="button"; b.textContent=emoji; b.title="Reagir com "+emoji; b.style.cssText="border:0;border-radius:9px;padding:7px;background:#1e3049;font-size:20px;cursor:pointer"; b.onclick=()=>{picker.remove();enviar(emoji)}; picker.appendChild(b); });
+                    const remove=document.createElement("button"); remove.type="button"; remove.textContent="× Retirar"; remove.style.cssText="border:0;border-radius:9px;padding:7px;background:#263449;color:#fff;cursor:pointer"; remove.onclick=()=>{picker.remove();enviar("")}; picker.appendChild(remove);
+                    card.insertBefore(picker, stats);
                 });
 
                 const comentarios = document.createElement("span");
@@ -20187,6 +20150,13 @@ def aeron_mobile_home():
                     "💬 " + (Number(post.comentarios) || 0) + " comentários";
 
                 stats.appendChild(like);
+                const reactionButton = document.createElement("button");
+                reactionButton.className = "like-button";
+                reactionButton.textContent = "☺ +";
+                reactionButton.title = "Adicionar reação";
+                reactionButton.onclick = () => like.click();
+                stats.appendChild(reactionButton);
+                stats.appendChild(comentarios);
 
                 const verGostos = document.createElement("button");
                 verGostos.className = "like-button";
@@ -20201,7 +20171,6 @@ def aeron_mobile_home():
                     } catch (e) { alert("Erro de ligação."); }
                 };
                 stats.appendChild(verGostos);
-                stats.appendChild(comentarios);
 
                 if (
                     permitirApagar &&
@@ -21223,6 +21192,9 @@ def aeron_mobile_home():
                 document.getElementById("friend-search-input").focus();
             }
 
+            const friendSearchInput = document.getElementById("friend-search-input");
+            if (friendSearchInput) friendSearchInput.addEventListener("keydown", function(event) { if (event.key === "Enter") { event.preventDefault(); pesquisarAmigos(); } });
+
             async function pesquisarAmigos() {
                 const termo = document.getElementById("friend-search-input").value.trim();
                 const box = document.getElementById("friends-results");
@@ -21245,7 +21217,7 @@ def aeron_mobile_home():
                         const name = document.createElement("strong"); name.textContent = (p.nome || p.username || "Utilizador") + " (@" + p.username + ") · ID " + p.id;
                         const follow = document.createElement("button"); follow.className = "publish-button"; follow.style.marginLeft = "auto";
                         follow.textContent = p.pending_request || p.pedido_enviado ? "Pedido enviado" : (p.seguindo_este_user ? "A seguir" : (p.is_private ? "Pedir para seguir" : "Seguir"));
-                        follow.disabled = !!(p.pending_request || p.pedido_enviado || p.seguindo_este_user);
+                        follow.disabled = !!(p.pending_request || p.pedido_enviado);
                         follow.onclick = () => seguirPessoa(p);
                         const perfil = document.createElement("button"); perfil.className = "publish-button"; perfil.style.background = "#334155"; perfil.style.color = "white"; perfil.textContent = "Ver perfil"; perfil.onclick = () => abrirPerfilPublico(p.id);
                         row.append(img,name,follow,perfil); card.appendChild(row); box.appendChild(card);
@@ -21268,7 +21240,8 @@ def aeron_mobile_home():
                     }
                     body = await r.json();
                     if (!r.ok) { alert(body.error || "Não foi possível seguir."); return; }
-                    alert(p.is_private ? "Pedido enviado." : (body.following ? "Agora estás a seguir este utilizador." : "Deixaste de seguir."));
+                    if (p.is_private) alert(body.cancelled ? "Pedido cancelado." : "Pedido enviado.");
+                    else alert(body.following ? "Agora estás a seguir este utilizador." : "Deixaste de seguir.");
                     pesquisarAmigos();
                 } catch (e) { alert("Erro de ligação."); }
             }
@@ -22246,6 +22219,13 @@ def aeron_mobile_home():
     """
 
     pagina_home = render_template_string(html_home)
+
+    if getattr(user, "role", None) == "admin" or user.id == 1:
+        pagina_home = pagina_home.replace(
+            "<button id=\"aeron-support-menu\" onclick=\"abrirLink('/suporte/new')\">🎧 Suporte</button>",
+            '<button id="aeron-support-menu" type="button" disabled title="Administradores não podem abrir tickets" style="opacity:.42;cursor:not-allowed;color:#94a3b8">🔒 — 🎧 Suporte (indisponível para administradores)</button>',
+            1
+        )
 
     if _aeron_admin_flag := (getattr(user, "role", None) == "admin" or user.id == 1):
         admin_shortcut = """
@@ -24239,7 +24219,7 @@ async function api(url,opts={}){const r=await fetch(url,{credentials:'same-origi
 async function uploadAutoImage(file){if(!file)return '';const fd=new FormData();fd.append('image',file);const r=await fetch('/api/auto/upload-image',{method:'POST',credentials:'same-origin',body:fd});const d=await r.json();if(!r.ok)throw new Error(d.error||'Falha ao carregar imagem.');return d.image_url}
 async function formDataWithUploadedImage(form,fileField,urlField){const fd=new FormData(form);const data=Object.fromEntries(fd.entries());const file=fd.get(fileField);delete data[fileField];if(file&&file.size)data[urlField]=await uploadAutoImage(file);return data}
 document.querySelectorAll('[data-tab]').forEach(b=>b.addEventListener('click',()=>{document.querySelectorAll('[data-tab]').forEach(x=>x.classList.toggle('active',x===b));document.querySelectorAll('.panel').forEach(x=>x.classList.toggle('active',x.id==='panel-'+b.dataset.tab));if(b.dataset.tab==='garage')loadGarage();if(b.dataset.tab==='wishlist')loadWishlist();if(b.dataset.tab==='clubs')loadClubs();if(b.dataset.tab==='groups')loadGroups();if(b.dataset.tab==='market')loadMarket();if(b.dataset.tab==='news')loadNews('all')}));
-function cardVehicle(v,collection){const img=v.photo_url||'';return `<article class="card">${img?`<img class="item-img" src="${esc(img)}" alt="${esc(v.make)} ${esc(v.model)}" loading="lazy">`:`<div class="item-img" style="display:grid;place-items:center;color:#7890ad">Imagem não disponível</div>`}<h3>${esc(v.make)} ${esc(v.model)}</h3><span class="tag">${esc(v.year||'Ano não indicado')}</span> ${v.version?`<span class="tag">${esc(v.version)}</span>`:''}<p class="muted">${esc(v.description||'')}</p>${v.photo_source_url?`<small><a href="${esc(v.photo_source_url)}" target="_blank" rel="noopener noreferrer">Fonte da imagem</a></small>`:''}<button class="btn danger" onclick="deleteVehicle(${v.id},'${collection}')">Remover</button></article>`}
+function cardVehicle(v,collection){const img=v.photo_url||'';return `<article class="card">${img?`<img class="item-img" src="${esc(img)}" alt="${esc(v.make)} ${esc(v.model)}" loading="lazy">`:`<div class="item-img" style="display:grid;place-items:center;color:#7890ad">Imagem não disponível</div>`}<h3>${esc(v.make)} ${esc(v.model)}</h3><span class="tag">${esc(v.year||'Ano não indicado')}</span> ${v.version?`<span class="tag">${esc(v.version)}</span>`:''}<p class="muted">${esc(v.description||'')}</p><button class="btn danger" onclick="deleteVehicle(${v.id},'${collection}')">Remover</button></article>`}
 async function loadGarage(){const box=document.getElementById('garage-list');box.innerHTML='<div class="empty">A carregar a garagem...</div>';try{const d=await api('/api/garage?collection=owned');box.innerHTML=d.items.length?d.items.map(v=>cardVehicle(v,'owned')).join(''):'<div class="empty">Ainda não adicionaste carros à tua garagem.</div>'}catch(e){box.innerHTML='<div class="empty">'+esc(e.message)+'</div>'}}
 async function loadWishlist(){const box=document.getElementById('wish-list');box.innerHTML='<div class="empty">A carregar a lista de desejos...</div>';try{const d=await api('/api/garage?collection=wishlist');box.innerHTML=d.items.length?d.items.map(v=>cardVehicle(v,'wishlist')).join(''):'<div class="empty">A tua lista de desejos está vazia.</div>'}catch(e){box.innerHTML='<div class="empty">'+esc(e.message)+'</div>'}}
 async function deleteVehicle(id,collection){if(!confirm('Queres remover este veículo?'))return;await api('/api/garage/'+id,{method:'DELETE'});collection==='owned'?loadGarage():loadWishlist()}
@@ -24267,7 +24247,7 @@ function toggleMarketPublish(force){const el=document.getElementById('market-pub
 function toggleMarketFilters(){const el=document.getElementById('market-filters');el.style.display=el.style.display==='none'?'block':'none'}
 document.getElementById('market-form').addEventListener('submit',async e=>{e.preventDefault();try{const data=await formDataWithUploadedImage(e.target,'image_file','image_url');/* Evitar imagens genéricas de outros modelos: só guardar ficheiro ou link fornecido pelo vendedor. */await api('/api/marketplace',{method:'POST',body:JSON.stringify(data)});e.target.reset();toggleMarketPublish(false);loadMarket()}catch(x){alert(x.message)}});
 async function removeListing(id){if(!confirm('Queres remover este anúncio?'))return;await api('/api/marketplace/'+id,{method:'DELETE'});loadMarket()}
-async function loadMarket(){const q=new URLSearchParams();const term=document.getElementById('market-search').value.trim();const cat=document.getElementById('market-category').value;const brand=document.getElementById('market-brand').value.trim();const model=document.getElementById('market-model').value.trim();const year=document.getElementById('market-year').value.trim();const minp=document.getElementById('market-min-price').value.trim();const maxp=document.getElementById('market-max-price').value.trim();if(term)q.set('q',term);if(cat)q.set('category',cat);if(brand)q.set('brand',brand);if(model)q.set('model',model);if(year)q.set('year',year);if(minp)q.set('min_price',minp);if(maxp)q.set('max_price',maxp);const d=await api('/api/marketplace?'+q);document.getElementById('market-list').innerHTML=d.items.length?d.items.map(v=>`<article class="card">${v.image_url?`<img class="item-img" src="${esc(v.image_url)}" loading="lazy">`:''}<h3>${esc(v.title)}</h3><div class="price">${Number(v.price).toLocaleString('pt-PT',{style:'currency',currency:'EUR'})}</div><p class="muted">${esc([v.brand,v.model,v.year,v.location].filter(Boolean).join(' · '))}</p><p>${esc(v.description)}</p><span class="tag">${esc(v.category)}</span><span class="tag">${esc(v.condition)}</span><p class="muted">Vendedor: @${esc(v.seller_username)}</p>${v.image_source_url?`<small><a href="${esc(v.image_source_url)}" target="_blank" rel="noopener noreferrer">Fonte da imagem</a></small>`:''}${v.seller_id===currentUserId?`<div class="actions"><button class="btn danger" onclick="removeListing(${v.id})">Remover anúncio</button></div>`:''}</article>`).join(''):'<div class="empty">Não foram encontrados anúncios.</div>'}
+async function loadMarket(){const q=new URLSearchParams();const term=document.getElementById('market-search').value.trim();const cat=document.getElementById('market-category').value;const brand=document.getElementById('market-brand').value.trim();const model=document.getElementById('market-model').value.trim();const year=document.getElementById('market-year').value.trim();const minp=document.getElementById('market-min-price').value.trim();const maxp=document.getElementById('market-max-price').value.trim();if(term)q.set('q',term);if(cat)q.set('category',cat);if(brand)q.set('brand',brand);if(model)q.set('model',model);if(year)q.set('year',year);if(minp)q.set('min_price',minp);if(maxp)q.set('max_price',maxp);const d=await api('/api/marketplace?'+q);document.getElementById('market-list').innerHTML=d.items.length?d.items.map(v=>`<article class="card">${v.image_url?`<img class="item-img" src="${esc(v.image_url)}" loading="lazy">`:''}<h3>${esc(v.title)}</h3><div class="price">${Number(v.price).toLocaleString('pt-PT',{style:'currency',currency:'EUR'})}</div><p class="muted">${esc([v.brand,v.model,v.year,v.location].filter(Boolean).join(' · '))}</p><p>${esc(v.description)}</p><span class="tag">${esc(v.category)}</span><span class="tag">${esc(v.condition)}</span><p class="muted">Vendedor: @${esc(v.seller_username)}</p>${v.seller_id===currentUserId?`<div class="actions"><button class="btn danger" onclick="removeListing(${v.id})">Remover anúncio</button></div>`:''}</article>`).join(''):'<div class="empty">Não foram encontrados anúncios.</div>'}
 async function loadNews(category){const box=document.getElementById('news-list');box.innerHTML='<div class="empty">A procurar notícias recentes...</div>';try{const d=await api('/api/auto/news?category='+encodeURIComponent(category));box.innerHTML=d.items.length?d.items.map(n=>`<article class="card"><h3><a href="${esc(n.url)}" target="_blank" rel="noopener noreferrer">${esc(n.title)}</a></h3><p class="muted">${esc(n.source||'Fonte externa')} · ${esc(n.published||'')}</p><p>${esc(n.description||'')}</p><a class="btn" href="${esc(n.url)}" target="_blank" rel="noopener noreferrer">Ler notícia</a></article>`).join(''):'<div class="empty">Não foi possível obter notícias neste momento.</div>'}catch(e){box.innerHTML='<div class="empty">Feed temporariamente indisponível.</div>'}}
 loadGarage();
 </script></body></html>''', current_user_id=user.id, is_admin=_aeron_is_admin(user))
@@ -24292,7 +24272,25 @@ def aeron_desktop_public_profile(user_id):
     posts = Post.query.filter_by(autor_id=target.id).order_by(Post.data.desc()).limit(50).all()
     cards = []
     for post in posts:
-        body = escape(post.texto or "")
+        raw_body = post.texto or ""
+        body = str(escape(raw_body))
+        try:
+            formats = json.loads(post.formatacao or "[]") if isinstance(post.formatacao, str) else (post.formatacao or [])
+        except (ValueError, TypeError):
+            formats = []
+        if isinstance(formats, list):
+            valid_formats = [f for f in formats if isinstance(f, dict) and f.get("tag") in ("bold", "italic", "underline") and isinstance(f.get("inicio"), int) and isinstance(f.get("fim"), int) and 0 <= f["inicio"] < f["fim"] <= len(raw_body)]
+            if valid_formats:
+                points = sorted({0, len(raw_body), *[f["inicio"] for f in valid_formats], *[f["fim"] for f in valid_formats]})
+                parts = []
+                for a, b in zip(points, points[1:]):
+                    segment = str(escape(raw_body[a:b]))
+                    active = {f["tag"] for f in valid_formats if f["inicio"] <= a and f["fim"] >= b}
+                    if "underline" in active: segment = "<u>" + segment + "</u>"
+                    if "italic" in active: segment = "<em>" + segment + "</em>"
+                    if "bold" in active: segment = "<strong>" + segment + "</strong>"
+                    parts.append(segment)
+                body = "".join(parts)
         image_urls = []
         try:
             if getattr(post, "imagem", None):
@@ -24307,7 +24305,7 @@ def aeron_desktop_public_profile(user_id):
             app.logger.exception("Erro ao carregar imagens do perfil %s", target.id)
         images_html = "".join(f'<img src="{escape(str(url))}" alt="Imagem da publicação" loading="lazy" style="max-width:100%;max-height:520px;object-fit:contain;border-radius:12px;margin-top:8px">' for url in image_urls)
         stamp = post.data.strftime("%d/%m/%Y %H:%M") if post.data else ""
-        cards.append(f'<article style="background:#101d30;border:1px solid #263d5b;border-radius:14px;padding:15px;margin:12px 0"><div style="white-space:pre-wrap">{body}</div>{images_html}<small style="color:#9eafc7">{escape(stamp)}</small></article>')
+        cards.append(f'<article style="background:#101d30;border:1px solid #263d5b;border-radius:14px;padding:15px;margin:12px 0"><div style="white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55">{body}</div>{images_html}<small style="color:#9eafc7">{escape(stamp)}</small></article>')
 
     # No perfil próprio, o utilizador vê as suas duas coleções completas.
     # Nos perfis de terceiros, só são apresentados veículos marcados como públicos.
@@ -24413,7 +24411,7 @@ def aeron_desktop_public_profile(user_id):
     pending_follow = FollowRequest.query.filter_by(sender_id=viewer.id, receiver_id=target.id, status="pending").first() if not own_profile else None
     profile_actions_html = ""
     if not own_profile:
-        follow_label = "Deixar de seguir" if own_follow else ("Pedido enviado · Cancelar" if pending_follow else "Seguir")
+        follow_label = "A seguir" if own_follow else ("Pedido enviado · Cancelar" if pending_follow else "Seguir")
         follow_class = "secondary" if own_follow or pending_follow else "primary"
         profile_actions_html = (
             f'<div class="profile-actions"><button class="action-btn {follow_class}" id="profile-follow-btn" onclick="aeronToggleFollow()">{follow_label}</button>'
@@ -24434,7 +24432,7 @@ def aeron_desktop_public_profile(user_id):
 const AERON_VIEWER_ID={{ viewer_id|tojson }};
 const AERON_TARGET_ID={{ target_id|tojson }};
 const AERON_OWN_PROFILE={{ own_profile|tojson }};
-async function aeronToggleFollow(){const b=document.getElementById('profile-follow-btn');if(!b)return;const antes=b.textContent;b.disabled=true;try{const r=await fetch('/users/'+AERON_TARGET_ID+'/follow',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:AERON_VIEWER_ID})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível atualizar o seguimento.');if(d.pending){b.textContent='Pedido enviado · Cancelar';b.classList.remove('primary');b.classList.add('secondary')}else if(d.cancelled){b.textContent='Seguir';b.classList.remove('secondary');b.classList.add('primary')}else{b.textContent=d.following?'Deixar de seguir':'Seguir';b.classList.toggle('secondary',!!d.following);b.classList.toggle('primary',!d.following);const count=document.getElementById('profile-followers-count');if(count){const n=Number(count.textContent)||0;count.textContent=String(Math.max(0,n+(d.following?1:-1)))}}}catch(e){b.textContent=antes;alert(e.message)}finally{b.disabled=false}}
+async function aeronToggleFollow(){const b=document.getElementById('profile-follow-btn');if(!b)return;const antes=b.textContent;b.disabled=true;try{const r=await fetch('/users/'+AERON_TARGET_ID+'/follow',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:AERON_VIEWER_ID})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível atualizar o seguimento.');if(d.pending){b.textContent='Pedido enviado · Cancelar';b.classList.remove('primary');b.classList.add('secondary')}else if(d.cancelled){b.textContent='Seguir';b.classList.remove('secondary');b.classList.add('primary')}else{b.textContent=d.following?'A seguir':'Seguir';b.classList.toggle('secondary',!!d.following);b.classList.toggle('primary',!d.following);const count=document.getElementById('profile-followers-count');if(count){const n=Number(count.textContent)||0;count.textContent=String(Math.max(0,n+(d.following?1:-1)))}}}catch(e){b.textContent=antes;alert(e.message)}finally{b.disabled=false}}
 async function aeronReportProfile(){const motivo=prompt('Motivo da denúncia:');if(!motivo)return;try{const r=await fetch('/users/'+AERON_TARGET_ID+'/report',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:AERON_VIEWER_ID,motivo})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível enviar a denúncia.');alert(d.message||d.msg||'Denúncia enviada.')}catch(e){alert(e.message)}}
 async function aeronBlockProfile(){if(!confirm('Queres bloquear este utilizador?'))return;try{const r=await fetch('/users/'+AERON_TARGET_ID+'/block',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:AERON_VIEWER_ID})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível bloquear.');alert('Utilizador bloqueado.');window.location.href='/desktop/home'}catch(e){alert(e.message)}}
 
