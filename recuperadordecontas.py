@@ -2628,6 +2628,11 @@ def aeron_guest_access_guard():
     if not session.get("aeron_guest"):
         return None
     allowed = ("/guest", "/guest/home", "/guest/exit", "/static/", "/favicon.ico")
+    # O consentimento de privacidade/termos tem de poder ser guardado mesmo
+    # antes do login e também no modo convidado. Esta rota só grava a escolha
+    # de consentimento, não concede acesso a funcionalidades de conta.
+    if request.path == "/api/privacy/consent":
+        return None
     if request.path.startswith(allowed):
         return None
     if request.method not in ("GET", "HEAD", "OPTIONS"):
