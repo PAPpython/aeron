@@ -214,27 +214,37 @@ def _login_is_locked(identifier):
 
 def _login_failure(identifier):
     now = datetime.utcnow()
-    for key in _login_throttle_keys(identifier):
-        row = LoginThrottle.query.filter_by(throttle_key=key).first()
-        if row is None:
-            row = LoginThrottle(throttle_key=key, failures=0, window_started=now)
-            db.session.add(row)
-        if not row.window_started or now-row.window_started > LOGIN_WINDOW:
-            row.failures = 0
-            row.window_started = now
-            row.locked_until = None
-        row.failures = int(row.failures or 0) + 1
-        row.updated_at = now
-        limite = LOGIN_MAX_FAILURES if key.startswith("account:") else 20
-        if row.failures >= limite:
-            row.locked_until = now + LOGIN_LOCK_TIME
-    db.session.commit()
-    app.logger.warning("Tentativa de login inválida registada para identificador protegido")
+    try:
+        for key in _login_throttle_keys(identifier):
+            row = LoginThrottle.query.filter_by(throttle_key=key).first()
+            if row is None:
+                row = LoginThrottle(throttle_key=key, failures=0, window_started=now)
+                db.session.add(row)
+            if not row.window_started or now-row.window_started > LOGIN_WINDOW:
+                row.failures = 0
+                row.window_started = now
+                row.locked_until = None
+            row.failures = int(row.failures or 0) + 1
+            row.updated_at = now
+            limite = LOGIN_MAX_FAILURES if key.startswith("account:") else 20
+            if row.failures >= limite:
+                row.locked_until = now + LOGIN_LOCK_TIME
+        db.session.commit()
+        app.logger.warning("Tentativa de login inválida registada para identificador protegido")
+    except Exception:
+        db.session.rollback()
+        # O mecanismo anti-brute-force não deve causar HTTP 500 num login inválido.
+        app.logger.exception("Não foi possível atualizar o contador de tentativas de login")
 
 def _login_remaining(identifier):
-    key = _login_throttle_keys(identifier)[0]
-    row = LoginThrottle.query.filter_by(throttle_key=key).first()
-    return max(0, LOGIN_MAX_FAILURES - int(row.failures or 0)) if row else LOGIN_MAX_FAILURES
+    try:
+        key = _login_throttle_keys(identifier)[0]
+        row = LoginThrottle.query.filter_by(throttle_key=key).first()
+        return max(0, LOGIN_MAX_FAILURES - int(row.failures or 0)) if row else LOGIN_MAX_FAILURES
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Não foi possível consultar tentativas restantes de login")
+        return LOGIN_MAX_FAILURES
 
 
 def _login_success(identifier):
@@ -2608,10 +2618,53 @@ def register():
 
 # ================= LOGIN =================
 
+
+
+# =====================================================
+# MODO CONVIDADO — APENAS VISUALIZAÇÃO DA PÁGINA INICIAL
+# =====================================================
+@app.before_request
+def aeron_guest_access_guard():
+    if not session.get("aeron_guest"):
+        return None
+    allowed = ("/guest", "/guest/home", "/guest/exit", "/static/", "/favicon.ico")
+    if request.path.startswith(allowed):
+        return None
+    if request.method not in ("GET", "HEAD", "OPTIONS"):
+        return jsonify(status="error", code="GUEST_READ_ONLY", msg="Esta ação está bloqueada para convidados. Cria uma conta ou inicia sessão para continuar."), 403
+    return redirect("/guest/home")
+
+
+@app.route("/guest")
+def aeron_guest_start():
+    session.clear()
+    session["aeron_guest"] = True
+    session.permanent = False
+    return redirect("/guest/home")
+
+
+@app.route("/guest/home")
+def aeron_guest_home():
+    if not session.get("aeron_guest"):
+        return redirect("/desktop")
+    return render_template_string(r'''<!doctype html>
+<html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Modo convidado</title>
+<style>*{box-sizing:border-box}body{margin:0;background:#080d18;color:#edf2fa;font-family:Arial,sans-serif}.top{height:68px;padding:0 5vw;display:flex;align-items:center;justify-content:space-between;background:#101827;border-bottom:1px solid #29364b}.brand{color:#e2c15e;font-weight:900;letter-spacing:4px;font-size:24px}.top a,.action{color:#101827;background:#d7b85b;padding:11px 16px;border-radius:10px;text-decoration:none;font-weight:800}.wrap{max-width:1100px;margin:42px auto;padding:0 20px}.hero{padding:36px;border:1px solid #34445d;border-radius:22px;background:linear-gradient(130deg,#142944,#0b1220 70%)}h1{font-size:clamp(28px,5vw,46px);margin:0 0 14px}.muted{color:#9eacc0;line-height:1.7}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px;margin-top:22px}.tile{min-height:145px;padding:19px;border:1px solid #263852;border-radius:15px;background:#101b2c}.tile b{display:block;color:#e5ca78;margin-bottom:9px}.tile p{margin:0;color:#aab8ca;font-size:13px;line-height:1.55}.locked{margin-top:12px;display:inline-block;font-size:10px;letter-spacing:1.5px;color:#b5bdca;background:#080b12;padding:7px 9px;border-radius:7px}.guest-note{margin-top:22px;padding:16px;border:1px solid #8e7536;border-radius:12px;color:#e8d28f;background:#17150e}.actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:20px}.actions a{padding:12px 16px;border-radius:10px;text-decoration:none;font-weight:800}.gold{background:#d7b85b;color:#101827}.outline{border:1px solid #63758e;color:#dbe7f6}.tour-title{margin:30px 0 8px;color:#e5ca78}.small{font-size:12px;color:#91a2b8;line-height:1.6}@media(max-width:600px){.hero{padding:25px}.top{padding:0 16px}}</style></head>
+<body><header class="top"><div class="brand">AERON</div><a href="/guest/exit">Entrar / Registar</a></header><main class="wrap"><section class="hero"><h1>Explora a AERON</h1><p class="muted">Estás a navegar como convidado. Este breve guia apresenta as principais áreas da plataforma. Podes explorar esta página, mas precisas de uma conta para participar.</p><div class="guest-note">MODO CONVIDADO · Perfil, notificações, mensagens, modo IA, publicações e outras ações estão bloqueados.</div><div class="actions"><a class="gold" href="/guest/exit">Criar conta ou iniciar sessão</a><a class="outline" href="#guia">Ver o guia da AERON</a></div></section><h2 class="tour-title" id="guia">O que podes fazer na AERON</h2><p class="small">As áreas abaixo são apresentadas para te familiarizares com o site. As que exigem conta ficam bloqueadas enquanto navegas como convidado.</p><section class="grid"><div class="tile"><b>🏠 Feed</b><p>É a página principal: acompanha publicações, novidades e conteúdos partilhados pela comunidade.</p><span class="locked">VISUALIZAÇÃO LIMITADA</span></div><div class="tile"><b>🔔 Notificações</b><p>Recebe avisos sobre gostos, reações, novos seguidores e convites.</p><span class="locked">BLOQUEADO · PRECISA DE CONTA</span></div><div class="tile"><b>✉️ Mensagens</b><p>Envia mensagens privadas e conversa com outros utilizadores.</p><span class="locked">BLOQUEADO · PRECISA DE CONTA</span></div><div class="tile"><b>✦ Modo IA</b><p>Descobre as ferramentas inteligentes e funcionalidades assistidas por IA.</p><span class="locked">BLOQUEADO · PRECISA DE CONTA</span></div><div class="tile"><b>＋ Criar</b><p>Publica textos, fotografias, votações e conteúdos patrocinados.</p><span class="locked">BLOQUEADO · PRECISA DE CONTA</span></div><div class="tile"><b>👥 Amigos</b><p>Consulta amigos, seguidores, presença e pedidos de amizade.</p><span class="locked">BLOQUEADO · PRECISA DE CONTA</span></div><div class="tile"><b>🚗 Auto</b><p>Explora a área automóvel, a garagem e os conteúdos sobre veículos.</p><span class="locked">BLOQUEADO · PRECISA DE CONTA</span></div><div class="tile"><b>👤 Perfil</b><p>Personaliza o teu perfil, gere os teus dados e consulta as tuas publicações.</p><span class="locked">BLOQUEADO · PRECISA DE CONTA</span></div></section><p class="small" style="text-align:center;margin:28px 0">AERON · Mastering Performance</p></main></body></html>''')
+
+
+@app.route("/guest/exit")
+def aeron_guest_exit():
+    session.clear()
+    return redirect("/desktop")
+
+
 @app.route("/login", methods=["POST"])
 def login():
 
-    data = request.get_json(force=True) or {}
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify(status="error", code="INVALID_DATA", msg="Dados de acesso inválidos."), 400
 
     identificador = (
         data.get("username") or ""
@@ -2627,8 +2680,8 @@ def login():
         in ("true", "1", "yes", "on")
     )
 
-    if not identificador or not password:
-        return jsonify(status="error", msg="Dados de acesso inválidos"), 400
+    if not identificador or not isinstance(password, str) or not password:
+        return jsonify(status="error", code="INVALID_DATA", msg="Preenche o utilizador e a palavra-passe."), 400
 
     bloqueio = _login_is_locked(identificador)
     if bloqueio:
@@ -2643,7 +2696,7 @@ def login():
     if not user:
         _login_failure(identificador)
         restantes = _login_remaining(identificador)
-        return jsonify(status="error", msg="Dados de acesso inválidos. " + (f"Restam {restantes} tentativa(s)." if restantes else "Acesso temporariamente bloqueado por 15 minutos."), attempts_remaining=restantes, max_attempts=LOGIN_MAX_FAILURES), 401
+        return jsonify(status="error", code="USER_NOT_FOUND", msg="Não existe nenhuma conta com esse utilizador ou email.", attempts_remaining=restantes, max_attempts=LOGIN_MAX_FAILURES), 404
 
     # ================= VERIFICAR PASSWORD =================
 
@@ -2658,27 +2711,25 @@ def login():
         if password_ja_utilizada(user.id, password):
             return jsonify(
                 status="error",
-                msg=(
-                    "Esta é uma palavra-passe antiga. "
-                    "A tua palavra-passe atual é diferente."
-                )
+                code="PASSWORD_OLD",
+                msg=("Esta é uma palavra-passe antiga. A tua palavra-passe atual é diferente.")
             ), 401
 
         restantes = _login_remaining(identificador)
-        return jsonify(status="error", msg=("Palavra-passe inválida. " + (f"Restam {restantes} tentativa(s)." if restantes else "Acesso temporariamente bloqueado por 15 minutos.")), attempts_remaining=restantes, max_attempts=LOGIN_MAX_FAILURES), 401
+        return jsonify(status="error", code="WRONG_PASSWORD", msg=("Palavra-passe incorreta. " + (f"Restam {restantes} tentativa(s)." if restantes else "Acesso temporariamente bloqueado por 15 minutos.")), attempts_remaining=restantes, max_attempts=LOGIN_MAX_FAILURES), 401
 
     # ================= ESTADO DA CONTA =================
 
     if user.apagado:
         return jsonify(
-            status="error",
+            status="error", code="ACCOUNT_DELETED",
             msg="Essa conta foi apagada. Não é possível fazer login."
         ), 403
 
     if user.banido:
         return jsonify(
-            status="error",
-            msg="Conta banida"
+            status="error", code="ACCOUNT_BANNED",
+            msg="Esta conta está suspensa e não pode iniciar sessão."
         ), 403
 
     # Credenciais válidas: limpar contadores partilhados entre PC, telemóvel e Tkinter.
@@ -2743,6 +2794,14 @@ def login():
     session["user_id"] = user.id
     session["session_token"] = session_token
     session.permanent = remember_me
+
+    # A primeira sessão autenticada recebe uma única mensagem privada de boas-vindas.
+    try:
+        _aeron_send_first_welcome(user)
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Não foi possível enviar a mensagem de boas-vindas AERON.")
 
     # ================= RESPOSTA =================
 
@@ -2846,6 +2905,25 @@ def password_needs_update(password_guardada):
 
     # Qualquer outro formato precisa de atualização
     return True
+
+def password_ja_utilizada(user_id, password):
+    """Verifica, sem quebrar o login, se a password corresponde ao histórico."""
+    if not user_id or not password:
+        return False
+    try:
+        historicos = (PasswordHistory.query
+                      .filter_by(user_id=user_id)
+                      .order_by(PasswordHistory.changed_at.desc())
+                      .limit(10).all())
+        for registo in historicos:
+            if verificar_hash_password(password, registo.password_hash):
+                return True
+    except Exception:
+        # A consulta ao histórico nunca deve transformar uma password errada em HTTP 500.
+        db.session.rollback()
+        app.logger.exception("Falha ao consultar histórico de passwords do utilizador %s", user_id)
+    return False
+
 
 # ================= API PARA DELETAR CONTA =================
 @app.route("/delete-account", methods=["POST"])
@@ -5462,6 +5540,7 @@ def conversa(user1, user2):
                 "tipo": getattr(m, "tipo", "text") or "text",
                 "media_url": ("/messages/media/" + m.id if getattr(m, "media_url", None) and getattr(m, "tipo", "text") != "group_invite" and not (getattr(m, "view_once", False) and m.opened_at and user1 == m.to_user_id) else None),
                 "group_invite_id": (int(m.media_url.split(":", 1)[1]) if getattr(m, "tipo", None) == "group_invite" and str(getattr(m, "media_url", "")).startswith("group-invite:") else None),
+                "private_call_id": (str(m.media_url).split(":", 1)[1] if getattr(m, "tipo", None) == "call_invite" and str(getattr(m, "media_url", "")).startswith("private-call:") else None),
                 "view_once": bool(getattr(m, "view_once", False)),
                 "opened_at": m.opened_at.isoformat() if getattr(m, "opened_at", None) else None,
                 "deleted_for_everyone": apagada,
@@ -7270,18 +7349,19 @@ def security_login():
     # 🔍 procurar utilizador
     user = User.query.filter_by(username=username).first()
 
-    if not user:
-        return render_template(
-            "security_login.html",
-            erro="Utilizador não encontrado"
-        )
+    bloqueio = _login_is_locked(username)
+    if bloqueio:
+        return render_template("security_login.html", erro=f"Demasiadas tentativas. Tenta novamente dentro de {max(1, (bloqueio + 59)//60)} minuto(s).")
 
-    # 🔒 password
-    if user.password != hash_password(password):
-        return render_template(
-            "security_login.html",
-            erro="Password inválida"
-        )
+    if not user:
+        _login_failure(username)
+        return render_template("security_login.html", erro="Utilizador ou palavra-passe incorretos")
+
+    # Utiliza o mesmo verificador Argon2/SHA-256 da autenticação principal.
+    if not verificar_hash_password(password, user.password):
+        _login_failure(username)
+        return render_template("security_login.html", erro="Palavra-passe incorreta")
+    _login_success(username)
 
     # 🚫 conta banida
     if user.banido:
@@ -10052,6 +10132,32 @@ def aeron_notification_delete(notif_id):
     db.session.delete(notif)
     db.session.commit()
     return jsonify(status="ok"), 200
+
+@app.route("/notifications/delete-selected", methods=["POST"])
+def aeron_notifications_delete_selected():
+    user = mobile_user_atual()
+    if not user:
+        return jsonify(error="Inicia sessão."), 401
+    data = request.get_json(silent=True) or {}
+    ids = data.get("ids", [])
+    if not isinstance(ids, list) or not ids:
+        return jsonify(error="Seleciona pelo menos uma notificação."), 400
+    # Limite defensivo para impedir pedidos excessivos.
+    ids = list(dict.fromkeys(str(x) for x in ids if x is not None))[:100]
+    try:
+        owned = Notification.query.filter(
+            Notification.user_id == user.id,
+            Notification.id.in_(ids)
+        ).all()
+        for notif in owned:
+            db.session.delete(notif)
+        db.session.commit()
+        return jsonify(status="ok", deleted=len(owned)), 200
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Erro ao apagar notificações selecionadas")
+        return jsonify(error="Não foi possível apagar as notificações selecionadas."), 500
+
 
 @app.route("/notifications/<int:user_id>")
 def notifications(user_id):
@@ -16693,7 +16799,7 @@ def aeron_mobile():
                 .logo h1 { font-size: 42px; }
             }
 
-        .legal-start-links{position:fixed;top:12px;left:12px;right:12px;display:flex;justify-content:center;gap:12px;flex-wrap:wrap;z-index:10}.legal-start-links a{font-size:11px;color:#8fc5ff;text-decoration:none;padding:7px 9px;border:1px solid #29496b;border-radius:8px;background:#081629}.password-field{position:relative;display:flex;align-items:center}.password-field input{width:100%;padding-right:48px!important}.password-eye{position:absolute;right:9px;top:50%;transform:translateY(-50%);border:0;background:transparent;color:#9fcaff;cursor:pointer;font-size:18px;padding:8px}.register-doc-links{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0;font-size:12px}.register-doc-links a{color:#8fc5ff;text-decoration:underline}.google-login{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;margin-top:12px;padding:13px;border:1px solid #8da7c7;border-radius:10px;background:#f8fafc;color:#172033;text-decoration:none;font-size:14px;font-weight:700}.google-g{font-size:19px;font-weight:900;color:#4285f4}.google-logo{flex:0 0 21px;display:block}</style>
+        .legal-start-links{position:fixed;top:12px;left:12px;right:12px;display:flex;justify-content:center;gap:12px;flex-wrap:wrap;z-index:10}.legal-start-links a{font-size:11px;color:#8fc5ff;text-decoration:none;padding:7px 9px;border:1px solid #29496b;border-radius:8px;background:#081629}.password-field{position:relative;display:flex;align-items:center}.password-field input{width:100%;padding-right:48px!important}.password-eye{position:absolute;right:9px;top:50%;transform:translateY(-50%);border:0;background:transparent;color:#9fcaff;cursor:pointer;font-size:18px;padding:8px}.register-doc-links{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0;font-size:12px}.register-doc-links a{color:#8fc5ff;text-decoration:underline}.google-login{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;margin-top:12px;padding:13px;border:1px solid #8da7c7;border-radius:10px;background:#f8fafc;color:#172033;text-decoration:none;font-size:14px;font-weight:700}.google-g{font-size:19px;font-weight:900;color:#4285f4}.google-logo{flex:0 0 21px;display:block}.guest-entry{display:block;text-align:center;margin-top:12px;padding:11px;border:1px solid #334155;border-radius:10px;background:#070b12;color:#94a3b8;text-decoration:none;font-size:12px;font-weight:800}.guest-entry:hover{border-color:#64748b;color:#e2e8f0}.aeron-quick-tour{margin-top:14px;border:1px solid #293d59;border-radius:12px;background:#0a1424;color:#dce7f7;font-size:12px}.aeron-quick-tour summary{padding:12px;cursor:pointer;color:#e5ca78;font-weight:800}.tour-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;padding:0 12px 10px}.tour-grid div{padding:10px;border:1px solid #263852;border-radius:9px;background:#101d30}.tour-grid b,.tour-grid span{display:block}.tour-grid b{color:#f0d889;margin-bottom:5px}.tour-grid span{color:#aab9ce;line-height:1.45}.tour-foot{margin:0;padding:0 12px 12px;color:#93a5bd;font-size:11px}@media(max-width:520px){.tour-grid{grid-template-columns:1fr}}</style>
 
     </head>
 
@@ -16734,22 +16840,32 @@ def aeron_mobile():
                         required
                     >
 
-                    <label>Palavra-passe</label>
-
-                    <input
-                        id="password"
-                        type="password"
-                        autocomplete="current-password"
-                        required
-                    >
+                    <label for="password">Palavra-passe</label>
+                    <div class="password-field">
+                        <input id="password" type="password" autocomplete="current-password" required>
+                        <button type="button" class="password-eye" aria-label="Mostrar palavra-passe" onclick="toggleAeronPassword('password',this)">◉</button>
+                    </div>
 
                     <button id="login-button" type="submit">
                         ENTRAR NA AERON
                     </button>
 
                 </form>
-
                 <a class="google-login" href="/login/google?next=/mobile/home" rel="noopener noreferrer"><svg class="google-logo" viewBox="0 0 48 48" aria-label="Google" role="img" width="21" height="21"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.72 7.18l7.62 5.91c4.45-4.11 7.14-10.16 7.14-17.56z"/><path fill="#FBBC05" d="M10.53 28.59a14.4 14.4 0 0 1 0-9.18l-7.98-6.19a24 24 0 0 0 0 21.56l7.98-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.91-5.89l-7.62-5.91c-2.12 1.42-4.84 2.26-8.29 2.26-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg><span>Continuar com Google</span></a>
+                <a href="/guest" class="guest-entry">👁️ ENTRAR COMO CONVIDADO</a>
+                <details class="aeron-quick-tour">
+                  <summary>ℹ️ Conhecer a AERON — guia rápido</summary>
+                  <div class="tour-grid">
+                    <div><b>🏠 Feed</b><span>Descobre publicações, novidades e conteúdos da comunidade.</span></div>
+                    <div><b>🔔 Notificações</b><span>Acompanha gostos, reações, seguidores e convites.</span></div>
+                    <div><b>✉️ Mensagens</b><span>Conversa em privado e acompanha os teus contactos.</span></div>
+                    <div><b>＋ Criar</b><span>Partilha publicações, fotografias e votações.</span></div>
+                    <div><b>👥 Amigos</b><span>Encontra amigos, vê a presença e gere relações.</span></div>
+                    <div><b>🚗 Auto</b><span>Explora a área automóvel e a tua garagem.</span></div>
+                    <div><b>👤 Perfil</b><span>Personaliza a tua conta e consulta as tuas publicações.</span></div>
+                  </div>
+                  <p class="tour-foot">Algumas funcionalidades exigem uma conta e sessão iniciada.</p>
+                </details>
                 <p id="message" class="message"></p>
                 <p id="recovery-link" style="text-align:center;margin-top:16px;font-size:13px">
                     <a href="/recuperacao" style="color:#d6b65b;text-decoration:none">Esqueceste-te do username ou da palavra-passe?</a>
@@ -16911,7 +17027,15 @@ def aeron_mobile():
 
                     if (!response.ok || data.status !== "ok") {
 
-                        message.textContent = data.msg || data.error || "Não foi possível iniciar sessão.";
+                        const mensagens = {
+                            WRONG_PASSWORD: "Palavra-passe incorreta.",
+                            PASSWORD_OLD: data.msg || "Esta palavra-passe já foi utilizada anteriormente.",
+                            USER_NOT_FOUND: "Utilizador inexistente. Confirma o username ou email.",
+                            INVALID_DATA: "Dados de acesso inválidos. Confirma os campos.",
+                            ACCOUNT_BANNED: data.msg || "Esta conta está suspensa.",
+                            ACCOUNT_DELETED: data.msg || "Esta conta foi apagada."
+                        };
+                        message.textContent = mensagens[data.code] || data.msg || data.error || "Não foi possível iniciar sessão.";
 
                         button.disabled = false;
                         button.textContent = "ENTRAR NA AERON";
@@ -16952,7 +17076,7 @@ def aeron_mobile():
 
                     console.error(error);
 
-                    message.textContent = error && error.message ? error.message : "Erro de ligação ao servidor.";
+                    message.textContent = "Erro de ligação ao servidor. Verifica a tua ligação e tenta novamente.";
 
                     button.disabled = false;
                     button.textContent = "ENTRAR NA AERON";
@@ -17369,8 +17493,10 @@ def aeron_liked_posts():
 def aeron_liked_posts_page():
     user = mobile_user_atual()
     if not user: return redirect("/desktop")
-    return render_template_string(r"""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Publicações curtidas</title><style>body{margin:0;background:#080d18;color:#edf4ff;font:15px Arial;padding:22px}.wrap{max-width:900px;margin:auto}.post{background:#101d30;border:1px solid #2b405e;border-radius:15px;padding:16px;margin:14px 0}.muted{color:#9eafc7}a{color:#e7c96d}img{max-width:100%;max-height:420px;object-fit:contain;border-radius:12px;margin:8px 5px 0 0}</style><main class="wrap"><a href="/desktop/home">← Voltar à AERON</a><h1>♥ Publicações curtidas</h1><div id="posts" class="muted">A carregar...</div></main><script>async function load(){const box=document.getElementById('posts');try{const r=await fetch('/api/aeron/liked-posts',{credentials:'same-origin'});const d=await r.json();if(!r.ok)throw new Error(d.error||'Erro ao carregar');box.innerHTML='';(d.posts||[]).forEach(p=>{const el=document.createElement('article');el.className='post';const a=document.createElement('a');a.href='/desktop/profile/'+encodeURIComponent(p.autor.id);a.textContent=(p.autor.nome||p.autor.username)+' (@'+p.autor.username+')';el.appendChild(a);const date=document.createElement('div');date.className='muted';date.textContent=p.data||'';el.appendChild(date);const t=document.createElement('p');t.textContent=p.texto||'';el.appendChild(t);(p.imagens||[]).forEach(u=>{const im=document.createElement('img');im.src=u;im.alt='Imagem da publicação';el.appendChild(im)});box.appendChild(el)});if(!box.children.length)box.textContent='Ainda não gostaste de nenhuma publicação.'}catch(e){box.textContent=e.message}}load();</script></html>""")
-
+    return render_template_string(r"""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Publicações curtidas</title><style>
+    *{box-sizing:border-box}body{margin:0;background:#080d18;color:#edf4ff;font:15px Arial;padding:22px}.wrap{max-width:900px;margin:auto}.post{display:flex;gap:14px;align-items:flex-start;background:#101d30;border:1px solid #2b405e;border-radius:15px;padding:16px;margin:14px 0}.avatar{width:48px;height:48px;border-radius:50%;object-fit:cover;border:2px solid #d6b34f;flex:0 0 48px}.main{min-width:0;flex:1}.author{color:#e7c96d;text-decoration:none;font-weight:800}.muted{color:#9eafc7;font-size:12px}.text{white-space:pre-wrap;overflow-wrap:anywhere}.unlike{border:0;border-radius:10px;padding:9px 12px;background:#263d5b;color:white;cursor:pointer;white-space:nowrap}.unlike:hover{background:#b33b58}a{color:#e7c96d}img.post-image{max-width:100%;max-height:420px;object-fit:contain;border-radius:12px;margin:8px 5px 0 0}@media(max-width:560px){body{padding:12px}.post{gap:9px;padding:12px}.avatar{width:40px;height:40px;flex-basis:40px}.unlike{padding:8px;font-size:12px}}
+    </style><main class="wrap"><a href="/desktop/home">← Voltar à AERON</a><h1>❤️ Publicações curtidas</h1><div id="posts" class="muted">A carregar...</div></main><script>
+    async function load(){const box=document.getElementById('posts');try{const r=await fetch('/api/aeron/liked-posts',{credentials:'same-origin'});const d=await r.json();if(!r.ok)throw new Error(d.error||'Erro ao carregar');box.innerHTML='';(d.posts||[]).forEach(p=>{const el=document.createElement('article');el.className='post';const avatar=document.createElement('img');avatar.className='avatar';avatar.src=p.autor.avatar||'/static/avatars/default.png';avatar.alt='Avatar';el.appendChild(avatar);const main=document.createElement('div');main.className='main';const a=document.createElement('a');a.className='author';a.href='/desktop/profile/'+encodeURIComponent(p.autor.id);a.textContent=(p.autor.nome||p.autor.username)+' (@'+p.autor.username+')';main.appendChild(a);const date=document.createElement('div');date.className='muted';date.textContent=p.data||'';main.appendChild(date);const t=document.createElement('p');t.className='text';t.textContent=p.texto||'';main.appendChild(t);(p.imagens||[]).forEach(u=>{const im=document.createElement('img');im.className='post-image';im.src=u;im.alt='Imagem da publicação';main.appendChild(im)});el.appendChild(main);const btn=document.createElement('button');btn.className='unlike';btn.textContent='❤️ Retirar gosto';btn.onclick=async()=>{btn.disabled=true;try{const rr=await fetch('/posts/'+encodeURIComponent(p.id)+'/like',{method:'POST',credentials:'same-origin'});const dd=await rr.json();if(!rr.ok)throw new Error(dd.error||'Não foi possível retirar o gosto.');el.remove();if(!box.querySelector('.post'))box.textContent='Ainda não gostaste de nenhuma publicação.'}catch(e){btn.disabled=false;alert(e.message)}};el.appendChild(btn);box.appendChild(el)});if(!box.children.length)box.textContent='Ainda não gostaste de nenhuma publicação.'}catch(e){box.textContent=e.message}}load();</script></html>""")
 
 @app.route("/mobile/posts/<post_id>/likes", methods=["GET"])
 def mobile_post_likes(post_id):
@@ -19117,8 +19243,8 @@ def aeron_mobile_home():
             <button onclick="abrirLink('/mobile/authorized')">🔐 Entradas autorizadas por QR</button>
             <button onclick="abrirAmigos()">👥 Adicionar amigos</button>
             <button type="button" onclick="abrirBloqueados()">🚫 Utilizadores bloqueados</button>
+            <a href="/desktop/liked-posts" style="display:block;padding:13px 12px;color:#e2e8f0;text-decoration:none;font-size:13px">❤️ Publicações curtidas</a>
             <button onclick="abrirCreditos()">⭐ Créditos</button>
-            <a href="/desktop/liked-posts" style="display:block;padding:13px 12px;color:#e2e8f0;text-decoration:none;font-size:13px">♥ Publicações curtidas</a>
             <a href="/desktop/switch-account" style="display:block;padding:13px 12px;color:#e2e8f0;text-decoration:none;font-size:13px">⇄ Trocar de conta</a>
             <button class="logout" onclick="terminarSessao()">↪ Terminar sessão</button>
             <details class="aeron-more-info-mobile"><summary>Mais informação</summary><a href="/desktop/terms">Termos e Condições</a><a href="/desktop/info">Site</a></details>
@@ -20846,6 +20972,30 @@ def aeron_mobile_home():
                     atualizarContadoresAeron();
 
                     lista.innerHTML = "";
+                    const selectedNotificationIds = new Set();
+                    const bulkBar = document.createElement("div");
+                    bulkBar.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:0 0 12px;padding:10px;border:1px solid #263b56;border-radius:12px;background:#0d1727";
+                    const bulkLabel = document.createElement("span");
+                    bulkLabel.textContent = "Seleciona as notificações que queres apagar";
+                    bulkLabel.style.cssText = "color:#aabbd2;font-size:13px";
+                    const bulkDelete = document.createElement("button");
+                    bulkDelete.className = "like-button";
+                    bulkDelete.textContent = "Apagar selecionadas";
+                    bulkDelete.style.cssText = "background:#8f3548;color:white";
+                    bulkDelete.disabled = true;
+                    bulkDelete.onclick = async () => {
+                        const ids = Array.from(selectedNotificationIds);
+                        if (!ids.length) return;
+                        if (!confirm("Apagar " + ids.length + " notificação(ões) selecionada(s)?")) return;
+                        try {
+                            const rr = await fetch("/notifications/delete-selected", {method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({ids})});
+                            const dd = await rr.json();
+                            if (!rr.ok) throw new Error(dd.error || "Não foi possível apagar.");
+                            mostrarNotificacoes();
+                        } catch (e) { alert(e.message || "Erro ao apagar notificações."); }
+                    };
+                    bulkBar.append(bulkLabel, bulkDelete);
+                    lista.appendChild(bulkBar);
 
                     const notificacoes = Array.isArray(data)
                         ? data
@@ -20881,11 +21031,13 @@ def aeron_mobile_home():
                         const detalhes = document.createElement("small");
                         detalhes.textContent = n.data || "";
                         conteudo.appendChild(detalhes);
-                        const acoesNotificacao=document.createElement("div"); acoesNotificacao.style.cssText="display:flex;gap:6px;flex-wrap:wrap;margin-top:7px";
+                        const acoesNotificacao=document.createElement("div"); acoesNotificacao.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:9px";
                         const estadoBtn=document.createElement("button"); estadoBtn.className="like-button"; estadoBtn.textContent=n.lida?"Marcar como não lida":"Marcar como vista";
                         estadoBtn.onclick=async()=>{const url=n.lida?"/notifications/"+encodeURIComponent(n.id)+"/unread":"/notifications/"+encodeURIComponent(n.id)+"/read";const r=await fetch(url,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({user_id:utilizador.id})});if(!r.ok){const d=await r.json();alert(d.error||"Não foi possível atualizar.");return;}atualizarContadoresAeron();mostrarNotificacoes();};
-                        const apagarBtn=document.createElement("button"); apagarBtn.className="like-button"; apagarBtn.textContent="Apagar"; apagarBtn.onclick=async()=>{if(!confirm("Apagar esta notificação?"))return;const r=await fetch("/notifications/"+encodeURIComponent(n.id)+"/delete",{method:"POST",credentials:"same-origin"});if(!r.ok){const d=await r.json();alert(d.error||"Não foi possível apagar.");return;}atualizarContadoresAeron();mostrarNotificacoes();};
-                        acoesNotificacao.append(estadoBtn,apagarBtn); conteudo.appendChild(acoesNotificacao);
+                        const selecionarWrap=document.createElement("label"); selecionarWrap.style.cssText="display:flex;align-items:center;gap:7px;color:#aabbd2;font-size:12px;cursor:pointer";
+                        const selecionar=document.createElement("input"); selecionar.type="checkbox"; selecionar.setAttribute("aria-label","Selecionar notificação para apagar"); selecionar.onchange=()=>{if(selecionar.checked)selectedNotificationIds.add(String(n.id));else selectedNotificationIds.delete(String(n.id));bulkDelete.disabled=selectedNotificationIds.size===0;bulkDelete.textContent=selectedNotificationIds.size?"Apagar selecionadas ("+selectedNotificationIds.size+")":"Apagar selecionadas";};
+                        selecionarWrap.append(selecionar,document.createTextNode("Selecionar para apagar"));
+                        acoesNotificacao.append(estadoBtn,selecionarWrap); conteudo.appendChild(acoesNotificacao);
                         if (String(n.tipo || "").toLowerCase() === "group_invite") {
                             const groupInviteBtn = document.createElement("button");
                             groupInviteBtn.className = "like-button";
@@ -20896,13 +21048,31 @@ def aeron_mobile_home():
                         }
 
                         if (n.from) {
-                            const perfilBtn = document.createElement("button");
-                            perfilBtn.className = "like-button";
-                            perfilBtn.style.display = "block";
-                            perfilBtn.style.marginTop = "7px";
-                            perfilBtn.textContent = "Ver perfil de @" + (n.origin_username || n.origin_name || "utilizador");
-                            perfilBtn.onclick = () => abrirPerfilPublico(n.from);
-                            conteudo.appendChild(perfilBtn);
+                            const tipoNotificacao = String(n.tipo || "").toLowerCase();
+                            if (tipoNotificacao === "follow") {
+                                const seguirBtn = document.createElement("button");
+                                seguirBtn.className = "like-button";
+                                seguirBtn.style.cssText = "margin-left:auto;background:#1677d2;color:white;border:1px solid #258be8";
+                                seguirBtn.textContent = "Seguir";
+                                seguirBtn.onclick = async () => {
+                                    seguirBtn.disabled = true;
+                                    try {
+                                        const rr = await fetch("/users/" + encodeURIComponent(n.from) + "/follow", {method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({user_id:utilizador.id})});
+                                        const dd = await rr.json();
+                                        if (!rr.ok) throw new Error(dd.error || "Não foi possível seguir.");
+                                        seguirBtn.textContent = dd.following ? "A seguir" : (dd.pending ? "Pedido enviado" : "Seguir");
+                                        seguirBtn.disabled = true;
+                                    } catch (e) { seguirBtn.disabled = false; alert(e.message); }
+                                };
+                                acoesNotificacao.appendChild(seguirBtn);
+                            } else if (tipoNotificacao.includes("like") || tipoNotificacao.includes("reaction") || tipoNotificacao.includes("react")) {
+                                const perfilBtn = document.createElement("button");
+                                perfilBtn.className = "like-button";
+                                perfilBtn.style.cssText = "margin-left:auto;background:#263d5b;color:white";
+                                perfilBtn.textContent = "Ver perfil";
+                                perfilBtn.onclick = () => { window.location.href = "/desktop/profile/" + encodeURIComponent(n.from); };
+                                acoesNotificacao.appendChild(perfilBtn);
+                            }
                         }
                         if (n.post_id) {
                             const postBtn = document.createElement("button");
@@ -21283,6 +21453,12 @@ def aeron_mobile_home():
                 }
                 conversaAtual = pessoa;
                 document.getElementById("message-chat").style.display = "block";
+                const chatForm=document.getElementById("chat-form");
+                if(chatForm && !document.getElementById("aeron-private-call-buttons")){
+                    const callBar=document.createElement("div");callBar.id="aeron-private-call-buttons";callBar.style.cssText="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0";
+                    [["📞 Chamada de voz","voice"],["📹 Videochamada","video"]].forEach(([label,mode])=>{const btn=document.createElement("button");btn.type="button";btn.className="publish-button";btn.textContent=label;btn.onclick=async()=>{try{const r=await fetch("/api/aeron/private-calls",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({to_user_id:conversaAtual.id,mode})});const d=await r.json();if(!r.ok)throw Error(d.error||"Não foi possível iniciar a chamada.");window.open(d.url,"_blank","noopener");}catch(e){alert(e.message)}};callBar.appendChild(btn)});
+                    chatForm.parentElement.insertBefore(callBar,chatForm);
+                }
                 document.getElementById("chat-title").textContent = pessoa.nome || pessoa.username || "Conversa";
                 document.getElementById("chat-username").textContent = "@" + (pessoa.username || "");
                 document.getElementById("chat-avatar").src = pessoa.avatar || "/static/avatars/default.png";
@@ -21315,7 +21491,8 @@ def aeron_mobile_home():
                         if (m.deleted_for_everyone) {
                             const removed=document.createElement("div");removed.textContent="🚫 Mensagem apagada";removed.style.cssText="color:#aab6c7;font-style:italic;font-size:13px";bubble.appendChild(removed);
                         } else {
-                            if (m.tipo === "group_invite" && m.group_invite_id) {const card=document.createElement("div");card.style.cssText="border:2px solid #4b83d0;border-radius:13px;padding:13px;background:#10233b";const heading=document.createElement("strong");heading.textContent="👥 Convite para grupo";card.appendChild(heading);const detail=document.createElement("p");detail.textContent=m.texto||"Foste convidado para um grupo AERON.";card.appendChild(detail);const accept=document.createElement("button");accept.textContent="Aceitar";accept.style.cssText="background:#2875d2;color:white;border:0;border-radius:8px;padding:9px 13px;margin-right:8px;cursor:pointer";accept.onclick=async()=>{const rr=await fetch("/api/aeron/group-invites/"+m.group_invite_id+"/respond",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"accept"})});const dd=await rr.json();if(!rr.ok)alert(dd.error||"Não foi possível aceitar.");else{accept.disabled=true;ignore.disabled=true;accept.textContent="Aceite";await carregarHistoricoConversa()}};const ignore=document.createElement("button");ignore.textContent="Ignorar";ignore.style.cssText="background:#34445c;color:white;border:0;border-radius:8px;padding:9px 13px;cursor:pointer";ignore.onclick=async()=>{const rr=await fetch("/api/aeron/group-invites/"+m.group_invite_id+"/respond",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"reject"})});const dd=await rr.json();if(!rr.ok)alert(dd.error||"Não foi possível ignorar.");else{accept.disabled=true;ignore.disabled=true;ignore.textContent="Ignorado"}};card.append(accept,ignore);bubble.appendChild(card);}
+                            if (m.tipo === "call_invite" && m.private_call_id) {const callId=m.private_call_id;const card=document.createElement("div");card.style.cssText="border:2px solid #4b83d0;border-radius:13px;padding:13px;background:#10233b";const heading=document.createElement("strong");heading.textContent=m.texto||"📞 Convite para chamada";card.appendChild(heading);const accept=document.createElement("button");accept.textContent="Atender";accept.style.cssText="background:#2875d2;color:white;border:0;border-radius:8px;padding:9px 13px;margin:8px 8px 0 0;cursor:pointer";accept.onclick=async()=>{const rr=await fetch("/api/aeron/private-calls/"+encodeURIComponent(callId)+"/respond",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"accept"})});const dd=await rr.json();if(!rr.ok)alert(dd.error||"Não foi possível atender.");else window.open("/private-call/"+encodeURIComponent(callId),"_blank","noopener")};card.appendChild(accept);const reject=document.createElement("button");reject.textContent="Recusar";reject.style.cssText="background:#34445c;color:white;border:0;border-radius:8px;padding:9px 13px;cursor:pointer";reject.onclick=async()=>{const rr=await fetch("/api/aeron/private-calls/"+encodeURIComponent(callId)+"/respond",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"decline"})});const dd=await rr.json();if(!rr.ok)alert(dd.error||"Não foi possível recusar.");else{accept.disabled=true;reject.disabled=true;reject.textContent="Recusada"}};card.appendChild(reject);bubble.appendChild(card);}
+                            else if (m.tipo === "group_invite" && m.group_invite_id) {const card=document.createElement("div");card.style.cssText="border:2px solid #4b83d0;border-radius:13px;padding:13px;background:#10233b";const heading=document.createElement("strong");heading.textContent="👥 Convite para grupo";card.appendChild(heading);const detail=document.createElement("p");detail.textContent=m.texto||"Foste convidado para um grupo AERON.";card.appendChild(detail);const accept=document.createElement("button");accept.textContent="Aceitar";accept.style.cssText="background:#2875d2;color:white;border:0;border-radius:8px;padding:9px 13px;margin-right:8px;cursor:pointer";accept.onclick=async()=>{const rr=await fetch("/api/aeron/group-invites/"+m.group_invite_id+"/respond",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"accept"})});const dd=await rr.json();if(!rr.ok)alert(dd.error||"Não foi possível aceitar.");else{accept.disabled=true;ignore.disabled=true;accept.textContent="Aceite";await carregarHistoricoConversa()}};const ignore=document.createElement("button");ignore.textContent="Ignorar";ignore.style.cssText="background:#34445c;color:white;border:0;border-radius:8px;padding:9px 13px;cursor:pointer";ignore.onclick=async()=>{const rr=await fetch("/api/aeron/group-invites/"+m.group_invite_id+"/respond",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"reject"})});const dd=await rr.json();if(!rr.ok)alert(dd.error||"Não foi possível ignorar.");else{accept.disabled=true;ignore.disabled=true;ignore.textContent="Ignorado"}};card.append(accept,ignore);bubble.appendChild(card);}
                             else if (m.tipo === "image" && m.media_url) {const img=document.createElement("img");img.src="/messages/media/"+encodeURIComponent(m.id);img.alt="Fotografia recebida";img.loading="lazy";img.style.cssText="display:block;max-width:100%;max-height:360px;border-radius:10px";bubble.appendChild(img);}
                             else if (m.tipo === "audio" && m.media_url) {const audio=document.createElement("audio");audio.controls=true;audio.src="/messages/media/"+encodeURIComponent(m.id);audio.style.maxWidth="100%";bubble.appendChild(audio);}
                             else if (m.tipo === "video" && m.media_url) {const video=document.createElement("video");video.controls=true;video.src="/messages/media/"+encodeURIComponent(m.id);video.style.cssText="display:block;max-width:100%;max-height:360px;border-radius:10px";bubble.appendChild(video);}
@@ -26357,6 +26534,63 @@ def aeron_api_club_poll_vote(poll_id):
     db.session.commit()
     return jsonify(status="ok")
 
+# Mensagens automáticas AERON: usam uma conta dedicada configurada em AERON_BOT_USER_ID.
+def _aeron_bot_user_id():
+    raw = os.environ.get("AERON_BOT_USER_ID", "").strip()
+    if raw.isdigit():
+        candidate = db.session.get(User, int(raw))
+        if candidate:
+            return candidate.id
+    bot = User.query.filter(func.lower(User.username).in_(["aeron", "aeron_bot", "aeronbot"])).first()
+    if bot:
+        return bot.id
+    # Compatibilidade inicial: a conta fundadora pode funcionar como emissor
+    # apenas se não houver uma conta dedicada. Recomenda-se configurar AERON_BOT_USER_ID.
+    return 1 if db.session.get(User, 1) else None
+
+def _aeron_send_bot_dm(recipient_id, text_value, kind="text"):
+    bot_id = _aeron_bot_user_id()
+    if not bot_id or not db.session.get(User, int(recipient_id)):
+        return None
+    message = Message(id=str(uuid.uuid4()), from_user_id=bot_id, to_user_id=int(recipient_id),
+                      texto=str(text_value)[:5000], tipo=kind, lida=False, data=datetime.utcnow())
+    db.session.add(message)
+    return message
+
+def _aeron_generate_birthday_text(username):
+    prompt = ("Escreve uma mensagem curta, simpática e original em português europeu para desejar feliz aniversário a "
+              + str(username) + ". Máximo 55 palavras, tom caloroso da comunidade AERON, sem afirmar factos pessoais.")
+    api_key = os.environ.get("OPENAI_API_KEY", "").strip()
+    if api_key:
+        try:
+            payload = json.dumps({"model": os.environ.get("AERON_AI_MODEL", "gpt-4o-mini"),
+                                  "messages": [{"role": "user", "content": prompt}], "temperature": 0.8,
+                                  "max_tokens": 110}).encode("utf-8")
+            req = urllib.request.Request("https://api.openai.com/v1/chat/completions", data=payload,
+                headers={"Authorization": "Bearer " + api_key, "Content-Type": "application/json"}, method="POST")
+            with urllib.request.urlopen(req, timeout=8) as response:
+                result = json.loads(response.read().decode("utf-8"))
+            generated = result.get("choices", [{}])[0].get("message", {}).get("content", "").strip()
+            if generated:
+                return generated[:1000]
+        except Exception:
+            app.logger.exception("Falha na geração AI da mensagem de aniversário; será usada mensagem padrão.")
+    return f"🎂 Feliz aniversário, {username}! A equipa AERON deseja-te um dia fantástico, cheio de alegria, boas surpresas e momentos especiais. 🎉🚀"
+
+def _aeron_send_first_welcome(user):
+    if AeronWelcomeDispatch.query.filter_by(user_id=user.id).first():
+        return False
+    bot_id = _aeron_bot_user_id()
+    if not bot_id or bot_id == user.id:
+        app.logger.warning("Bot AERON sem conta emissora válida; configura AERON_BOT_USER_ID.")
+        return False
+    text_value = (f"👋 Bem-vindo à AERON, @{user.username}!\n\n"
+                  "Estamos felizes por te receber na nossa comunidade. Explora o feed, encontra amigos, partilha os teus momentos e descobre tudo o que a AERON tem para oferecer.\n\n🚀 Diverte-te!")
+    message = _aeron_send_bot_dm(user.id, text_value)
+    db.session.flush()
+    db.session.add(AeronWelcomeDispatch(user_id=user.id, message_id=message.id if message else None))
+    return True
+
 @app.route("/api/aeron/tasks/birthdays", methods=["POST"])
 def aeron_api_daily_birthdays():
     # Agendar este endpoint uma vez por dia num cron externo. Não depende de
@@ -26368,6 +26602,7 @@ def aeron_api_daily_birthdays():
     today = datetime.utcnow().date()
     birthday_profiles = UserProfileExtra.query.filter(UserProfileExtra.birthday.isnot(None)).all()
     created = 0
+    birthday_messages = 0
     for profile in birthday_profiles:
         birthday = profile.birthday
         if birthday.month != today.month or birthday.day != today.day:
@@ -26375,6 +26610,16 @@ def aeron_api_daily_birthdays():
         birthday_user = db.session.get(User, profile.user_id)
         if not birthday_user or not getattr(birthday_user, "ativo", True):
             continue
+        # Uma mensagem privada de parabéns é enviada ao próprio aniversariante uma vez por ano.
+        self_dispatch = AeronBirthdayDispatch.query.filter_by(
+            birthday_user_id=birthday_user.id, friend_user_id=birthday_user.id, birthday_year=today.year
+        ).first()
+        if not self_dispatch:
+            birthday_text = _aeron_generate_birthday_text(birthday_user.username)
+            if _aeron_send_bot_dm(birthday_user.id, birthday_text):
+                db.session.add(AeronBirthdayDispatch(birthday_user_id=birthday_user.id,
+                    friend_user_id=birthday_user.id, birthday_year=today.year))
+                birthday_messages += 1
         relations = AeronFriendship.query.filter(
             AeronFriendship.status == "accepted",
             or_(AeronFriendship.user_low_id == birthday_user.id,
@@ -26392,12 +26637,15 @@ def aeron_api_daily_birthdays():
                 mensagem=f"Hoje é o aniversário de {birthday_user.username}!"
             )
             db.session.add(notification)
+            friend_text = f"🎉 Hoje é o aniversário de @{birthday_user.username}! Envia-lhe uma mensagem especial para celebrar este dia."
+            if _aeron_send_bot_dm(friend_id, friend_text):
+                birthday_messages += 1
             db.session.add(AeronBirthdayDispatch(
                 birthday_user_id=birthday_user.id, friend_user_id=friend_id, birthday_year=today.year
             ))
             created += 1
     db.session.commit()
-    return jsonify(status="ok", notifications_created=created)
+    return jsonify(status="ok", notifications_created=created, private_messages_created=birthday_messages)
 
 # Migração aditiva: permite alterar votos em votações já existentes sem apagar dados.
 def _aeron_migrate_poll_vote_change():
@@ -27283,6 +27531,35 @@ class AeronVoiceSignal(db.Model):
     payload = db.Column(db.Text, nullable=False)
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, index=True)
 
+
+class AeronWelcomeDispatch(db.Model):
+    __tablename__ = "aeron_welcome_dispatches"
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, unique=True, index=True)
+    message_id = db.Column(db.String, nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+class AeronPrivateCall(db.Model):
+    __tablename__ = "aeron_private_calls"
+    id = db.Column(db.String(36), primary_key=True)
+    caller_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    callee_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    mode = db.Column(db.String(10), nullable=False, default="voice")
+    status = db.Column(db.String(20), nullable=False, default="ringing", index=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    answered_at = db.Column(db.DateTime, nullable=True)
+    ended_at = db.Column(db.DateTime, nullable=True)
+
+class AeronPrivateCallSignal(db.Model):
+    __tablename__ = "aeron_private_call_signals"
+    id = db.Column(db.Integer, primary_key=True)
+    call_id = db.Column(db.String(36), db.ForeignKey("aeron_private_calls.id", ondelete="CASCADE"), nullable=False, index=True)
+    sender_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    recipient_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    signal_type = db.Column(db.String(20), nullable=False)
+    payload = db.Column(db.Text, nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, index=True)
+
 with app.app_context():
     db.create_all()
     inspector = inspect(db.engine)
@@ -27548,7 +27825,87 @@ def aeron_voice_rooms_page():
     user = _aeron_current_user()
     if not user: return redirect("/login")
     return render_template_string(r'''<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Salas de voz</title><style>body{margin:0;background:#080d18;color:#eef4ff;font:15px Arial;padding:20px}.wrap{max-width:850px;margin:auto}.panel,.room{background:#101d30;border:1px solid #2d4361;border-radius:15px;padding:16px;margin:12px 0}.btn{background:#e4c46a;color:#111827;border:0;border-radius:9px;padding:11px 15px;cursor:pointer;font-weight:bold}.field{padding:11px;background:#081322;color:white;border:1px solid #405776;border-radius:9px}.muted{color:#a9bad1}</style><main class="wrap"><a href="/desktop/home" style="color:#e7c96d">← Voltar</a><h1>Salas de voz</h1><section class="panel"><input id="title" class="field" placeholder="Nome da sala"><select id="visibility" class="field"><option value="public">Pública</option><option value="friends" selected>Amigos</option><option value="private">Privada</option><option value="club">Membros de clube</option><option value="group">Membros de grupo</option></select><input id="target-id" class="field" type="number" min="1" placeholder="ID do clube ou grupo (se aplicável)"><button class="btn" id="create">Criar sala</button></section><div id="rooms" class="muted">A carregar salas...</div><section id="inside" class="panel" hidden><h2 id="room-title"></h2><p id="room-state" class="muted">A ligar...</p><p id="participants" class="muted">Participantes: a carregar...</p><video id="local-preview" autoplay playsinline muted style="display:none;width:min(260px,100%);max-height:190px;object-fit:cover;border-radius:12px;background:#020617"></video><div id="audio" style="display:flex;flex-wrap:wrap;gap:10px"></div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn" id="mute" type="button">🎙️ Mutar microfone</button><button class="btn" id="camera" type="button">📷 Ligar câmara</button><button class="btn" id="leave" type="button">☎️ Desligar / Sair</button></div></section></main><script>
-let roomId=null,pc=new Map(),stream=null,cameraStream=null,pollTimer=null,participantTimer=null,micMuted=false,cameraEnabled=false;const $=id=>document.getElementById(id);async function api(url,opts={}){const r=await fetch(url,{credentials:'same-origin',...opts,headers:{'Content-Type':'application/json',...(opts.headers||{})}});const d=await r.json();if(!r.ok)throw Error(d.error||d.msg||'Erro');return d}async function load(){try{const d=await api('/api/aeron/voice-rooms');$('rooms').innerHTML='';(d.rooms||[]).forEach(x=>{const el=document.createElement('article');el.className='room';const t=document.createElement('b');t.textContent=x.title+' · '+x.participants+' participante(s)';const b=document.createElement('button');b.className='btn';b.textContent='Entrar';b.onclick=()=>join(x.id,x.title);el.append(t,b);$('rooms').append(el)})}catch(e){$('rooms').textContent=e.message}}async function send(to,type,payload){return api('/api/aeron/voice-rooms/'+roomId+'/signals',{method:'POST',body:JSON.stringify({to_user_id:to,type,payload})})}async function peer(id,offer){if(pc.has(id))return pc.get(id);const c=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});pc.set(id,c);stream.getTracks().forEach(t=>c.addTrack(t,stream));if(cameraStream)cameraStream.getVideoTracks().forEach(t=>c.addTrack(t,cameraStream));c.onicecandidate=e=>{if(e.candidate)send(id,'ice',e.candidate.toJSON()).catch(()=>{})};c.ontrack=e=>{let v=document.getElementById('remote-'+id);if(!v){v=document.createElement('video');v.id='remote-'+id;v.autoplay=true;v.playsInline=true;v.controls=true;v.style.cssText='width:min(280px,100%);max-height:210px;object-fit:cover;border-radius:12px;background:#020617';$('audio').append(v)}v.srcObject=e.streams[0]};if(offer){const o=await c.createOffer();await c.setLocalDescription(o);await send(id,'offer',o)}return c}async function join(id,title){try{roomId=id;await api('/api/aeron/voice-rooms/'+id+'/join',{method:'POST',body:'{}'});stream=await navigator.mediaDevices.getUserMedia({audio:true,video:false});$('inside').hidden=false;$('room-title').textContent=title;$('room-state').textContent='Ligado. Microfone ativo.';await syncPeers();participantTimer=setInterval(syncPeers,2000);pollTimer=setInterval(pollSignals,700);load()}catch(e){$('room-state').textContent=e.message}}async function syncPeers(){if(!roomId)return;try{const d=await api('/api/aeron/voice-rooms/'+roomId+'/participants');$('participants').textContent='Presentes: '+d.participants.map(p=>p.username).join(', ');for(const p of d.participants){if(p.id!==CURRENT_USER_ID&&!pc.has(p.id)&&CURRENT_USER_ID<p.id)await peer(p.id,true)}}catch(e){$('room-state').textContent=e.message}}async function pollSignals(){if(!roomId)return;try{const d=await api('/api/aeron/voice-rooms/'+roomId+'/signals');for(const s of d.signals){let c=pc.get(s.from_user_id);if(s.type==='offer'){c=await peer(s.from_user_id,false);await c.setRemoteDescription(s.payload);const a=await c.createAnswer();await c.setLocalDescription(a);await send(s.from_user_id,'answer',a)}else if(s.type==='answer'&&c){await c.setRemoteDescription(s.payload)}else if(s.type==='ice'&&c){try{await c.addIceCandidate(s.payload)}catch(e){}}}}catch(e){}}$('create').onclick=async()=>{try{const vis=$('visibility').value;const target=Number($('target-id').value)||null;const d=await api('/api/aeron/voice-rooms',{method:'POST',body:JSON.stringify({title:$('title').value,visibility:vis,club_id:vis==='club'?target:null,group_id:vis==='group'?target:null})});await load();await join(d.room_id,$('title').value)}catch(e){alert(e.message)}};$('mute').onclick=()=>{micMuted=!micMuted;if(stream)stream.getAudioTracks().forEach(t=>t.enabled=!micMuted);$('mute').textContent=micMuted?'🔇 Ativar microfone':'🎙️ Mutar microfone'};$('camera').onclick=async()=>{try{if(!cameraEnabled){cameraStream=await navigator.mediaDevices.getUserMedia({video:true,audio:false});cameraEnabled=true;$('local-preview').srcObject=cameraStream;$('local-preview').style.display='block';for(const [id,c] of pc){for(const track of cameraStream.getVideoTracks())c.addTrack(track,cameraStream);const offer=await c.createOffer();await c.setLocalDescription(offer);await send(id,'offer',offer)}}else{cameraEnabled=false;if(cameraStream){cameraStream.getTracks().forEach(t=>t.stop());cameraStream=null}$('local-preview').srcObject=null;$('local-preview').style.display='none';for(const [id,c] of pc){const sender=c.getSenders().find(x=>x.track&&x.track.kind==='video');if(sender)await sender.replaceTrack(null);const offer=await c.createOffer();await c.setLocalDescription(offer);await send(id,'offer',offer)}}$('camera').textContent=cameraEnabled?'📷 Desligar câmara':'📷 Ligar câmara'}catch(e){alert('Não foi possível aceder à câmara: '+e.message)}};$('leave').onclick=async()=>{if(roomId)await api('/api/aeron/voice-rooms/'+roomId+'/leave',{method:'POST',body:'{}'});clearInterval(pollTimer);clearInterval(participantTimer);pc.forEach(c=>c.close());pc.clear();if(stream)stream.getTracks().forEach(t=>t.stop());if(cameraStream)cameraStream.getTracks().forEach(t=>t.stop());roomId=null;stream=null;cameraStream=null;cameraEnabled=false;micMuted=false;$('inside').hidden=true;$('audio').innerHTML='';$('local-preview').style.display='none';load()};const CURRENT_USER_ID=Number(document.documentElement.dataset.userId||0);</script></html>'''.replace('<html lang="pt">','<html lang="pt" data-user-id="'+str(user.id)+'">'))
+let roomId=null,pc=new Map(),stream=null,cameraStream=null,pollTimer=null,participantTimer=null,micMuted=false,cameraEnabled=false,speakingNow=false,speakerMeter=null,speakerTimer=null,speakingPeers=new Set();const $=id=>document.getElementById(id);async function api(url,opts={}){const r=await fetch(url,{credentials:'same-origin',...opts,headers:{'Content-Type':'application/json',...(opts.headers||{})}});const d=await r.json();if(!r.ok)throw Error(d.error||d.msg||'Erro');return d}async function load(){try{const d=await api('/api/aeron/voice-rooms');$('rooms').innerHTML='';(d.rooms||[]).forEach(x=>{const el=document.createElement('article');el.className='room';const t=document.createElement('b');t.textContent=x.title+' · '+x.participants+' participante(s)';const b=document.createElement('button');b.className='btn';b.textContent='Entrar';b.onclick=()=>join(x.id,x.title);el.append(t,b);$('rooms').append(el)})}catch(e){$('rooms').textContent=e.message}}async function send(to,type,payload){return api('/api/aeron/voice-rooms/'+roomId+'/signals',{method:'POST',body:JSON.stringify({to_user_id:to,type,payload})})}async function peer(id,offer){if(pc.has(id))return pc.get(id);const c=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});pc.set(id,c);stream.getTracks().forEach(t=>c.addTrack(t,stream));if(cameraStream)cameraStream.getVideoTracks().forEach(t=>c.addTrack(t,cameraStream));c.onicecandidate=e=>{if(e.candidate)send(id,'ice',e.candidate.toJSON()).catch(()=>{})};c.ontrack=e=>{if(e.streams&&e.streams[0])monitorRemoteSpeaker(id,e.streams[0]);let v=document.getElementById('remote-'+id);if(!v){v=document.createElement('video');v.id='remote-'+id;v.autoplay=true;v.playsInline=true;v.controls=true;v.style.cssText='width:min(280px,100%);max-height:210px;object-fit:cover;border-radius:12px;background:#020617';$('audio').append(v)}v.srcObject=e.streams[0]};if(offer){const o=await c.createOffer();await c.setLocalDescription(o);await send(id,'offer',o)}return c}async function join(id,title){try{roomId=id;await api('/api/aeron/voice-rooms/'+id+'/join',{method:'POST',body:'{}'});stream=await navigator.mediaDevices.getUserMedia({audio:true,video:false});startLocalSpeakerMeter(stream);$('inside').hidden=false;$('room-title').textContent=title;$('room-state').textContent='Ligado. Microfone ativo.';await syncPeers();participantTimer=setInterval(syncPeers,2000);pollTimer=setInterval(pollSignals,700);load()}catch(e){$('room-state').textContent=e.message}}async function syncPeers(){if(!roomId)return;try{const d=await api('/api/aeron/voice-rooms/'+roomId+'/participants');$('participants').textContent='Presentes: '+d.participants.map(p=>p.username+((Number(p.id)===CURRENT_USER_ID&&speakingNow)||speakingPeers.has(Number(p.id))?' · 🔊 A falar':'')).join(', ');for(const p of d.participants){if(p.id!==CURRENT_USER_ID&&!pc.has(p.id)&&CURRENT_USER_ID<p.id)await peer(p.id,true)}}catch(e){$('room-state').textContent=e.message}}async function pollSignals(){if(!roomId)return;try{const d=await api('/api/aeron/voice-rooms/'+roomId+'/signals');for(const s of d.signals){let c=pc.get(s.from_user_id);if(s.type==='offer'){c=await peer(s.from_user_id,false);await c.setRemoteDescription(s.payload);const a=await c.createAnswer();await c.setLocalDescription(a);await send(s.from_user_id,'answer',a)}else if(s.type==='answer'&&c){await c.setRemoteDescription(s.payload)}else if(s.type==='ice'&&c){try{await c.addIceCandidate(s.payload)}catch(e){}}}}catch(e){}}$('create').onclick=async()=>{try{const vis=$('visibility').value;const target=Number($('target-id').value)||null;const d=await api('/api/aeron/voice-rooms',{method:'POST',body:JSON.stringify({title:$('title').value,visibility:vis,club_id:vis==='club'?target:null,group_id:vis==='group'?target:null})});await load();await join(d.room_id,$('title').value)}catch(e){alert(e.message)}};$('mute').onclick=()=>{micMuted=!micMuted;if(stream)stream.getAudioTracks().forEach(t=>t.enabled=!micMuted);$('mute').textContent=micMuted?'🔇 Ativar microfone':'🎙️ Mutar microfone'};$('camera').onclick=async()=>{try{if(!cameraEnabled){cameraStream=await navigator.mediaDevices.getUserMedia({video:true,audio:false});cameraEnabled=true;$('local-preview').srcObject=cameraStream;$('local-preview').style.display='block';for(const [id,c] of pc){for(const track of cameraStream.getVideoTracks())c.addTrack(track,cameraStream);const offer=await c.createOffer();await c.setLocalDescription(offer);await send(id,'offer',offer)}}else{cameraEnabled=false;if(cameraStream){cameraStream.getTracks().forEach(t=>t.stop());cameraStream=null}$('local-preview').srcObject=null;$('local-preview').style.display='none';for(const [id,c] of pc){const sender=c.getSenders().find(x=>x.track&&x.track.kind==='video');if(sender)await sender.replaceTrack(null);const offer=await c.createOffer();await c.setLocalDescription(offer);await send(id,'offer',offer)}}$('camera').textContent=cameraEnabled?'📷 Desligar câmara':'📷 Ligar câmara'}catch(e){alert('Não foi possível aceder à câmara: '+e.message)}};function startLocalSpeakerMeter(s){try{const C=window.AudioContext||window.webkitAudioContext;if(!C)return;const ctx=new C(),an=ctx.createAnalyser();an.fftSize=512;ctx.createMediaStreamSource(s).connect(an);const data=new Uint8Array(an.fftSize);speakerMeter={ctx,an,data};speakerTimer=setInterval(()=>{if(!speakerMeter)return;an.getByteTimeDomainData(data);let sum=0;for(const x of data){const v=(x-128)/128;sum+=v*v}speakingNow=Math.sqrt(sum/data.length)>.045;},180)}catch(e){}}function monitorRemoteSpeaker(id,s){try{const C=window.AudioContext||window.webkitAudioContext;if(!C)return;const ctx=new C(),an=ctx.createAnalyser();an.fftSize=512;ctx.createMediaStreamSource(s).connect(an);const data=new Uint8Array(an.fftSize);const timer=setInterval(()=>{an.getByteTimeDomainData(data);let sum=0;for(const x of data){const v=(x-128)/128;sum+=v*v}const active=Math.sqrt(sum/data.length)>.045;if(active)speakingPeers.add(Number(id));else speakingPeers.delete(Number(id));const v=document.getElementById('remote-'+id);if(v)v.style.outline=active?'3px solid #39d98a':'none';},180);s.getTracks().forEach(t=>t.addEventListener('ended',()=>clearInterval(timer),{once:true}))}catch(e){}}$('leave').onclick=async()=>{if(roomId)await api('/api/aeron/voice-rooms/'+roomId+'/leave',{method:'POST',body:'{}'});clearInterval(pollTimer);clearInterval(participantTimer);if(speakerTimer)clearInterval(speakerTimer);if(speakerMeter){speakerMeter.ctx.close().catch(()=>{});speakerMeter=null;}speakingNow=false;speakingPeers.clear();pc.forEach(c=>c.close());pc.clear();if(stream)stream.getTracks().forEach(t=>t.stop());if(cameraStream)cameraStream.getTracks().forEach(t=>t.stop());roomId=null;stream=null;cameraStream=null;cameraEnabled=false;micMuted=false;$('inside').hidden=true;$('audio').innerHTML='';$('local-preview').style.display='none';load()};const CURRENT_USER_ID=Number(document.documentElement.dataset.userId||0);</script></html>'''.replace('<html lang="pt">','<html lang="pt" data-user-id="'+str(user.id)+'">'))
+
+# Chamadas privadas de voz/vídeo entre duas contas AERON (WebRTC peer-to-peer).
+@app.route("/api/aeron/private-calls", methods=["POST"])
+def aeron_private_call_create():
+    user = _aeron_current_user()
+    if not user: return _aeron_auto_json_error("Inicia sessão para continuar.", 401)
+    data = request.get_json(silent=True) or {}
+    try: peer_id = int(data.get("to_user_id"))
+    except (TypeError, ValueError): return _aeron_auto_json_error("Destinatário inválido.")
+    peer = db.session.get(User, peer_id)
+    if not peer or peer.id == user.id or existe_bloqueio(user.id, peer.id):
+        return _aeron_auto_json_error("Não é possível ligar a este utilizador.", 403)
+    mode = str(data.get("mode") or "voice").lower()
+    if mode not in ("voice", "video"): return _aeron_auto_json_error("Tipo de chamada inválido.")
+    call = AeronPrivateCall(id=str(uuid.uuid4()), caller_id=user.id, callee_id=peer.id, mode=mode)
+    db.session.add(call)
+    db.session.add(Message(id=str(uuid.uuid4()), from_user_id=user.id, to_user_id=peer.id,
+        texto=("📹 Chamada de vídeo recebida" if mode == "video" else "📞 Chamada de voz recebida"),
+        tipo="call_invite", media_url="private-call:" + call.id, lida=False, data=datetime.utcnow()))
+    db.session.add(Notification(id=str(uuid.uuid4()), user_id=peer.id, tipo="private_call",
+        origem_id=user.id, mensagem=f"{user.username} está a ligar-te por {('vídeo' if mode == 'video' else 'voz')}."))
+    db.session.commit()
+    return jsonify(status="ok", call_id=call.id, url="/private-call/" + call.id), 201
+
+@app.route("/api/aeron/private-calls/<call_id>/respond", methods=["POST"])
+def aeron_private_call_respond(call_id):
+    user = _aeron_current_user()
+    if not user: return _aeron_auto_json_error("Inicia sessão.", 401)
+    call = db.session.get(AeronPrivateCall, call_id)
+    if not call or user.id not in (call.caller_id, call.callee_id): return _aeron_auto_json_error("Chamada não encontrada.", 404)
+    data = request.get_json(silent=True) or {}
+    action = str(data.get("action") or "accept")
+    if user.id != call.callee_id: return _aeron_auto_json_error("Só o destinatário pode responder.", 403)
+    if call.status != "ringing": return _aeron_auto_json_error("Esta chamada já foi respondida.", 409)
+    if action == "accept": call.status="active"; call.answered_at=datetime.utcnow()
+    elif action == "decline": call.status="declined"; call.ended_at=datetime.utcnow()
+    else: return _aeron_auto_json_error("Resposta inválida.")
+    db.session.commit()
+    return jsonify(status="ok", call_id=call.id, accepted=action == "accept")
+
+@app.route("/api/aeron/private-calls/<call_id>/signals", methods=["GET", "POST"])
+def aeron_private_call_signals(call_id):
+    user = _aeron_current_user()
+    if not user: return _aeron_auto_json_error("Inicia sessão.", 401)
+    call = db.session.get(AeronPrivateCall, call_id)
+    if not call or user.id not in (call.caller_id, call.callee_id): return _aeron_auto_json_error("Chamada não encontrada.", 404)
+    if call.status not in ("ringing", "active"): return _aeron_auto_json_error("A chamada terminou.", 410)
+    peer_id = call.callee_id if user.id == call.caller_id else call.caller_id
+    if request.method == "POST":
+        data=request.get_json(silent=True) or {}; typ=str(data.get("type") or "")
+        if typ not in ("offer", "answer", "ice"): return _aeron_auto_json_error("Sinalização inválida.")
+        payload=json.dumps(data.get("payload"), ensure_ascii=False)
+        if len(payload)>50000: return _aeron_auto_json_error("Sinalização demasiado grande.")
+        db.session.add(AeronPrivateCallSignal(call_id=call.id,sender_id=user.id,recipient_id=peer_id,signal_type=typ,payload=payload))
+        db.session.commit(); return jsonify(status="ok"),201
+    rows=AeronPrivateCallSignal.query.filter_by(call_id=call.id,recipient_id=user.id).order_by(AeronPrivateCallSignal.id.asc()).limit(100).all()
+    signals=[{"from_user_id":r.sender_id,"type":r.signal_type,"payload":json.loads(r.payload)} for r in rows]
+    for r in rows: db.session.delete(r)
+    db.session.commit()
+    return jsonify(status="ok",signals=signals,status_call=call.status,mode=call.mode)
+
+@app.route("/api/aeron/private-calls/<call_id>/end", methods=["POST"])
+def aeron_private_call_end(call_id):
+    user=_aeron_current_user()
+    if not user: return _aeron_auto_json_error("Inicia sessão.",401)
+    call=db.session.get(AeronPrivateCall,call_id)
+    if not call or user.id not in (call.caller_id,call.callee_id): return _aeron_auto_json_error("Chamada não encontrada.",404)
+    call.status="ended"; call.ended_at=datetime.utcnow(); db.session.commit()
+    return jsonify(status="ok")
+
+@app.route("/private-call/<call_id>", methods=["GET"])
+def aeron_private_call_page(call_id):
+    user=_aeron_current_user()
+    if not user: return redirect("/login")
+    call=db.session.get(AeronPrivateCall,call_id)
+    if not call or user.id not in (call.caller_id,call.callee_id): return "Chamada não encontrada.",404
+    peer_id=call.callee_id if user.id==call.caller_id else call.caller_id
+    peer=db.session.get(User,peer_id)
+    return render_template_string(r'''<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Chamada AERON</title><style>body{margin:0;background:#080d18;color:#eef4ff;font:15px Arial;display:grid;min-height:100vh;place-items:center}.card{width:min(720px,92vw);background:#101d30;border:1px solid #c9a84f;border-radius:20px;padding:24px;text-align:center}.video{width:min(320px,100%);background:#020617;border-radius:14px;max-height:250px}.btn{border:0;border-radius:50px;padding:13px 18px;margin:6px;cursor:pointer;background:#30445f;color:white}.red{background:#bd3434}.gold{background:#e4c46a;color:#111827}</style><main class="card"><h1 id="heading">📞 Chamada AERON</h1><p id="status">A preparar ligação com '''+str(escape(peer.username))+'''…</p><video id="local" class="video" autoplay playsinline muted></video><video id="remote" class="video" autoplay playsinline></video><p><button id="mute" class="btn">🎙️ Mutar</button><button id="camera" class="btn">📷 Câmara</button><button id="end" class="btn red">☎️ Desligar</button></p></main><script>
+const CALL_ID='''+json.dumps(call.id)+''',MODE='''+json.dumps(call.mode)+''',IS_CALLER='''+json.dumps(user.id==call.caller_id)+''';let pc=null,stream=null,timer=null,muted=false,cam=false;const $=id=>document.getElementById(id);async function api(url,opts={}){const r=await fetch(url,{credentials:'same-origin',...opts,headers:{'Content-Type':'application/json',...(opts.headers||{})}});const d=await r.json();if(!r.ok)throw Error(d.error||'Erro');return d}async function send(type,payload){return api('/api/aeron/private-calls/'+CALL_ID+'/signals',{method:'POST',body:JSON.stringify({type,payload})})}async function setup(){try{stream=await navigator.mediaDevices.getUserMedia({audio:true,video:MODE==='video'});$('local').srcObject=stream;pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});stream.getTracks().forEach(t=>pc.addTrack(t,stream));pc.onicecandidate=e=>{if(e.candidate)send('ice',e.candidate.toJSON()).catch(()=>{})};pc.ontrack=e=>$('remote').srcObject=e.streams[0];if(IS_CALLER){const o=await pc.createOffer();await pc.setLocalDescription(o);await send('offer',o)}$('status').textContent='Ligado · '+(MODE==='video'?'vídeo':'voz');timer=setInterval(poll,650)}catch(e){$('status').textContent='Não foi possível iniciar: '+e.message}}async function poll(){try{const d=await api('/api/aeron/private-calls/'+CALL_ID+'/signals');if(d.status_call==='ended'||d.status_call==='declined'){cleanup(false);$('status').textContent='Chamada terminada';return}for(const s of d.signals){if(s.type==='offer'){await pc.setRemoteDescription(s.payload);const a=await pc.createAnswer();await pc.setLocalDescription(a);await send('answer',a)}else if(s.type==='answer'){await pc.setRemoteDescription(s.payload)}else if(s.type==='ice'){try{await pc.addIceCandidate(s.payload)}catch(e){}}}}catch(e){}}$('mute').onclick=()=>{muted=!muted;stream.getAudioTracks().forEach(t=>t.enabled=!muted);$('mute').textContent=muted?'🔊 Ativar microfone':'🎙️ Mutar'};$('camera').onclick=async()=>{try{if(!cam){const v=await navigator.mediaDevices.getUserMedia({video:true});v.getVideoTracks().forEach(t=>pc.addTrack(t,stream));$('local').srcObject=new MediaStream([...stream.getTracks(),...v.getTracks()]);cam=true}else{const sender=pc.getSenders().find(x=>x.track&&x.track.kind==='video');if(sender)await sender.replaceTrack(null);cam=false}$('camera').textContent=cam?'📷 Desligar câmara':'📷 Ligar câmara'}catch(e){alert(e.message)}};async function cleanup(callEnd=true){if(timer)clearInterval(timer);if(callEnd)await api('/api/aeron/private-calls/'+CALL_ID+'/end',{method:'POST',body:'{}'}).catch(()=>{});if(pc)pc.close();if(stream)stream.getTracks().forEach(t=>t.stop())}$('end').onclick=()=>cleanup(true).then(()=>location.href='/desktop/home');window.addEventListener('beforeunload',()=>{if(pc)pc.close();if(stream)stream.getTracks().forEach(t=>t.stop())});setup();</script></html>''')
 
 # Automatic web-client update prompt and pinned announcements. Reloading preserves the Flask session cookie.
 
@@ -27592,6 +27949,13 @@ def aeron_inject_global_notice_and_update(response):
 # FIM DA EXTENSÃO
 # =====================================================================
 
+# As novas tabelas devem existir antes de iniciar o servidor local ou Gunicorn.
+try:
+    with app.app_context():
+        db.create_all()
+except Exception:
+    app.logger.exception("Falha ao criar tabelas AERON de chamadas privadas e boas-vindas.")
+
 if __name__ == "__main__":
     with app.app_context():
         db.create_all()
@@ -27599,3 +27963,11 @@ if __name__ == "__main__":
 
     port = int(os.environ.get("PORT", 10000))
     app.run(host="0.0.0.0", port=port)
+
+
+# Criar tabelas adicionais de boas-vindas e chamadas privadas sem apagar dados existentes.
+try:
+    with app.app_context():
+        db.create_all()
+except Exception:
+    app.logger.exception("Falha ao criar tabelas de bots/chamadas privadas AERON.")
