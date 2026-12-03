@@ -19326,7 +19326,7 @@ def aeron_mobile_home():
                 .aeron-attach-menu label,.aeron-attach-menu button{display:flex;align-items:center;gap:11px;width:100%;padding:11px;border:0;border-radius:10px;background:transparent;color:#e8eef7;text-align:left;font:inherit;cursor:pointer}
                 .aeron-attach-menu label:hover,.aeron-attach-menu button:hover{background:#22344d}
                 .aeron-attach-menu label span{font-size:13px}
-                @media(max-width:600px){#messages-section .aeron-inbox-avatar{width:48px;height:48px;flex-basis:48px}.aeron-chat-composer{gap:6px!important;padding:6px}}
+                @media(max-width:600px){ #messages-section .aeron-inbox-avatar{width:48px;height:48px;flex-basis:48px}.aeron-chat-composer{gap:6px!important;padding:6px}}
             </style>
             <!-- MENSAGENS -->
             <section id="messages-section" class="panel">
