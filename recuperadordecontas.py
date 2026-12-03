@@ -45,11 +45,17 @@ app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_host=1)
 CORS(app)
 
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
-UPLOAD_FOLDER = os.path.join(BASE_DIR, "uploads")
+
+# No Render, configura AERON_UPLOAD_FOLDER para a pasta de um Persistent Disk,
+# por exemplo: /var/data/uploads. Sem essa variável mantém o caminho antigo.
+UPLOAD_FOLDER = os.path.abspath(
+    os.environ.get("AERON_UPLOAD_FOLDER", os.path.join(BASE_DIR, "uploads"))
+)
 app.config["UPLOAD_FOLDER"] = UPLOAD_FOLDER
 
-# garantir que a pasta existe (Render)
+# Criar as pastas de uploads necessárias.
 os.makedirs(os.path.join(UPLOAD_FOLDER, "fotos"), exist_ok=True)
+os.makedirs(os.path.join(UPLOAD_FOLDER, "aeron_auto"), exist_ok=True)
 
 google_login_state = {
     "logged": False,
@@ -24161,8 +24167,28 @@ def aeron_auto_upload_image():
 
 @app.route("/uploads/aeron_auto/<path:filename>")
 def aeron_auto_serve_image(filename):
+    # Primeiro procurar no armazenamento configurado (Persistent Disk no Render).
     folder = os.path.join(app.config.get("UPLOAD_FOLDER", UPLOAD_FOLDER), "aeron_auto")
-    return send_from_directory(folder, filename)
+    caminho = os.path.join(folder, filename)
+    if os.path.isfile(caminho):
+        return send_from_directory(folder, filename)
+
+    # Compatibilidade: procurar também no diretório antigo do projeto,
+    # caso ainda existam imagens guardadas antes da configuração do disco.
+    pasta_antiga = os.path.join(BASE_DIR, "uploads", "aeron_auto")
+    caminho_antigo = os.path.join(pasta_antiga, filename)
+    if os.path.isfile(caminho_antigo):
+        return send_from_directory(pasta_antiga, filename)
+
+    app.logger.warning(
+        "Imagem AERON Auto não encontrada: %s (armazenamento: %s)",
+        filename,
+        folder
+    )
+    return jsonify({
+        "error": "Imagem não encontrada no armazenamento do servidor.",
+        "filename": filename
+    }), 404
 
 @app.route("/api/garage", methods=["GET", "POST"])
 def aeron_api_garage():
