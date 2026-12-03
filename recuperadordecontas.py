@@ -5358,6 +5358,7 @@ def conversa(user1, user2):
                 "view_once": bool(getattr(m, "view_once", False)),
                 "opened_at": m.opened_at.isoformat() if getattr(m, "opened_at", None) else None,
                 "deleted_for_everyone": apagada,
+                "my_reaction": (lambda _r: _r.emoji if _r else None)(MessageReaction.query.filter_by(message_id=m.id, user_id=user1).first()),
                 "reactions": [
                     {
                         "emoji": emoji,
@@ -13432,7 +13433,7 @@ def reagir_a_mensagem(message_id):
     emoji = str(dados.get("emoji", "")).strip()
 
     emojis_permitidos = {
-        "👍", "❤️", "😂", "😮", "😢", "🙏"
+        "👍", "❤️", "😂", "😮", "😢", "🙏", "🔥", "👏", "😍", "🎉"
     }
 
     if emoji not in emojis_permitidos:
@@ -19326,6 +19327,15 @@ def aeron_mobile_home():
                 .aeron-attach-menu label,.aeron-attach-menu button{display:flex;align-items:center;gap:11px;width:100%;padding:11px;border:0;border-radius:10px;background:transparent;color:#e8eef7;text-align:left;font:inherit;cursor:pointer}
                 .aeron-attach-menu label:hover,.aeron-attach-menu button:hover{background:#22344d}
                 .aeron-attach-menu label span{font-size:13px}
+                .aeron-recording-panel{display:flex;align-items:center;gap:10px;flex:1;min-width:0;padding:5px 7px;border-radius:24px;background:#17263b;border:1px solid #38516f}
+                .aeron-recording-panel[hidden]{display:none}.aeron-record-cancel,.aeron-record-send{width:36px;height:36px;border:0;border-radius:50%;display:grid;place-items:center;cursor:pointer;font-size:17px}
+                .aeron-record-cancel{background:#334155;color:#e8eef7}.aeron-record-send{background:#1689e8;color:white}.aeron-record-dot{width:9px;height:9px;border-radius:50%;background:#ff4d5e;box-shadow:0 0 0 4px #ff4d5e22;animation:aeronRecordPulse 1s infinite}
+                .aeron-wave{height:28px;display:flex;align-items:center;gap:3px;flex:1;justify-content:center;overflow:hidden}.aeron-wave i{display:block;width:3px;height:5px;border-radius:4px;background:#e5c45d;transition:height .08s ease}
+                @keyframes aeronWave{to{height:24px;opacity:.65}}@keyframes aeronRecordPulse{50%{opacity:.35;transform:scale(.8)}}
+                .aeron-message-actions{display:flex;align-items:center;gap:7px;margin-top:8px}.aeron-message-action{width:32px;height:32px;border:1px solid #425875;border-radius:50%;background:#132238;color:#eaf2ff;display:grid;place-items:center;cursor:pointer;font-size:15px}.aeron-message-action:hover{background:#29415f;border-color:#d8b64e}
+                .aeron-reaction-picker{display:flex;gap:5px;flex-wrap:wrap;padding:7px;margin-top:7px;border:1px solid #405977;border-radius:16px;background:#0d192b}.aeron-reaction-picker button{border:0;background:#1c2d45;border-radius:10px;padding:6px 8px;font-size:20px;cursor:pointer}.aeron-reaction-picker button.active{outline:2px solid #d8b64e;background:#3a3440}
+                .aeron-delete-pop{display:flex;gap:6px;flex-wrap:wrap;margin-top:7px;padding:8px;background:#0d192b;border:1px solid #405977;border-radius:12px}.aeron-delete-pop button{border:0;border-radius:9px;padding:8px 10px;background:#263a55;color:#edf4ff;cursor:pointer}.aeron-delete-pop button:last-child{background:#8b2f3b}
+                @media(max-width:600px){.aeron-wave{gap:2px}.aeron-recording-panel{gap:6px;padding:4px}.aeron-message-action{width:34px;height:34px}}
                 @media(max-width:600px){ #messages-section .aeron-inbox-avatar{width:48px;height:48px;flex-basis:48px}.aeron-chat-composer{gap:6px!important;padding:6px}}
             </style>
             <!-- MENSAGENS -->
@@ -19363,8 +19373,10 @@ def aeron_mobile_home():
                                 <button type="button" onclick="gravarAudioAeron()">🎙️ Gravar áudio</button>
                             </div>
                         </div>
+                        <button id="chat-mic-button" class="aeron-send-button" type="button" aria-label="Gravar mensagem de voz" title="Gravar áudio" onclick="gravarAudioAeron()">🎙️</button>
                         <input id="chat-input" maxlength="4000" placeholder="Mensagem..." style="flex:1;min-width:0;padding:13px 15px;border-radius:24px;background:#080d18;color:white;border:1px solid #334155" required>
-                        <button class="aeron-send-button" type="submit" aria-label="Enviar mensagem">➤</button>
+                        <div id="chat-recording-panel" class="aeron-recording-panel" hidden><button type="button" class="aeron-record-cancel" onclick="cancelarGravacaoAeron()" aria-label="Cancelar gravação" title="Cancelar">✕</button><span class="aeron-record-dot"></span><strong id="chat-recording-time">0:00</strong><div class="aeron-wave" aria-label="A gravar áudio"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><button type="button" class="aeron-record-send" onclick="enviarGravacaoAeron()" aria-label="Enviar gravação" title="Enviar">➤</button></div>
+                        <button id="chat-send-text" class="aeron-send-button" type="submit" aria-label="Enviar mensagem">➤</button>
                     </form>
                     <p style="color:#94a3b8;font-size:11px;margin:8px 0 0">As capturas de ecrã não podem ser impedidas de forma absoluta pelo site.</p>
                 </div>
@@ -21097,33 +21109,41 @@ def aeron_mobile_home():
                         const minha = Number(m.from) === Number(utilizador.id);
                         const bubble = document.createElement("div");
                         bubble.style.cssText = "padding:10px 12px;border-radius:14px;margin:7px 0;max-width:min(88%,620px);overflow-wrap:anywhere;background:" + (minha ? "#263449;margin-left:auto" : "#172033;margin-right:auto") + ";";
-                        if (m.tipo === "image" && m.media_url) {
-                            const img = document.createElement("img"); img.src = "/messages/media/" + encodeURIComponent(m.id); img.alt = "Fotografia recebida"; img.loading = "lazy"; img.style.cssText = "display:block;max-width:100%;max-height:360px;border-radius:10px"; bubble.appendChild(img);
-                        } else if (m.tipo === "audio" && m.media_url) {
-                            const audio = document.createElement("audio"); audio.controls = true; audio.src = "/messages/media/" + encodeURIComponent(m.id); audio.style.maxWidth = "100%"; bubble.appendChild(audio);
-                        } else if (m.tipo === "video" && m.media_url) {
-                            const video=document.createElement("video"); video.controls=true; video.src="/messages/media/"+encodeURIComponent(m.id); video.style.cssText="display:block;max-width:100%;max-height:360px;border-radius:10px"; bubble.appendChild(video);
-                        } else if (m.tipo === "document" && m.media_url) {
-                            const doc=document.createElement("a"); doc.href="/messages/media/"+encodeURIComponent(m.id); doc.target="_blank"; doc.rel="noopener"; doc.textContent="📄 Abrir documento"; doc.style.color="#75bfff"; bubble.appendChild(doc);
-                        } else if (m.view_once) {
-                            const once = document.createElement("button"); once.className = "publish-button"; once.textContent = m.opened_at ? "👁️ Conteúdo já aberto" : "👁️ Abrir uma vez"; once.disabled = !!m.opened_at; once.onclick = () => abrirMediaUnica(m.id); bubble.appendChild(once);
+                        if (m.deleted_for_everyone) {
+                            const removed=document.createElement("div");removed.textContent="🚫 Mensagem apagada";removed.style.cssText="color:#aab6c7;font-style:italic;font-size:13px";bubble.appendChild(removed);
+                        } else {
+                            if (m.tipo === "image" && m.media_url) {const img=document.createElement("img");img.src="/messages/media/"+encodeURIComponent(m.id);img.alt="Fotografia recebida";img.loading="lazy";img.style.cssText="display:block;max-width:100%;max-height:360px;border-radius:10px";bubble.appendChild(img);}
+                            else if (m.tipo === "audio" && m.media_url) {const audio=document.createElement("audio");audio.controls=true;audio.src="/messages/media/"+encodeURIComponent(m.id);audio.style.maxWidth="100%";bubble.appendChild(audio);}
+                            else if (m.tipo === "video" && m.media_url) {const video=document.createElement("video");video.controls=true;video.src="/messages/media/"+encodeURIComponent(m.id);video.style.cssText="display:block;max-width:100%;max-height:360px;border-radius:10px";bubble.appendChild(video);}
+                            else if (m.tipo === "document" && m.media_url) {const doc=document.createElement("a");doc.href="/messages/media/"+encodeURIComponent(m.id);doc.target="_blank";doc.rel="noopener";doc.textContent="📄 Abrir documento";doc.style.color="#75bfff";bubble.appendChild(doc);}
+                            else if (m.view_once) {const once=document.createElement("button");once.className="publish-button";once.textContent=m.opened_at?"👁️ Conteúdo já aberto":"👁️ Abrir uma vez";once.disabled=!!m.opened_at;once.onclick=()=>abrirMediaUnica(m.id);bubble.appendChild(once);}
+                            if(m.texto){const text=document.createElement("div");text.textContent=m.texto;bubble.appendChild(text);}
+                            const small=document.createElement("small");small.style.cssText="display:block;color:#94a3b8;margin-top:6px;font-size:10px";small.textContent=(m.data||"")+(minha?(m.lida?" · Visto"+(m.read_at?" às "+new Date(m.read_at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):""):m.delivered_at?" · Entregue":" · Enviada"):"");bubble.appendChild(small);
+                            if(m.reactions&&m.reactions.length){const rr=document.createElement("div");rr.style.cssText="display:flex;gap:5px;margin-top:5px;flex-wrap:wrap";m.reactions.forEach(x=>{const b=document.createElement("span");b.textContent=x.emoji+" "+x.count;b.style.cssText="background:#0b1220;border-radius:12px;padding:3px 7px;font-size:12px";rr.appendChild(b)});bubble.appendChild(rr);}
+                            const actions=document.createElement("div");actions.className="aeron-message-actions";
+                            if(m.texto){const copy=document.createElement("button");copy.type="button";copy.className="aeron-message-action";copy.textContent="📋";copy.title="Copiar mensagem";copy.setAttribute("aria-label","Copiar mensagem");copy.onclick=()=>navigator.clipboard?.writeText(m.texto).catch(()=>{});actions.appendChild(copy);}
+                            const react=document.createElement("button");react.type="button";react.className="aeron-message-action";react.textContent="☺+";react.title="Adicionar ou retirar reação";react.setAttribute("aria-label","Reagir à mensagem");react.onclick=()=>alternarSeletorReacao(m.id,actions,m.my_reaction||"");actions.appendChild(react);
+                            const del=document.createElement("button");del.type="button";del.className="aeron-message-action";del.textContent="🗑️";del.title="Apagar mensagem";del.setAttribute("aria-label","Apagar mensagem");del.onclick=()=>alternarOpcoesApagar(m.id,minha,actions);actions.appendChild(del);bubble.appendChild(actions);
                         }
-                        const text = document.createElement("div"); text.textContent = m.texto || (m.tipo === "image" ? "Fotografia" : m.tipo === "audio" ? "Mensagem de áudio" : m.tipo === "video" ? "Vídeo" : m.tipo === "document" ? "Documento" : ""); bubble.appendChild(text);
-                        const small = document.createElement("small"); small.style.cssText = "display:block;color:#94a3b8;margin-top:6px;font-size:10px"; small.textContent = (m.data || "") + (minha ? (m.lida ? " · Visto" + (m.read_at ? " às " + new Date(m.read_at).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}) : "") : m.delivered_at ? " · Entregue" : " · Enviada") : ""); bubble.appendChild(small);
-                        if (m.reactions && m.reactions.length) { const rr=document.createElement("div"); rr.style.cssText="display:flex;gap:5px;margin-top:5px"; m.reactions.forEach(x=>{const b=document.createElement("span");b.textContent=x.emoji+" "+x.count;b.style.cssText="background:#0b1220;border-radius:12px;padding:3px 7px;font-size:12px";rr.appendChild(b)});bubble.appendChild(rr); }
-                        const actions=document.createElement("div"); actions.style.cssText="display:flex;gap:5px;flex-wrap:wrap;margin-top:7px";
-                        const copy=document.createElement("button");copy.type="button";copy.textContent="Copiar";copy.onclick=()=>navigator.clipboard?.writeText(m.texto||"").catch(()=>{});actions.appendChild(copy);
-                        const react=document.createElement("button");react.type="button";react.textContent="😊 Reagir";react.onclick=()=>reagirMensagemAeron(m.id);actions.appendChild(react);
-                        const hide=document.createElement("button");hide.type="button";hide.textContent="Apagar para mim";hide.onclick=()=>apagarMensagemAeron(m.id,false);actions.appendChild(hide);
-                        if(minha){const del=document.createElement("button");del.type="button";del.textContent="Apagar para todos";del.onclick=()=>apagarMensagemAeron(m.id,true);actions.appendChild(del);}
-                        bubble.appendChild(actions); box.appendChild(bubble);
+                        box.appendChild(bubble);
                     });
-                    // O GET do histórico só é feito ao abrir a conversa; confirmar leitura também
-                    // pelo endpoint legado para clientes que ainda não usam os novos campos.
-                    await fetch("/messages/read/"+encodeURIComponent(utilizador.id)+"/"+encodeURIComponent(conversaAtual.id),{method:"POST",credentials:"same-origin"});
-                    box.scrollTop = box.scrollHeight;
-                } catch (e) { box.textContent = e.message || "Erro de ligação."; }
+                    await fetch("/messages/read/"+encodeURIComponent(utilizador.id)+"/"+encodeURIComponent(conversaAtual.id),{method:"POST",credentials:"same-origin"});box.scrollTop=box.scrollHeight;
+                } catch(e){box.textContent=e.message||"Erro de ligação.";}
             }
+            const AERON_MESSAGE_EMOJIS=["👍","❤️","😂","😮","😢","🙏","🔥","👏","😍","🎉"];
+            async function enviarReacaoMensagemAeron(id,emoji,remover){const r=await fetch("/messages/"+encodeURIComponent(id)+"/reaction",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({user_id:utilizador.id,emoji:emoji||"👍",remove:!!remover})});const d=await r.json();if(!r.ok)alert(d.error||"Não foi possível atualizar a reação.");else await carregarHistoricoConversa();}
+            function alternarSeletorReacao(id,actions,atual){const old=actions.parentElement.querySelector(".aeron-reaction-picker");if(old){old.remove();return;}const picker=document.createElement("div");picker.className="aeron-reaction-picker";AERON_MESSAGE_EMOJIS.forEach(emoji=>{const b=document.createElement("button");b.type="button";b.textContent=emoji;b.title=emoji;if(emoji===atual)b.classList.add("active");b.onclick=()=>enviarReacaoMensagemAeron(id,emoji,emoji===atual);picker.appendChild(b);});actions.parentElement.appendChild(picker);}
+            function alternarOpcoesApagar(id,minha,actions){const old=actions.parentElement.querySelector(".aeron-delete-pop");if(old){old.remove();return;}const pop=document.createElement("div");pop.className="aeron-delete-pop";const mine=document.createElement("button");mine.type="button";mine.textContent="Apagar para mim";mine.onclick=()=>apagarMensagemAeron(id,false);pop.appendChild(mine);if(minha){const all=document.createElement("button");all.type="button";all.textContent="Apagar para todos";all.onclick=()=>apagarMensagemAeron(id,true);pop.appendChild(all);}actions.parentElement.appendChild(pop);}
+            async function apagarMensagemAeron(id,todos){if(!confirm(todos?"Apagar esta mensagem para todos? Esta ação não pode ser desfeita.":"Apagar esta mensagem apenas para ti?"))return;const url="/messages/"+encodeURIComponent(id)+(todos?"/delete-for-everyone":"/delete-for-me");const r=await fetch(url,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({user_id:utilizador.id})});const d=await r.json();if(!r.ok)alert(d.error||"Não foi possível apagar.");else await carregarHistoricoConversa();}
+            async function enviarAnexoMensagem(input,tipo,viewOnce){if(!input.files||!input.files[0]||!conversaAtual)return;const fd=new FormData();fd.append("file",input.files[0]);fd.append("to_user_id",conversaAtual.id);fd.append("tipo",tipo);fd.append("view_once",viewOnce?"1":"0");try{const r=await fetch("/messages/upload",{method:"POST",credentials:"same-origin",body:fd});const d=await r.json();if(!r.ok)throw new Error(d.error||"Falha no envio.");input.value="";await carregarHistoricoConversa();}catch(e){alert(e.message||"Erro no envio do ficheiro.");}}
+            let aeronRecordingStream=null,aeronRecordingChunks=[],aeronRecordingTimer=null,aeronRecordingStarted=0,aeronRecordingCancelled=false,aeronAudioContext=null,aeronAnalyser=null,aeronMeterTimer=null;
+            function pararMedidorAeron(){if(aeronMeterTimer)clearInterval(aeronMeterTimer);aeronMeterTimer=null;if(aeronAudioContext){aeronAudioContext.close().catch(()=>{});aeronAudioContext=null;}aeronAnalyser=null;}
+            function iniciarMedidorAeron(stream){try{const AudioCtx=window.AudioContext||window.webkitAudioContext;if(!AudioCtx)return;aeronAudioContext=new AudioCtx();aeronAnalyser=aeronAudioContext.createAnalyser();aeronAnalyser.fftSize=256;aeronAudioContext.createMediaStreamSource(stream).connect(aeronAnalyser);const dados=new Uint8Array(aeronAnalyser.frequencyBinCount);const barras=Array.from(document.querySelectorAll(".aeron-wave i"));aeronMeterTimer=setInterval(()=>{if(!aeronAnalyser)return;aeronAnalyser.getByteFrequencyData(dados);const energia=dados.reduce((a,b)=>a+b,0)/Math.max(1,dados.length);barras.forEach((bar,i)=>{const v=dados[(i*3)%dados.length]||energia;bar.style.height=(4+Math.min(23,(v/255)*28))+"px";});},80);}catch(e){/* O gravador continua funcional sem medidor. */}}
+            function atualizarTempoGravacaoAeron(){const el=document.getElementById("chat-recording-time");if(!el)return;const sec=Math.floor((Date.now()-aeronRecordingStarted)/1000);el.textContent=Math.floor(sec/60)+":"+String(sec%60).padStart(2,"0");}
+            async function gravarAudioAeron(){if(window.aeronVoiceRecorder&&window.aeronVoiceRecorder.state==="recording")return;if(!conversaAtual||!navigator.mediaDevices||!window.MediaRecorder){alert("A gravação de áudio não é suportada neste navegador.");return;}try{aeronRecordingStream=await navigator.mediaDevices.getUserMedia({audio:true});iniciarMedidorAeron(aeronRecordingStream);aeronRecordingChunks=[];aeronRecordingCancelled=false;const rec=new MediaRecorder(aeronRecordingStream);window.aeronVoiceRecorder=rec;rec.ondataavailable=e=>{if(e.data&&e.data.size)aeronRecordingChunks.push(e.data)};rec.onstop=()=>{if(aeronRecordingStream)aeronRecordingStream.getTracks().forEach(t=>t.stop());aeronRecordingStream=null;pararMedidorAeron();if(aeronRecordingTimer)clearInterval(aeronRecordingTimer);aeronRecordingTimer=null;};rec.start();aeronRecordingStarted=Date.now();const panel=document.getElementById("chat-recording-panel"),input=document.getElementById("chat-input"),send=document.getElementById("chat-send-text"),mic=document.getElementById("chat-mic-button");if(panel)panel.hidden=false;if(input)input.style.display="none";if(send)send.style.display="none";if(mic)mic.style.display="none";atualizarTempoGravacaoAeron();aeronRecordingTimer=setInterval(atualizarTempoGravacaoAeron,250);setTimeout(()=>{if(rec.state==="recording")cancelarGravacaoAeron(true)},60000);}catch(e){alert("Não foi possível aceder ao microfone. Verifica as permissões do navegador e usa HTTPS.");}}
+            function restaurarComposerAeron(){const panel=document.getElementById("chat-recording-panel"),input=document.getElementById("chat-input"),send=document.getElementById("chat-send-text"),mic=document.getElementById("chat-mic-button");if(panel)panel.hidden=true;if(input)input.style.display="";if(send)send.style.display="";if(mic)mic.style.display="";const timer=document.getElementById("chat-recording-time");if(timer)timer.textContent="0:00";}
+            function cancelarGravacaoAeron(limite=false){aeronRecordingCancelled=true;const rec=window.aeronVoiceRecorder;if(rec&&rec.state==="recording")rec.stop();aeronRecordingChunks=[];restaurarComposerAeron();window.aeronVoiceRecorder=null;if(limite)alert("A gravação atingiu o limite de 60 segundos e foi cancelada.");}
+            async function enviarGravacaoAeron(){const rec=window.aeronVoiceRecorder;if(!rec||rec.state!=="recording")return;rec.onstop=async()=>{if(aeronRecordingStream)aeronRecordingStream.getTracks().forEach(t=>t.stop());aeronRecordingStream=null;pararMedidorAeron();if(aeronRecordingTimer)clearInterval(aeronRecordingTimer);aeronRecordingTimer=null;const chunks=aeronRecordingChunks.slice();aeronRecordingChunks=[];restaurarComposerAeron();if(aeronRecordingCancelled||!chunks.length)return;const blob=new Blob(chunks,{type:rec.mimeType||"audio/webm"}),file=new File([blob],"aeron-voice.webm",{type:blob.type}),fd=new FormData();fd.append("file",file);fd.append("to_user_id",conversaAtual.id);fd.append("tipo","audio");fd.append("view_once","0");try{const r=await fetch("/messages/upload",{method:"POST",credentials:"same-origin",body:fd});const d=await r.json();if(!r.ok)throw new Error(d.error||"Falha no envio.");await carregarHistoricoConversa();}catch(e){alert(e.message||"Erro no envio do áudio.");}window.aeronVoiceRecorder=null;};rec.stop();}
 
             document.getElementById("chat-form").addEventListener("submit", async function(e) {
                 e.preventDefault();
@@ -21168,48 +21188,6 @@ def aeron_mobile_home():
                     const d=await r.json(); alert(r.ok ? "Denúncia enviada para revisão administrativa." : (d.error||"Não foi possível denunciar."));
                 } else if (escolha === "2") await bloquearConversaAtual();
                 else if (escolha === "3") { if(confirm("Apagar esta conversa apenas para ti?")) { const r=await fetch("/messages/conversation/"+conversaAtual.id+"/delete-for-me",{method:"POST",credentials:"same-origin"}); const d=await r.json(); if(!r.ok) alert(d.error||"Não foi possível apagar."); else {fecharConversa();carregarMensagens("accepted");} } }
-            }
-
-            async function reagirMensagemAeron(id) {
-                const emoji=prompt("Escolhe uma reação: 👍 ❤️ 😂 😮 😢 🙏 🔥 👏"); if(!emoji) return;
-                const r=await fetch("/messages/"+encodeURIComponent(id)+"/reaction",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({user_id:utilizador.id,emoji:emoji.trim()})}); const d=await r.json(); if(!r.ok) alert(d.error||"Não foi possível reagir."); else carregarHistoricoConversa();
-            }
-            async function apagarMensagemAeron(id,todos) {
-                if(!confirm(todos?"Apagar esta mensagem para todos?":"Apagar esta mensagem apenas para ti?")) return;
-                const url="/messages/"+encodeURIComponent(id)+(todos?"/delete-for-everyone":"/delete-for-me");
-                const r=await fetch(url,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({user_id:utilizador.id})}); const d=await r.json(); if(!r.ok) alert(d.error||"Não foi possível apagar."); else carregarHistoricoConversa();
-            }
-            async function enviarAnexoMensagem(input,tipo,viewOnce) {
-                if(!input.files||!input.files[0]||!conversaAtual) return;
-                const fd=new FormData(); fd.append("file",input.files[0]); fd.append("to_user_id",conversaAtual.id); fd.append("tipo",tipo); fd.append("view_once",viewOnce?"1":"0");
-                try { const r=await fetch("/messages/upload",{method:"POST",credentials:"same-origin",body:fd}); const d=await r.json(); if(!r.ok) throw new Error(d.error||"Falha no envio."); input.value=""; await carregarHistoricoConversa(); } catch(e){alert(e.message||"Erro no envio do ficheiro.");}
-            }
-            async function gravarAudioAeron() {
-                const botao=document.getElementById("chat-voice-record");
-                if (window.aeronVoiceRecorder && window.aeronVoiceRecorder.state === "recording") {
-                    window.aeronVoiceRecorder.stop();
-                    if(botao)botao.textContent="🎙️ Gravar voz";
-                    return;
-                }
-                if (!conversaAtual || !navigator.mediaDevices || !window.MediaRecorder) { alert("A gravação de áudio não é suportada neste navegador."); return; }
-                try {
-                    const stream = await navigator.mediaDevices.getUserMedia({audio:true});
-                    const rec = new MediaRecorder(stream); const chunks=[];
-                    window.aeronVoiceRecorder=rec;
-                    rec.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
-                    rec.onstop=async()=>{
-                        stream.getTracks().forEach(t=>t.stop());
-                        if(botao)botao.textContent="🎙️ Gravar voz";
-                        const blob=new Blob(chunks,{type:rec.mimeType||"audio/webm"});
-                        const file=new File([blob],"aeron-voice.webm",{type:blob.type});
-                        const fd=new FormData();fd.append("file",file);fd.append("to_user_id",conversaAtual.id);fd.append("tipo","audio");fd.append("view_once","0");
-                        try{const r=await fetch("/messages/upload",{method:"POST",credentials:"same-origin",body:fd});const d=await r.json();if(!r.ok)throw new Error(d.error||"Falha no envio.");await carregarHistoricoConversa()}catch(e){alert(e.message||"Erro no envio do áudio.")}
-                        window.aeronVoiceRecorder=null;
-                    };
-                    rec.start();
-                    if(botao)botao.textContent="⏹️ Parar e enviar";
-                    setTimeout(()=>{if(rec.state==="recording")rec.stop()},60000);
-                } catch(e) { alert("Não foi possível aceder ao microfone. Verifica as permissões do navegador e usa HTTPS."); }
             }
 
             async function abrirMediaUnica(id) {
