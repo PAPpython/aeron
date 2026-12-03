@@ -20087,7 +20087,7 @@ def aeron_mobile_home():
                 like.addEventListener("click", async function() {
 
                     like.disabled = true;
-                    const escolha = prompt("Escolhe uma reação: 👍 ❤️ 😂 😮 😢 🙏 🔥 👏 😍 🎉\nDeixa vazio para remover a tua reação.", "👍");
+                    const escolha = prompt("Escolhe uma reação: 👍 ❤️ 😂 😮 😢 🙏 🔥 👏 😍 🎉\\nDeixa vazio para remover a tua reação.", "👍");
                     if (escolha === null) { like.disabled = false; return; }
                     const emoji = escolha.trim();
                     const permitidas = ["👍","❤️","😂","😮","😢","🙏","🔥","👏","😍","🎉"];
@@ -21118,7 +21118,7 @@ def aeron_mobile_home():
 
             async function menuConversaAeron() {
                 if (!conversaAtual) return;
-                const escolha = prompt("Opções da conversa:\n1 — Denunciar utilizador\n2 — Bloquear utilizador\n3 — Apagar conversa\nEscreve 1, 2 ou 3:");
+                const escolha = prompt("Opções da conversa:\\n1 — Denunciar utilizador\\n2 — Bloquear utilizador\\n3 — Apagar conversa\\nEscreve 1, 2 ou 3:");
                 if (escolha === "1") {
                     const motivo = prompt("Indica o motivo da denúncia (obrigatório):");
                     if (!motivo || motivo.trim().length < 5) { alert("O motivo é obrigatório (mínimo 5 caracteres)."); return; }
