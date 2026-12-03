@@ -2755,6 +2755,7 @@ def login():
         banner=user.banner,
         moedas=user.moedas,
         role=user.role,
+        onboarding_required=(AeronOnboardingReferral.query.filter_by(user_id=user.id, completed=True).first() is None) if "AeronOnboardingReferral" in globals() else False,
         session_token=session_token,
         remember_me=remember_me,
 
@@ -5459,7 +5460,8 @@ def conversa(user1, user2):
                 "delivered_at": m.delivered_at.isoformat() if getattr(m, "delivered_at", None) else None,
                 "status": "vista" if m.lida else ("entregue" if m.delivered_at else "enviada"),
                 "tipo": getattr(m, "tipo", "text") or "text",
-                "media_url": ("/messages/media/" + m.id if getattr(m, "media_url", None) and not (getattr(m, "view_once", False) and m.opened_at and user1 == m.to_user_id) else None),
+                "media_url": ("/messages/media/" + m.id if getattr(m, "media_url", None) and getattr(m, "tipo", "text") != "group_invite" and not (getattr(m, "view_once", False) and m.opened_at and user1 == m.to_user_id) else None),
+                "group_invite_id": (int(m.media_url.split(":", 1)[1]) if getattr(m, "tipo", None) == "group_invite" and str(getattr(m, "media_url", "")).startswith("group-invite:") else None),
                 "view_once": bool(getattr(m, "view_once", False)),
                 "opened_at": m.opened_at.isoformat() if getattr(m, "opened_at", None) else None,
                 "deleted_for_everyone": apagada,
@@ -14240,7 +14242,7 @@ def mobile_register():
     password = data.get("password") or ""
     nascimento = (data.get("data_nascimento") or "").strip()
     captcha_answer = (data.get("captcha_answer") or "").strip()
-    promo_code_value = re.sub(r"\s+", "", str(data.get("promo_code") or "").upper())[:40]
+    promo_code_value = ""  # O código é pedido depois do questionário inicial, no onboarding.
     promo_to_redeem = None
     captcha_expected = session.pop("aeron_register_captcha", None)
     captcha_created = session.pop("aeron_register_captcha_created", 0)
@@ -14510,14 +14512,23 @@ def mobile_register():
             db.session.add(AeronCoinTransaction(user_id=user.id, admin_id=None,
                 amount=int(promo_to_redeem.coins), balance_after=user.moedas,
                 reason="Código promocional de registo " + promo_to_redeem.code, source="promo_registration"))
+        # Conta e sessão inicial são gravadas na mesma transação.
+        token_onboarding = secrets.token_hex(32)
+        db.session.add(UserSession(user_id=user.id, session_token=token_onboarding,
+            platform="AERON Onboarding", ip_address=request.remote_addr,
+            location="Registo", remember_me=True, active=True))
         db.session.commit()
-
+        session.clear()
+        session["user_id"] = user.id
+        session["session_token"] = token_onboarding
+        session.permanent = True
         return jsonify(
             status="ok",
-            msg="A tua conta AERON foi criada com sucesso!" + (f" Recebeste {promo_to_redeem.coins} moedas." if promo_to_redeem else ""),
+            msg="A tua conta AERON foi criada com sucesso!",
             username=user.username,
-            promo_redeemed=bool(promo_to_redeem),
-            coins=int(user.moedas or 0)
+            promo_redeemed=False,
+            coins=int(user.moedas or 0),
+            next_url="/onboarding/referral"
         ), 201
 
     except IntegrityError:
@@ -14994,7 +15005,6 @@ def qr_login_authorize(token):
                         <strong>Antes de continuar</strong>
                         <p>É necessário ter pelo menos 18 anos e utilizar um endereço de email válido.</p>
                     </div>
-                    <div class="register-field"><label for="register-promo-code">Código promocional (opcional)</label><input type="text" id="register-promo-code" maxlength="40" autocomplete="off" placeholder="Introduz o teu código promocional"></div>
                     <div class="captcha-box">
                         <label for="register-captcha-answer" id="register-captcha-question">A carregar captcha...</label>
                         <input type="text" id="register-captcha-answer" inputmode="numeric" autocomplete="off" placeholder="Resposta do desafio" required>
@@ -15376,6 +15386,10 @@ def qr_login_authorize(token):
 
                         document.getElementById("password").value = "";
 
+                        if (data.onboarding_required) {
+                            window.location.href = "/onboarding/referral";
+                            return;
+                        }
                         await checkAccount();
 
                     } catch (error) {
@@ -15460,8 +15474,7 @@ def qr_login_authorize(token):
                                     email: email,
                                     password: password,
                                     data_nascimento: nascimento,
-                                    captcha_answer: captchaAnswer,
-                                    promo_code: (document.getElementById("register-promo-code")?.value || "").trim()
+                                    captcha_answer: captchaAnswer
                                 })
                             }
                         );
@@ -15501,16 +15514,8 @@ def qr_login_authorize(token):
                             "register-form"
                         ).reset();
 
-                        mostrarLogin();
-
-                        const loginMessage = document.getElementById(
-                            "login-message"
-                        );
-
-                        loginMessage.textContent =
-                            "Conta criada com sucesso! Já podes iniciar sessão.";
-
-                        loginMessage.className = "message success";
+                        window.location.href = data.next_url || "/onboarding/referral";
+                        return;
 
                     } catch (error) {
 
@@ -21302,7 +21307,8 @@ def aeron_mobile_home():
                         if (m.deleted_for_everyone) {
                             const removed=document.createElement("div");removed.textContent="🚫 Mensagem apagada";removed.style.cssText="color:#aab6c7;font-style:italic;font-size:13px";bubble.appendChild(removed);
                         } else {
-                            if (m.tipo === "image" && m.media_url) {const img=document.createElement("img");img.src="/messages/media/"+encodeURIComponent(m.id);img.alt="Fotografia recebida";img.loading="lazy";img.style.cssText="display:block;max-width:100%;max-height:360px;border-radius:10px";bubble.appendChild(img);}
+                            if (m.tipo === "group_invite" && m.group_invite_id) {const card=document.createElement("div");card.style.cssText="border:2px solid #4b83d0;border-radius:13px;padding:13px;background:#10233b";const heading=document.createElement("strong");heading.textContent="👥 Convite para grupo";card.appendChild(heading);const detail=document.createElement("p");detail.textContent=m.texto||"Foste convidado para um grupo AERON.";card.appendChild(detail);const accept=document.createElement("button");accept.textContent="Aceitar";accept.style.cssText="background:#2875d2;color:white;border:0;border-radius:8px;padding:9px 13px;margin-right:8px;cursor:pointer";accept.onclick=async()=>{const rr=await fetch("/api/aeron/group-invites/"+m.group_invite_id+"/respond",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"accept"})});const dd=await rr.json();if(!rr.ok)alert(dd.error||"Não foi possível aceitar.");else{accept.disabled=true;ignore.disabled=true;accept.textContent="Aceite";await carregarHistoricoConversa()}};const ignore=document.createElement("button");ignore.textContent="Ignorar";ignore.style.cssText="background:#34445c;color:white;border:0;border-radius:8px;padding:9px 13px;cursor:pointer";ignore.onclick=async()=>{const rr=await fetch("/api/aeron/group-invites/"+m.group_invite_id+"/respond",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"reject"})});const dd=await rr.json();if(!rr.ok)alert(dd.error||"Não foi possível ignorar.");else{accept.disabled=true;ignore.disabled=true;ignore.textContent="Ignorado"}};card.append(accept,ignore);bubble.appendChild(card);}
+                            else if (m.tipo === "image" && m.media_url) {const img=document.createElement("img");img.src="/messages/media/"+encodeURIComponent(m.id);img.alt="Fotografia recebida";img.loading="lazy";img.style.cssText="display:block;max-width:100%;max-height:360px;border-radius:10px";bubble.appendChild(img);}
                             else if (m.tipo === "audio" && m.media_url) {const audio=document.createElement("audio");audio.controls=true;audio.src="/messages/media/"+encodeURIComponent(m.id);audio.style.maxWidth="100%";bubble.appendChild(audio);}
                             else if (m.tipo === "video" && m.media_url) {const video=document.createElement("video");video.controls=true;video.src="/messages/media/"+encodeURIComponent(m.id);video.style.cssText="display:block;max-width:100%;max-height:360px;border-radius:10px";bubble.appendChild(video);}
                             else if (m.tipo === "document" && m.media_url) {const doc=document.createElement("a");doc.href="/messages/media/"+encodeURIComponent(m.id);doc.target="_blank";doc.rel="noopener";doc.textContent="📄 Abrir documento";doc.style.color="#75bfff";bubble.appendChild(doc);}
@@ -24515,7 +24521,7 @@ document.getElementById('create-club-form').addEventListener('submit',async e=>{
 async function joinClub(slug){try{await api('/api/auto/clubs/'+encodeURIComponent(slug)+'/join',{method:'POST',body:'{}'});loadClubs()}catch(e){alert(e.message)}}
 async function leaveClub(slug){if(!confirm('Queres sair deste clube?'))return;try{await api('/api/auto/clubs/'+encodeURIComponent(slug)+'/leave',{method:'POST',body:'{}'});loadClubs()}catch(e){alert(e.message)}}
 async function deleteClub(slug){if(!confirm('Apagar definitivamente este clube e as suas conversas?'))return;try{await api('/api/auto/clubs/'+encodeURIComponent(slug),{method:'DELETE'});loadClubs()}catch(e){alert(e.message)}}
-async function loadGroups(){const d=await api('/api/aeron/groups');document.getElementById('group-list').innerHTML=d.items.map(g=>`<article class="card"><h3>${esc(g.name)}</h3><p class="muted">${esc(g.description)}</p><span class="tag">${g.member_count} membros</span><span class="tag">${g.visibility==='private'?'Privado':'Público'}</span><div class="actions" style="margin-top:12px">${g.joined?`<button class="btn" onclick="openCommunity('group','${g.id}')">Abrir grupo</button><button class="btn" onclick="leaveGroup(${g.id})">Sair</button>`:g.visibility==='public'?`<button class="btn" onclick="joinGroup(${g.id})">Entrar</button>`:`<button class="btn" onclick="requestGroup(${g.id})">Pedir acesso</button>`}${g.owner?`<button class="btn" onclick="manageGroupRequests(${g.id})">Pedidos</button><button class="btn danger" onclick="deleteGroup(${g.id})">Apagar grupo</button>`:''}</div></article>`).join('')||'<div class="empty">Ainda não existem grupos.</div>'}
+async function loadGroups(){const d=await api('/api/aeron/groups');document.getElementById('group-list').innerHTML=d.items.map(g=>`<article class="card"><h3>${esc(g.name)}</h3><p class="muted">${esc(g.description)}</p><span class="tag">${g.member_count} membros</span><span class="tag">${g.visibility==='private'?'Privado':'Público'}</span><div class="actions" style="margin-top:12px">${g.joined?`<button class="btn" onclick="openCommunity('group','${g.id}')">Abrir grupo</button><button class="btn" onclick="location.href='/groups/${g.id}/share'">Partilhar</button><button class="btn" onclick="leaveGroup(${g.id})">Sair</button>`:g.visibility==='public'?`<button class="btn" onclick="joinGroup(${g.id})">Entrar</button>`:`<button class="btn" onclick="requestGroup(${g.id})">Pedir acesso</button>`}${g.owner?`<button class="btn" onclick="manageGroupRequests(${g.id})">Pedidos</button><button class="btn danger" onclick="deleteGroup(${g.id})">Apagar grupo</button>`:''}</div></article>`).join('')||'<div class="empty">Ainda não existem grupos.</div>'}
 document.getElementById('create-group-form').addEventListener('submit',async e=>{e.preventDefault();try{await api('/api/aeron/groups',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(e.target)))});e.target.reset();e.target.style.display='none';loadGroups()}catch(x){alert(x.message)}})
 async function joinGroup(id){try{await api('/api/aeron/groups/'+id+'/join',{method:'POST',body:'{}'});loadGroups()}catch(e){alert(e.message)}}
 async function requestGroup(id){try{await api('/api/aeron/groups/'+id+'/request',{method:'POST',body:'{}'});alert('Pedido de entrada enviado.');}catch(e){alert(e.message)}}
@@ -25517,6 +25523,7 @@ class AeronVoiceRoom(db.Model):
     id = db.Column(db.String(36), primary_key=True)
     owner_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
     club_id = db.Column(db.Integer, db.ForeignKey("aeron_auto_clubs.id"), nullable=True)
+    group_id = db.Column(db.Integer, db.ForeignKey("aeron_community_groups.id"), nullable=True)
     title = db.Column(db.String(120), nullable=False)
     visibility = db.Column(db.String(20), nullable=False, default="friends")
     active = db.Column(db.Boolean, nullable=False, default=True)
@@ -26156,8 +26163,13 @@ def aeron_api_voice_rooms():
         data = request.get_json(silent=True) or {}
         title = str(data.get("title") or "").strip()[:120]
         visibility = str(data.get("visibility") or "friends").lower()
-        if not title or visibility not in ("public", "private", "friends", "club"):
+        if not title or visibility not in ("public", "private", "friends", "club", "group"):
             return _aeron_auto_json_error("Nome ou privacidade inválidos.")
+        group_id = data.get("group_id")
+        if visibility == "group":
+            try: group_id = int(group_id)
+            except (TypeError, ValueError): return _aeron_auto_json_error("Grupo inválido.")
+            if not _aeron_group_member(group_id, user.id): return _aeron_auto_json_error("Tens de pertencer ao grupo.", 403)
         club_id = data.get("club_id")
         if club_id:
             try:
@@ -26166,20 +26178,28 @@ def aeron_api_voice_rooms():
                 return _aeron_auto_json_error("Clube inválido.")
             if not _aeron_club_member(club_id, user.id):
                 return _aeron_auto_json_error("Tens de pertencer ao clube.", 403)
-        room = AeronVoiceRoom(id=str(uuid.uuid4()), owner_id=user.id, club_id=club_id,
+        room = AeronVoiceRoom(id=str(uuid.uuid4()), owner_id=user.id, club_id=club_id, group_id=group_id if visibility == "group" else None,
                               title=title, visibility=visibility)
         db.session.add(room)
         db.session.add(AeronVoiceRoomMember(room_id=room.id, user_id=user.id))
         db.session.commit()
         return jsonify(status="ok", room_id=room.id), 201
     rooms = AeronVoiceRoom.query.filter_by(active=True).order_by(AeronVoiceRoom.created_at.desc()).limit(50).all()
-    return jsonify(status="ok", rooms=[
-        {"id": r.id, "title": r.title, "visibility": r.visibility,
-         "owner": getattr(db.session.get(User, r.owner_id), "username", None),
-         "participants": AeronVoiceRoomMember.query.filter_by(room_id=r.id, left_at=None).count()}
-        for r in rooms if r.visibility == "public" or r.owner_id == user.id
-        or (r.club_id and _aeron_club_member(r.club_id, user.id))
-    ])
+    visible = []
+    for r in rooms:
+        allowed = r.visibility == "public" or r.owner_id == user.id
+        if r.visibility == "friends" and not allowed:
+            low, high = _aeron_pair_ids(r.owner_id, user.id)
+            allowed = bool(AeronFriendship.query.filter_by(user_low_id=low, user_high_id=high, status="accepted").first())
+        if r.visibility == "club" and r.club_id:
+            allowed = allowed or bool(_aeron_club_member(r.club_id, user.id))
+        if r.visibility == "group" and getattr(r, "group_id", None):
+            allowed = allowed or bool(_aeron_group_member(r.group_id, user.id))
+        if allowed:
+            visible.append({"id": r.id, "title": r.title, "visibility": r.visibility,
+                "owner": getattr(db.session.get(User, r.owner_id), "username", None),
+                "participants": AeronVoiceRoomMember.query.filter_by(room_id=r.id, left_at=None).count()})
+    return jsonify(status="ok", rooms=visible)
 
 @app.route("/api/aeron/voice-rooms/<room_id>/join", methods=["POST"])
 def aeron_api_voice_room_join(room_id):
@@ -26191,8 +26211,14 @@ def aeron_api_voice_room_join(room_id):
         return _aeron_auto_json_error("Sala indisponível.", 404)
     if room.visibility == "private" and room.owner_id != user.id:
         return _aeron_auto_json_error("Esta sala é privada.", 403)
+    if room.visibility == "friends" and room.owner_id != user.id:
+        low, high = _aeron_pair_ids(room.owner_id, user.id)
+        if not AeronFriendship.query.filter_by(user_low_id=low, user_high_id=high, status="accepted").first():
+            return _aeron_auto_json_error("Esta sala é exclusiva para amigos.", 403)
     if room.visibility == "club" and (not room.club_id or not _aeron_club_member(room.club_id, user.id)):
         return _aeron_auto_json_error("Acesso reservado aos membros do clube.", 403)
+    if room.visibility == "group" and (not getattr(room, "group_id", None) or not _aeron_group_member(room.group_id, user.id)):
+        return _aeron_auto_json_error("Acesso reservado aos membros do grupo.", 403)
     member = AeronVoiceRoomMember.query.filter_by(room_id=room.id, user_id=user.id).first()
     if not member:
         member = AeronVoiceRoomMember(room_id=room.id, user_id=user.id)
@@ -26774,7 +26800,7 @@ def aeron_api_group_invites():
     user=_aeron_auto_user()
     if not user: return _aeron_auto_json_error("Inicia sessão para continuar.",401)
     rows=AeronCommunityGroupInvite.query.filter_by(invitee_id=user.id,status="pending").order_by(AeronCommunityGroupInvite.created_at.desc()).all()
-    return jsonify(status="ok",items=[{"id":r.id,"group_id":r.group_id,"group_name":(db.session.get(AeronCommunityGroup,r.group_id).name if db.session.get(AeronCommunityGroup,r.group_id) else "Grupo eliminado"),"inviter_id":r.inviter_id,"created_at":r.created_at.isoformat()} for r in rows])
+    return jsonify(status="ok",items=[{"id":r.id,"group_id":r.group_id,"group_name":(db.session.get(AeronCommunityGroup,r.group_id).name if db.session.get(AeronCommunityGroup,r.group_id) else "Grupo eliminado"),"inviter_id":r.inviter_id,"inviter_username":(getattr(db.session.get(User,r.inviter_id),"username", "Utilizador")),"created_at":r.created_at.isoformat()} for r in rows])
 
 @app.route("/api/aeron/group-invites/<int:invite_id>/respond", methods=["POST"])
 def aeron_api_group_invite_respond(invite_id):
@@ -27203,6 +27229,352 @@ try:
         _aeron_migrate_message_columns()
 except Exception:
     app.logger.exception("Falha na migração aditiva do sistema de mensagens AERON.")
+
+
+# =====================================================================
+# AERON — ONBOARDING, PARTILHA, CONVITES, VOZ E AVISOS/ATUALIZAÇÕES
+# Extensão aditiva: mantém os modelos e rotas anteriores.
+# =====================================================================
+
+class AeronOnboardingReferral(db.Model):
+    __tablename__ = "aeron_onboarding_referrals"
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, unique=True, index=True)
+    sources_json = db.Column(db.Text, nullable=False, default="[]")
+    other_text = db.Column(db.String(500), nullable=True)
+    promo_code = db.Column(db.String(40), nullable=True)
+    completed = db.Column(db.Boolean, nullable=False, default=False, index=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    completed_at = db.Column(db.DateTime, nullable=True)
+
+class AeronOnboardingReward(db.Model):
+    __tablename__ = "aeron_onboarding_rewards"
+    id = db.Column(db.Integer, primary_key=True)
+    promo_id = db.Column(db.Integer, db.ForeignKey("aeron_promo_codes.id"), nullable=False, index=True)
+    referred_user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    creator_user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    amount = db.Column(db.Integer, nullable=False, default=500)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    __table_args__ = (db.UniqueConstraint("promo_id", "referred_user_id", name="uq_aeron_onboarding_reward_pair"),)
+
+class AeronVoiceSignal(db.Model):
+    __tablename__ = "aeron_voice_signals"
+    id = db.Column(db.Integer, primary_key=True)
+    room_id = db.Column(db.String(36), db.ForeignKey("aeron_voice_rooms.id", ondelete="CASCADE"), nullable=False, index=True)
+    sender_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    recipient_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    signal_type = db.Column(db.String(20), nullable=False)
+    payload = db.Column(db.Text, nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, index=True)
+
+with app.app_context():
+    db.create_all()
+    inspector = inspect(db.engine)
+    if "aeron_voice_rooms" in inspector.get_table_names():
+        cols = {c["name"] for c in inspector.get_columns("aeron_voice_rooms")}
+        if "group_id" not in cols:
+            with db.engine.begin() as conn:
+                conn.execute(text("ALTER TABLE aeron_voice_rooms ADD COLUMN group_id INTEGER NULL"))
+
+
+def _aeron_onboarding_row(user_id):
+    return AeronOnboardingReferral.query.filter_by(user_id=user_id).first()
+
+@app.route("/api/aeron/onboarding/status", methods=["GET"])
+def aeron_onboarding_status():
+    user = _aeron_current_user()
+    if not user: return jsonify(status="ok", required=False)
+    row = _aeron_onboarding_row(user.id)
+    return jsonify(status="ok", required=not bool(row and row.completed))
+
+@app.route("/onboarding/referral", methods=["GET"])
+def aeron_onboarding_page():
+    user = _aeron_current_user()
+    if not user:
+        return redirect("/login")
+    row = _aeron_onboarding_row(user.id)
+    if row and row.completed:
+        return redirect("/desktop/home")
+    return render_template_string(r'''<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Bem-vindo</title>
+<style>*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(circle at top,#172b48,#070c16 65%);color:#eef4ff;font:15px Arial;padding:24px;display:grid;place-items:center}.card{width:min(100%,650px);background:#101d30;border:1px solid #344d70;border-radius:22px;padding:clamp(20px,5vw,36px);box-shadow:0 20px 70px #0008}.brand{color:#e7c96d;font-weight:900;letter-spacing:4px}.muted{color:#a9bad1;line-height:1.55}.choice{display:flex;gap:12px;align-items:center;padding:13px;border:1px solid #2d4361;border-radius:12px;margin:9px 0;background:#0b1728}.choice input{accent-color:#e4c46a;width:18px;height:18px}.btn{border:0;border-radius:11px;padding:13px 18px;font-weight:800;cursor:pointer;background:#e4c46a;color:#111827}.secondary{background:#243a58;color:#eef4ff}.field{width:100%;padding:13px;border-radius:10px;border:1px solid #405776;background:#081322;color:white;margin:10px 0}.step{display:none}.step.active{display:block}.error{color:#ffaaaa;min-height:22px}.progress{height:5px;background:#263a54;border-radius:9px;margin:20px 0}.progress span{display:block;width:50%;height:100%;background:#e4c46a;border-radius:9px}</style>
+<main class="card"><div class="brand">A E R O N</div><div class="progress"><span id="progress"></span></div>
+<section class="step active" id="step1"><h1>Como descobriste a AERON?</h1><p class="muted">Podes selecionar várias opções. Esta informação ajuda-nos a perceber como a comunidade nos encontra.</p>
+<label class="choice"><input type="checkbox" value="Instagram"> Instagram</label><label class="choice"><input type="checkbox" value="WhatsApp"> WhatsApp</label><label class="choice"><input type="checkbox" value="Conversa com Amigos"> Conversa com Amigos</label><label class="choice"><input type="checkbox" value="Teste com a Turma"> Teste com a Turma</label><label class="choice"><input type="checkbox" value="Enviaram-me"> Enviaram-me</label><label class="choice"><input type="checkbox" value="Outro" id="other-check"> Outro</label><textarea id="other-text" class="field" rows="3" placeholder="Conta-nos como encontraste a AERON..." style="display:none"></textarea><p class="error" id="err1"></p><button class="btn" id="next">Continuar</button></section>
+<section class="step" id="step2"><h1>Tens um código promocional?</h1><p class="muted">Se introduzires um código válido, recebes 500 moedas e o criador do código também recebe 500 moedas.</p><input class="field" id="promo" maxlength="40" placeholder="Introduz o código promocional"><p class="error" id="err2"></p><button class="btn" id="confirm">Confirmar código</button> <button class="btn secondary" id="skip">Saltar</button></section>
+</main><script>
+const $=id=>document.getElementById(id);$('other-check').addEventListener('change',e=>$('other-text').style.display=e.target.checked?'block':'none');
+$('next').onclick=async()=>{const sources=[...document.querySelectorAll('#step1 input[type=checkbox]:checked')].map(x=>x.value);if(!sources.length){$('err1').textContent='Seleciona pelo menos uma opção.';return}if(sources.includes('Outro')&&!$('other-text').value.trim()){$('err1').textContent='Escreve como encontraste a AERON.';return}try{const r=await fetch('/api/aeron/onboarding/source',{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify({sources,other_text:$('other-text').value})});const d=await r.json();if(!r.ok)throw Error(d.error||'Não foi possível guardar.');$('step1').classList.remove('active');$('step2').classList.add('active');$('progress').style.width='100%'}catch(e){$('err1').textContent=e.message}};
+$('confirm').onclick=async()=>{const code=$('promo').value.trim();if(!code){$('err2').textContent='Introduz um código ou escolhe Saltar.';return}try{const r=await fetch('/api/aeron/onboarding/promo',{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify({code})});const d=await r.json();if(!r.ok)throw Error(d.error||'Código inválido.');alert('Código aceite! Tu e o criador receberam 500 moedas.');location.href='/desktop/home'}catch(e){$('err2').textContent=e.message}};
+$('skip').onclick=async()=>{try{const r=await fetch('/api/aeron/onboarding/skip',{method:'POST',credentials:'same-origin'});const d=await r.json();if(!r.ok)throw Error(d.error||'Não foi possível concluir.');location.href='/desktop/home'}catch(e){$('err2').textContent=e.message}};
+</script></html>''')
+
+@app.route("/api/aeron/onboarding/source", methods=["POST"])
+def aeron_onboarding_save_source():
+    user = _aeron_current_user()
+    if not user: return _aeron_auto_json_error("Inicia sessão para continuar.", 401)
+    data = request.get_json(silent=True) or {}
+    allowed = {"Instagram", "WhatsApp", "Conversa com Amigos", "Teste com a Turma", "Enviaram-me", "Outro"}
+    raw = data.get("sources") or []
+    if not isinstance(raw, list): return _aeron_auto_json_error("Seleciona opções válidas.")
+    sources = list(dict.fromkeys(str(x).strip() for x in raw if str(x).strip() in allowed))
+    if not sources: return _aeron_auto_json_error("Seleciona pelo menos uma opção.")
+    other = str(data.get("other_text") or "").strip()[:500]
+    if "Outro" in sources and not other: return _aeron_auto_json_error("Escreve como encontraste a AERON.")
+    row = _aeron_onboarding_row(user.id)
+    if row and row.completed: return _aeron_auto_json_error("O onboarding já foi concluído.", 409)
+    if not row:
+        row = AeronOnboardingReferral(user_id=user.id)
+        db.session.add(row)
+    row.sources_json = json.dumps(sources, ensure_ascii=False)
+    row.other_text = other or None
+    db.session.commit()
+    return jsonify(status="ok", saved=True)
+
+@app.route("/api/aeron/onboarding/promo", methods=["POST"])
+def aeron_onboarding_redeem_promo():
+    user = _aeron_current_user()
+    if not user: return _aeron_auto_json_error("Inicia sessão para continuar.", 401)
+    row = _aeron_onboarding_row(user.id)
+    if not row or not row.sources_json or row.completed:
+        return _aeron_auto_json_error("Conclui primeiro a pergunta inicial.", 409)
+    data = request.get_json(silent=True) or {}
+    code = re.sub(r"\s+", "", str(data.get("code") or "").upper())[:40]
+    if not code: return _aeron_auto_json_error("Introduz um código promocional.")
+    try:
+        promo = AeronPromoCode.query.filter_by(code=code, active=True).with_for_update().first()
+        if (not promo or promo.creator_id == user.id or
+            (promo.expires_at and promo.expires_at <= datetime.utcnow()) or
+            int(promo.uses or 0) >= int(promo.max_uses or 0)):
+            return _aeron_auto_json_error("Código inválido, expirado, esgotado ou não podes usar o teu próprio código.", 400)
+        if AeronPromoRedemption.query.filter_by(promo_id=promo.id, user_id=user.id).first():
+            return _aeron_auto_json_error("Já utilizaste este código.", 409)
+        if AeronOnboardingReward.query.filter_by(promo_id=promo.id, referred_user_id=user.id).first():
+            return _aeron_auto_json_error("Este código já foi utilizado nesta conta.", 409)
+        creator = db.session.get(User, promo.creator_id)
+        if not creator: return _aeron_auto_json_error("O criador deste código já não está disponível.", 400)
+        # Registo único e transacional: 500 moedas para cada lado.
+        promo.uses = int(promo.uses or 0) + 1
+        _aeron_log_coin_change(user, 500, "Bónus de boas-vindas por código promocional", "onboarding_referral")
+        _aeron_log_coin_change(creator, 500, "Recompensa por convite AERON", "onboarding_referral")
+        db.session.add(AeronPromoRedemption(promo_id=promo.id, user_id=user.id))
+        db.session.add(AeronOnboardingReward(promo_id=promo.id, referred_user_id=user.id, creator_user_id=creator.id, amount=500))
+        row.promo_code = promo.code
+        row.completed = True
+        row.completed_at = datetime.utcnow()
+        db.session.commit()
+        return jsonify(status="ok", coins=500, creator_reward=500, balance=int(user.moedas or 0))
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Falha ao resgatar código no onboarding")
+        return _aeron_auto_json_error("Não foi possível validar o código neste momento.", 500)
+
+@app.route("/api/aeron/onboarding/skip", methods=["POST"])
+def aeron_onboarding_skip():
+    user = _aeron_current_user()
+    if not user: return _aeron_auto_json_error("Inicia sessão para continuar.", 401)
+    row = _aeron_onboarding_row(user.id)
+    if not row or not row.sources_json: return _aeron_auto_json_error("Responde primeiro à pergunta inicial.", 409)
+    if not row.completed:
+        row.completed = True
+        row.completed_at = datetime.utcnow()
+        db.session.commit()
+    return jsonify(status="ok", completed=True)
+
+@app.route("/admin/aeron/referrals", methods=["GET"])
+def aeron_admin_referrals_dashboard():
+    admin = _aeron_current_user()
+    if not _aeron_is_admin(admin): return "Acesso reservado à administração.", 403
+    rows = AeronOnboardingReferral.query.all()
+    counts = {}
+    for row in rows:
+        try: values = json.loads(row.sources_json or "[]")
+        except Exception: values = []
+        for value in values:
+            counts[value] = counts.get(value, 0) + 1
+    total = len(rows)
+    items = sorted(counts.items(), key=lambda x: x[1], reverse=True)
+    body = "".join(f"<tr><td>{escape(name)}</td><td>{count}</td><td>{(count/total*100):.1f}%</td></tr>" for name,count in items) or '<tr><td colspan="3">Ainda não existem respostas.</td></tr>'
+    return render_template_string('''<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Origem dos registos</title><style>body{background:#080d18;color:#eef4ff;font:15px Arial;padding:25px}.wrap{max-width:850px;margin:auto}table{width:100%;border-collapse:collapse;background:#101d30;border-radius:14px;overflow:hidden}td,th{padding:14px;border-bottom:1px solid #2b405e;text-align:left}th{color:#e7c96d}.muted{color:#a9bad1}</style><main class="wrap"><a href="/admin" style="color:#e7c96d">← Administração</a><h1>Como os utilizadores conheceram a AERON</h1><p class="muted">Total de respostas: '''+str(total)+'''</p><table><thead><tr><th>Origem</th><th>Respostas</th><th>Percentagem</th></tr></thead><tbody>'''+body+'''</tbody></table></main></html>''')
+
+@app.route("/share-aeron", methods=["GET"])
+def aeron_share_site_page():
+    user = _aeron_current_user()
+    if not user: return redirect("/login")
+    return render_template_string(r'''<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Partilhar AERON</title><style>body{margin:0;background:#080d18;color:#eef4ff;font:15px Arial;padding:22px}.card{max-width:650px;margin:8vh auto;background:#101d30;border:1px solid #344d70;border-radius:20px;padding:26px}.btn{display:inline-block;margin:5px;padding:12px 16px;border-radius:10px;background:#203b60;color:white;text-decoration:none;border:0;cursor:pointer}.gold{background:#e4c46a;color:#111827}.muted{color:#a9bad1}textarea,input{width:100%;padding:12px;background:#081322;color:white;border:1px solid #405776;border-radius:10px;box-sizing:border-box}</style><main class="card"><a href="/desktop/home" style="color:#e7c96d">← Voltar</a><h1>Partilhar a AERON</h1><p class="muted">Cria ou consulta o teu código promocional e convida outras pessoas. Quando um novo utilizador concluir o onboarding com o teu código, ambos recebem 500 moedas.</p><button class="btn gold" id="generate">Gerar / obter o meu código</button><p id="status" class="muted"></p><input id="code" readonly placeholder="O teu código aparecerá aqui"><textarea id="message" rows="6" readonly></textarea><div><a class="btn" id="wa" target="_blank" rel="noopener">WhatsApp</a><button class="btn" id="copy">Copiar mensagem</button><button class="btn" id="native">Partilhar</button><a class="btn" href="https://www.instagram.com/" target="_blank" rel="noopener">Instagram</a><a class="btn" href="https://www.tiktok.com/" target="_blank" rel="noopener">TikTok</a></div></main><script>let msg='';document.getElementById('generate').onclick=async()=>{const s=document.getElementById('status');s.textContent='A preparar o código...';try{const r=await fetch('/api/aeron/share-code',{method:'POST',credentials:'same-origin'});const d=await r.json();if(!r.ok)throw Error(d.error||'Não foi possível gerar o código.');document.getElementById('code').value=d.code||'Sem código promocional disponível';msg=d.code?`Vem conhecer a AERON! 🚀\n\nRegista-te em ${location.origin}\nNo final do registo, escolhe como conheceste a aplicação e introduz o meu código promocional: ${d.code}\n\nQuando utilizares o código, recebemos ambos 500 moedas!`:`Vem conhecer a AERON! 🚀\n\nRegista-te em ${location.origin} e descobre a comunidade.`;document.getElementById('message').value=msg;document.getElementById('wa').href='https://wa.me/?text='+encodeURIComponent(msg);s.textContent=d.code?'Código pronto a partilhar.':'Link pronto a partilhar. A tua conta ainda não pode criar códigos promocionais.'}catch(e){s.textContent=e.message}};document.getElementById('copy').onclick=()=>navigator.clipboard.writeText(msg);document.getElementById('native').onclick=()=>navigator.share? navigator.share({title:'AERON',text:msg,url:location.origin}):navigator.clipboard.writeText(msg);</script></html>''')
+
+@app.route("/api/aeron/share-code", methods=["POST"])
+def aeron_share_code():
+    user = _aeron_current_user()
+    if not user: return _aeron_auto_json_error("Inicia sessão.", 401)
+    role = str(getattr(user, "role", "user") or "user").lower()
+    verified = AeronVerifiedBadge.query.filter_by(user_id=user.id).first() is not None
+    if not (verified or role in ("admin", "creator", "criador") or user.id == 1):
+        # Qualquer pessoa pode partilhar o endereço público; o código de recompensa
+        # continua reservado a contas verificadas, criadores e administradores.
+        return jsonify(status="ok", code=None, eligible=False)
+    existing = AeronPromoCode.query.filter_by(creator_id=user.id, active=True).filter(
+        or_(AeronPromoCode.expires_at.is_(None), AeronPromoCode.expires_at > datetime.utcnow())
+    ).order_by(AeronPromoCode.created_at.desc()).first()
+    if existing:
+        return jsonify(status="ok", code=existing.code)
+    if AeronPromoCode.query.filter_by(creator_id=user.id).count() >= 10:
+        return _aeron_auto_json_error("Já atingiste o limite de 10 códigos.", 403)
+    code = "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(16))
+    code = " ".join(code[i:i+4] for i in range(0,16,4))
+    normalized = code.replace(" ", "")
+    while AeronPromoCode.query.filter_by(code=normalized).first():
+        normalized = "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(16))
+    promo = AeronPromoCode(code=normalized, creator_id=user.id, coins=500, max_uses=1000,
+                           uses=0, expires_at=datetime.utcnow()+timedelta(days=30), active=True)
+    db.session.add(promo)
+    db.session.commit()
+    return jsonify(status="ok", code=" ".join(normalized[i:i+4] for i in range(0,16,4))), 201
+
+@app.route("/groups/<int:group_id>/share", methods=["GET"])
+def aeron_group_share_page(group_id):
+    user = _aeron_current_user()
+    if not user: return redirect("/login")
+    group = db.session.get(AeronCommunityGroup, group_id)
+    if not group or not _aeron_group_member(group_id, user.id): return "Não tens acesso a este grupo.", 403
+    low_rows = AeronFriendship.query.filter_by(user_low_id=user.id, status="accepted").all()
+    high_rows = AeronFriendship.query.filter_by(user_high_id=user.id, status="accepted").all()
+    friend_ids = {r.user_high_id for r in low_rows} | {r.user_low_id for r in high_rows}
+    friends = [db.session.get(User, fid) for fid in friend_ids]
+    friends = [f for f in friends if f]
+    cards = "".join(f'''<article class="friend"><img src="{escape(mobile_url_avatar(f.avatar))}"><div><b>{escape(f.username)}</b><small>@{escape(f.username)}</small></div><button data-id="{f.id}">Enviar convite</button></article>''' for f in friends) or '<p>Ainda não tens amigos para convidar.</p>'
+    return render_template_string('''<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Convidar amigos</title><style>body{background:#080d18;color:#eef4ff;font:15px Arial;padding:20px}.wrap{max-width:700px;margin:auto}.friend{display:flex;align-items:center;gap:13px;background:#101d30;border:1px solid #2d4361;border-radius:14px;padding:12px;margin:10px 0}.friend img{width:48px;height:48px;object-fit:cover;border-radius:50%}.friend div{flex:1}.friend small{display:block;color:#a9bad1}.friend button{background:#2673d9;color:white;border:0;padding:11px;border-radius:9px;cursor:pointer}</style><main class="wrap"><a href="/desktop/home" style="color:#e7c96d">← Voltar</a><h1>Convidar amigos para '''+str(escape(group.name))+'''</h1><p>Escolhe os amigos a quem queres enviar o convite. O pedido aparecerá na conversa/área de convites com opções para aceitar ou ignorar.</p>'''+cards+'''<p id="status"></p></main><script>document.querySelectorAll('button[data-id]').forEach(b=>b.onclick=async()=>{b.disabled=true;try{const r=await fetch('/api/aeron/groups/'''+str(group_id)+'''/share-invites',{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify({user_id:Number(b.dataset.id)})});const d=await r.json();if(!r.ok)throw Error(d.error||'Falha ao enviar');b.textContent='Convite enviado'}catch(e){b.disabled=false;document.getElementById('status').textContent=e.message}})</script></html>''')
+
+@app.route("/api/aeron/groups/<int:group_id>/share-invites", methods=["POST"])
+def aeron_group_share_invite(group_id):
+    user = _aeron_current_user()
+    if not user: return _aeron_auto_json_error("Inicia sessão.", 401)
+    group = db.session.get(AeronCommunityGroup, group_id)
+    if not group or not _aeron_group_member(group_id, user.id): return _aeron_auto_json_error("Só os membros podem partilhar este grupo.", 403)
+    data = request.get_json(silent=True) or {}
+    try: target_id = int(data.get("user_id"))
+    except (TypeError, ValueError): return _aeron_auto_json_error("Amigo inválido.")
+    low, high = _aeron_pair_ids(user.id, target_id)
+    friendship = AeronFriendship.query.filter_by(user_low_id=low, user_high_id=high, status="accepted").first()
+    if not friendship: return _aeron_auto_json_error("Só podes convidar amigos aceites.", 403)
+    if _aeron_group_member(group_id, target_id): return _aeron_auto_json_error("Este amigo já pertence ao grupo.", 409)
+    old = AeronCommunityGroupInvite.query.filter_by(group_id=group_id, invitee_id=target_id, status="pending").first()
+    if old: return _aeron_auto_json_error("Já existe um convite pendente.", 409)
+    if existe_bloqueio(user.id, target_id): return _aeron_auto_json_error("Não podes convidar este utilizador devido às definições de bloqueio.", 403)
+    invite = AeronCommunityGroupInvite(group_id=group_id, inviter_id=user.id, invitee_id=target_id)
+    db.session.add(invite)
+    db.session.flush()
+    # O convite também aparece como cartão especial na conversa privada.
+    conversation = MessageConversation.query.filter_by(user1_id=low, user2_id=high).first()
+    if conversation and conversation.status == "blocked":
+        db.session.rollback()
+        return _aeron_auto_json_error("A conversa está bloqueada.", 403)
+    if not conversation:
+        conversation = MessageConversation(user1_id=low, user2_id=high, requested_by_id=user.id, status="accepted", accepted_at=datetime.utcnow())
+        db.session.add(conversation)
+    elif conversation.status == "pending":
+        conversation.status = "accepted"
+        conversation.accepted_at = datetime.utcnow()
+    db.session.add(Message(id=str(uuid.uuid4()), from_user_id=user.id, to_user_id=target_id,
+        texto="Convite para entrar no grupo: " + group.name, lida=False, tipo="group_invite",
+        media_url="group-invite:" + str(invite.id), delivered_at=None))
+    db.session.commit()
+    return jsonify(status="ok", invite_id=invite.id), 201
+
+@app.route("/group-invites", methods=["GET"])
+def aeron_group_invites_inbox_page():
+    user = _aeron_current_user()
+    if not user: return redirect("/login")
+    return render_template_string(r'''<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Convites de grupos</title><style>body{background:#080d18;color:#eef4ff;font:15px Arial;padding:22px}.wrap{max-width:760px;margin:auto}.invite{background:#101d30;border:2px solid #4779bb;border-radius:16px;padding:17px;margin:12px 0}.muted{color:#a9bad1}.btn{border:0;border-radius:9px;padding:10px 15px;cursor:pointer;font-weight:bold}.accept{background:#2875d2;color:white}.ignore{background:#27384f;color:white;margin-left:8px}</style><main class="wrap"><a href="/desktop/home" style="color:#e7c96d">← Voltar</a><h1>Convites para grupos</h1><div id="items" class="muted">A carregar...</div></main><script>async function load(){const box=document.getElementById('items');try{const r=await fetch('/api/aeron/group-invites',{credentials:'same-origin'});const d=await r.json();if(!r.ok)throw Error(d.error||'Erro');box.innerHTML='';(d.items||[]).forEach(x=>{const el=document.createElement('article');el.className='invite';const h=document.createElement('h3');h.textContent='Convite para '+x.group_name;const p=document.createElement('p');p.className='muted';p.textContent='Enviado por '+(x.inviter_username||'um membro');const a=document.createElement('button');a.className='btn accept';a.textContent='Aceitar';a.onclick=()=>respond(x.id,'accept');const b=document.createElement('button');b.className='btn ignore';b.textContent='Ignorar';b.onclick=()=>respond(x.id,'reject');el.append(h,p,a,b);box.append(el)});if(!box.children.length)box.textContent='Não tens convites pendentes.'}catch(e){box.textContent=e.message}}async function respond(id,action){const r=await fetch('/api/aeron/group-invites/'+id+'/respond',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({action})});const d=await r.json();if(!r.ok){alert(d.error||'Erro');return}load()}load();</script></html>''')
+
+@app.route("/api/aeron/voice-rooms/<room_id>/participants", methods=["GET"])
+def aeron_voice_room_participants(room_id):
+    user = _aeron_current_user()
+    if not user: return _aeron_auto_json_error("Inicia sessão.", 401)
+    room = db.session.get(AeronVoiceRoom, room_id)
+    if not room or not room.active: return _aeron_auto_json_error("Sala indisponível.", 404)
+    member = AeronVoiceRoomMember.query.filter_by(room_id=room_id, user_id=user.id, left_at=None).first()
+    if not member: return _aeron_auto_json_error("Entra primeiro na sala.", 403)
+    rows = AeronVoiceRoomMember.query.filter_by(room_id=room_id, left_at=None).all()
+    return jsonify(status="ok", participants=[{"id":r.user_id,"username":getattr(db.session.get(User,r.user_id),"username", "Utilizador")} for r in rows])
+
+@app.route("/api/aeron/voice-rooms/<room_id>/signals", methods=["GET", "POST"])
+def aeron_voice_room_signals(room_id):
+    user = _aeron_current_user()
+    if not user: return _aeron_auto_json_error("Inicia sessão.", 401)
+    member = AeronVoiceRoomMember.query.filter_by(room_id=room_id, user_id=user.id, left_at=None).first()
+    if not member: return _aeron_auto_json_error("Não estás nesta sala.", 403)
+    if request.method == "POST":
+        data = request.get_json(silent=True) or {}
+        try: recipient_id = int(data.get("to_user_id"))
+        except (TypeError, ValueError): return _aeron_auto_json_error("Destinatário inválido.")
+        recipient = AeronVoiceRoomMember.query.filter_by(room_id=room_id, user_id=recipient_id, left_at=None).first()
+        signal_type = str(data.get("type") or "")
+        if not recipient or recipient_id == user.id or signal_type not in ("offer", "answer", "ice"):
+            return _aeron_auto_json_error("Sinalização inválida.")
+        payload = data.get("payload")
+        try: payload_text = json.dumps(payload, ensure_ascii=False)
+        except (TypeError, ValueError): return _aeron_auto_json_error("Conteúdo inválido.")
+        if len(payload_text) > 50000: return _aeron_auto_json_error("Sinalização demasiado grande.")
+        db.session.add(AeronVoiceSignal(room_id=room_id, sender_id=user.id, recipient_id=recipient_id,
+                                        signal_type=signal_type, payload=payload_text))
+        db.session.commit()
+        return jsonify(status="ok"), 201
+    rows = AeronVoiceSignal.query.filter_by(room_id=room_id, recipient_id=user.id).order_by(AeronVoiceSignal.id.asc()).limit(100).all()
+    result = []
+    for row in rows:
+        result.append({"id":row.id,"from_user_id":row.sender_id,"type":row.signal_type,"payload":json.loads(row.payload)})
+        db.session.delete(row)
+    db.session.commit()
+    return jsonify(status="ok", signals=result)
+
+@app.route("/voice-rooms", methods=["GET"])
+def aeron_voice_rooms_page():
+    user = _aeron_current_user()
+    if not user: return redirect("/login")
+    return render_template_string(r'''<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Salas de voz</title><style>body{margin:0;background:#080d18;color:#eef4ff;font:15px Arial;padding:20px}.wrap{max-width:850px;margin:auto}.panel,.room{background:#101d30;border:1px solid #2d4361;border-radius:15px;padding:16px;margin:12px 0}.btn{background:#e4c46a;color:#111827;border:0;border-radius:9px;padding:11px 15px;cursor:pointer;font-weight:bold}.field{padding:11px;background:#081322;color:white;border:1px solid #405776;border-radius:9px}.muted{color:#a9bad1}</style><main class="wrap"><a href="/desktop/home" style="color:#e7c96d">← Voltar</a><h1>Salas de voz</h1><section class="panel"><input id="title" class="field" placeholder="Nome da sala"><select id="visibility" class="field"><option value="public">Pública</option><option value="friends" selected>Amigos</option><option value="private">Privada</option><option value="club">Membros de clube</option><option value="group">Membros de grupo</option></select><input id="target-id" class="field" type="number" min="1" placeholder="ID do clube ou grupo (se aplicável)"><button class="btn" id="create">Criar sala</button></section><div id="rooms" class="muted">A carregar salas...</div><section id="inside" class="panel" hidden><h2 id="room-title"></h2><p id="room-state" class="muted">A ligar...</p><p id="participants" class="muted">Participantes: a carregar...</p><div id="audio"></div><button class="btn" id="leave">Sair da sala</button></section></main><script>
+let roomId=null,pc=new Map(),stream=null,pollTimer=null,participantTimer=null;const $=id=>document.getElementById(id);async function api(url,opts={}){const r=await fetch(url,{credentials:'same-origin',...opts,headers:{'Content-Type':'application/json',...(opts.headers||{})}});const d=await r.json();if(!r.ok)throw Error(d.error||d.msg||'Erro');return d}async function load(){try{const d=await api('/api/aeron/voice-rooms');$('rooms').innerHTML='';(d.rooms||[]).forEach(x=>{const el=document.createElement('article');el.className='room';const t=document.createElement('b');t.textContent=x.title+' · '+x.participants+' participante(s)';const b=document.createElement('button');b.className='btn';b.textContent='Entrar';b.onclick=()=>join(x.id,x.title);el.append(t,b);$('rooms').append(el)})}catch(e){$('rooms').textContent=e.message}}async function send(to,type,payload){return api('/api/aeron/voice-rooms/'+roomId+'/signals',{method:'POST',body:JSON.stringify({to_user_id:to,type,payload})})}async function peer(id,offer){if(pc.has(id))return pc.get(id);const c=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});pc.set(id,c);stream.getTracks().forEach(t=>c.addTrack(t,stream));c.onicecandidate=e=>{if(e.candidate)send(id,'ice',e.candidate.toJSON()).catch(()=>{})};c.ontrack=e=>{let a=document.getElementById('audio-'+id);if(!a){a=document.createElement('audio');a.id='audio-'+id;a.autoplay=true;a.controls=true;$('audio').append(a)}a.srcObject=e.streams[0]};if(offer){const o=await c.createOffer();await c.setLocalDescription(o);await send(id,'offer',o)}return c}async function join(id,title){try{roomId=id;await api('/api/aeron/voice-rooms/'+id+'/join',{method:'POST',body:'{}'});stream=await navigator.mediaDevices.getUserMedia({audio:true,video:false});$('inside').hidden=false;$('room-title').textContent=title;$('room-state').textContent='Ligado. Microfone ativo.';await syncPeers();participantTimer=setInterval(syncPeers,2000);pollTimer=setInterval(pollSignals,700);load()}catch(e){$('room-state').textContent=e.message}}async function syncPeers(){if(!roomId)return;try{const d=await api('/api/aeron/voice-rooms/'+roomId+'/participants');$('participants').textContent='Presentes: '+d.participants.map(p=>p.username).join(', ');for(const p of d.participants){if(p.id!==CURRENT_USER_ID&&!pc.has(p.id)&&CURRENT_USER_ID<p.id)await peer(p.id,true)}}catch(e){$('room-state').textContent=e.message}}async function pollSignals(){if(!roomId)return;try{const d=await api('/api/aeron/voice-rooms/'+roomId+'/signals');for(const s of d.signals){let c=pc.get(s.from_user_id);if(s.type==='offer'){c=await peer(s.from_user_id,false);await c.setRemoteDescription(s.payload);const a=await c.createAnswer();await c.setLocalDescription(a);await send(s.from_user_id,'answer',a)}else if(s.type==='answer'&&c){await c.setRemoteDescription(s.payload)}else if(s.type==='ice'&&c){try{await c.addIceCandidate(s.payload)}catch(e){}}}}catch(e){}}$('create').onclick=async()=>{try{const vis=$('visibility').value;const target=Number($('target-id').value)||null;const d=await api('/api/aeron/voice-rooms',{method:'POST',body:JSON.stringify({title:$('title').value,visibility:vis,club_id:vis==='club'?target:null,group_id:vis==='group'?target:null})});await load();await join(d.room_id,$('title').value)}catch(e){alert(e.message)}};$('leave').onclick=async()=>{if(roomId)await api('/api/aeron/voice-rooms/'+roomId+'/leave',{method:'POST',body:'{}'});clearInterval(pollTimer);clearInterval(participantTimer);pc.forEach(c=>c.close());pc.clear();if(stream)stream.getTracks().forEach(t=>t.stop());roomId=null;stream=null;$('inside').hidden=true;$('audio').innerHTML='';load()};const CURRENT_USER_ID=Number(document.documentElement.dataset.userId||0);</script></html>'''.replace('<html lang="pt">','<html lang="pt" data-user-id="'+str(user.id)+'">'))
+
+# Automatic web-client update prompt and pinned announcements. Reloading preserves the Flask session cookie.
+
+@app.route("/admin/aeron/tools", methods=["GET"])
+def aeron_admin_tools_page():
+    admin = _aeron_current_user()
+    if not _aeron_is_admin(admin): return "Acesso reservado à administração.", 403
+    return render_template_string(r"""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Avisos e atualizações</title><style>body{background:#080d18;color:#eef4ff;font:15px Arial;padding:22px}.wrap{max-width:760px;margin:auto}.panel{background:#101d30;border:1px solid #344d70;border-radius:16px;padding:20px;margin:14px 0}input,textarea,select{width:100%;padding:12px;margin:7px 0 14px;background:#081322;color:white;border:1px solid #405776;border-radius:9px;box-sizing:border-box}button{background:#e4c46a;color:#111827;border:0;border-radius:9px;padding:12px 16px;font-weight:bold;cursor:pointer}.muted{color:#a9bad1}</style><main class="wrap"><a href="/admin" style="color:#e7c96d">← Administração</a><h1>Avisos e atualizações AERON</h1><section class="panel"><h2>Publicar atualização</h2><label>Plataforma</label><select id="platform"><option value="desktop">Computador / Web</option><option value="mobile">Telemóvel</option></select><label>Nova versão</label><input id="version" placeholder="Ex.: 1.2.0"><label>Alterações incluídas</label><textarea id="changes" rows="5" placeholder="Correções e novidades..."></textarea><label>Link de download opcional (HTTPS)</label><input id="download" placeholder="https://..."><button id="publish-release">Publicar atualização</button></section><section class="panel"><h2>Aviso afixado nas publicações</h2><input id="title" placeholder="Título do aviso"><textarea id="message" rows="5" placeholder="Mensagem para a comunidade"></textarea><button id="publish-notice">Publicar aviso afixado</button></section><p id="status" class="muted"></p></main><script>async function post(url,body){const r=await fetch(url,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Error(d.error||d.msg||'Erro');return d}document.getElementById('publish-release').onclick=async()=>{const s=document.getElementById('status');try{const d=await post('/api/aeron/app-version',{platform:document.getElementById('platform').value,version:document.getElementById('version').value,changes:document.getElementById('changes').value,download_url:document.getElementById('download').value,mandatory:false});s.textContent='Atualização '+d.version+' publicada.'}catch(e){s.textContent=e.message}};document.getElementById('publish-notice').onclick=async()=>{const s=document.getElementById('status');try{await post('/api/aeron/announcements',{title:document.getElementById('title').value,message:document.getElementById('message').value,pinned:true});s.textContent='Aviso afixado publicado.'}catch(e){s.textContent=e.message}};</script></html>""")
+
+@app.route("/api/aeron/update-check", methods=["GET"])
+def aeron_update_check():
+    platform = str(request.args.get("platform") or "desktop").lower()
+    current = str(request.args.get("current") or os.environ.get("AERON_APP_VERSION", "1.0.0"))[:40]
+    if platform not in ("desktop", "mobile"): return _aeron_auto_json_error("Plataforma inválida.")
+    release = AeronAppRelease.query.filter_by(platform=platform, active=True).order_by(AeronAppRelease.created_at.desc()).first()
+    if not release: return jsonify(status="ok", available=False, current=current)
+    def version_tuple(value):
+        return tuple(int(x) if x.isdigit() else 0 for x in re.findall(r"\d+", str(value)))
+    newer = version_tuple(release.version) > version_tuple(current)
+    return jsonify(status="ok", available=True, has_update=newer, current=current,
+                   version=release.version, changes=release.changes,
+                   download_url=release.download_url, mandatory=release.mandatory)
+
+@app.after_request
+def aeron_inject_global_notice_and_update(response):
+    try:
+        if (response.status_code == 200 and response.mimetype == "text/html"
+                and not request.path.startswith(("/admin", "/onboarding", "/share-aeron", "/groups/", "/voice-rooms"))):
+            html = response.get_data(as_text=True)
+            if "</body>" in html and "aeron-global-update-check" not in html:
+                current = str(os.environ.get("AERON_APP_VERSION", "1.0.0"))
+                script = r'''<style>#aeron-pinned-notice{margin:14px auto;max-width:900px;padding:16px 20px;border:1px solid #c9a84f;border-left:5px solid #e4c46a;border-radius:14px;background:linear-gradient(120deg,#17263b,#101827);color:#f5edcf;box-shadow:0 8px 25px #0005}#aeron-pinned-notice small{color:#cbbd91}#aeron-update-modal{position:fixed;inset:0;z-index:999999;background:#030712d9;display:none;place-items:center;padding:20px}#aeron-update-modal>div{max-width:520px;width:100%;background:#101d30;border:1px solid #c9a84f;border-radius:18px;padding:24px;color:#eef4ff;font:15px Arial}#aeron-update-modal button{padding:12px 16px;border:0;border-radius:9px;background:#e4c46a;font-weight:bold;cursor:pointer}</style><div id="aeron-update-modal"><div><h2>🚀 Nova atualização AERON</h2><p id="aeron-update-version"></p><pre id="aeron-update-changes" style="white-space:pre-wrap;color:#b9c8dc"></pre><button id="aeron-update-now">Atualizar e reiniciar</button><button id="aeron-update-later" style="background:#2b405e;color:white;margin-left:8px">Mais tarde</button></div></div><script id="aeron-global-update-check">(function(){const version=localStorage.getItem('aeron_client_version')||__AERON_VERSION__;fetch('/api/aeron/onboarding/status',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).then(d=>{if(d&&d.required&&location.pathname!='/onboarding/referral')location.replace('/onboarding/referral')}).catch(()=>{});fetch('/mobile/me',{credentials:'same-origin'}).then(r=>{if(!r.ok||document.getElementById('aeron-quick-menu'))return;const wrap=document.createElement('div');wrap.id='aeron-quick-menu';wrap.style.cssText='position:fixed;top:14px;right:58px;z-index:99990;font:14px Arial';const b=document.createElement('button');b.textContent='☰';b.title='Menu AERON';b.style.cssText='width:42px;height:42px;border-radius:12px;border:1px solid #b99a4e;background:#101d30;color:#e7c96d;font-size:23px;cursor:pointer';const m=document.createElement('div');m.style.cssText='display:none;position:absolute;right:0;top:48px;min-width:190px;background:#101d30;border:1px solid #405776;border-radius:12px;padding:8px;box-shadow:0 12px 30px #0008';[['Partilhar site AERON','/share-aeron'],['Salas de voz','/voice-rooms'],['Convites de grupos','/group-invites']].forEach(x=>{const a=document.createElement('a');a.href=x[1];a.textContent=x[0];a.style.cssText='display:block;padding:10px;color:#eef4ff;text-decoration:none;border-radius:8px';m.append(a)});b.onclick=()=>m.style.display=m.style.display==='block'?'none':'block';wrap.append(b,m);document.body.append(wrap)}).catch(()=>{});async function check(){try{const r=await fetch('/api/aeron/announcements',{credentials:'same-origin'});if(r.ok){const d=await r.json();const a=(d.announcements||[]).find(x=>x.pinned);if(a&&!document.getElementById('aeron-pinned-notice')){const box=document.createElement('section');box.id='aeron-pinned-notice';const h=document.createElement('strong');h.textContent='📢 '+a.title;const p=document.createElement('p');p.textContent=a.message;const sm=document.createElement('small');sm.textContent='Aviso oficial AERON';box.append(h,p,sm);const main=document.querySelector('main')||document.body;main.prepend(box)}}const u=await fetch('/api/aeron/update-check?platform=desktop&current='+encodeURIComponent(version),{credentials:'same-origin'});if(u.ok){const d=await u.json();if(d.has_update){document.getElementById('aeron-update-version').textContent='Versão '+d.version+' disponível.';document.getElementById('aeron-update-changes').textContent=d.changes||'Melhorias e correções.';document.getElementById('aeron-update-modal').style.display='grid';document.getElementById('aeron-update-now').onclick=()=>{localStorage.setItem('aeron_client_version',d.version);location.reload()};document.getElementById('aeron-update-later').onclick=()=>document.getElementById('aeron-update-modal').style.display='none'}}}catch(e){}}check();setInterval(check,120000)})();</script>'''.replace('__AERON_VERSION__', json.dumps(current))
+                html = html.replace("</body>", script + "</body>")
+                response.set_data(html)
+                response.headers["Content-Length"] = str(len(response.get_data()))
+    except Exception:
+        app.logger.exception("Falha ao inserir aviso/atualização global AERON")
+    return response
+
+# =====================================================================
+# FIM DA EXTENSÃO
+# =====================================================================
 
 if __name__ == "__main__":
     with app.app_context():
