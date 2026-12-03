@@ -31,6 +31,7 @@ import threading
 import hashlib
 import hmac
 import base64
+import io
 
 from collections import OrderedDict
 from functools import wraps
@@ -56,6 +57,8 @@ app.config["UPLOAD_FOLDER"] = UPLOAD_FOLDER
 # Criar as pastas de uploads necessárias.
 os.makedirs(os.path.join(UPLOAD_FOLDER, "fotos"), exist_ok=True)
 os.makedirs(os.path.join(UPLOAD_FOLDER, "aeron_auto"), exist_ok=True)
+os.makedirs(os.path.join(UPLOAD_FOLDER, "messages"), exist_ok=True)
+app.config["MAX_CONTENT_LENGTH"] = int(os.environ.get("AERON_MAX_UPLOAD_BYTES", 20 * 1024 * 1024))
 
 google_login_state = {
     "logged": False,
@@ -937,6 +940,7 @@ class MessageReport(db.Model):
     )
 
     reason = db.Column(db.Text, nullable=False)
+    context = db.Column(db.Text, nullable=True)
 
     status = db.Column(
         db.String(20),
@@ -1393,6 +1397,8 @@ class Like(db.Model):
     id = db.Column(db.String, primary_key=True)
     post_id = db.Column(db.String, db.ForeignKey("posts.id", ondelete="CASCADE"))
     user_id = db.Column(db.Integer, db.ForeignKey("users.id"))
+    # Compatibilidade: os gostos antigos passam a ser a reação 👍.
+    emoji = db.Column(db.String(16), nullable=False, default="👍")
 
 
 class CommentLike(db.Model):
@@ -1639,6 +1645,12 @@ class Message(db.Model):
     texto = db.Column(db.Text)
     lida = db.Column(db.Boolean, default=False)
     data = db.Column(db.DateTime, default=datetime.utcnow)
+    delivered_at = db.Column(db.DateTime, nullable=True)
+    read_at = db.Column(db.DateTime, nullable=True)
+    tipo = db.Column(db.String(20), nullable=False, default="text")
+    media_url = db.Column(db.String(500), nullable=True)
+    view_once = db.Column(db.Boolean, nullable=False, default=False)
+    opened_at = db.Column(db.DateTime, nullable=True)
 
 
 class DailyMission(db.Model):
@@ -3443,6 +3455,10 @@ def criar_post():
     decisao = _aeron_moderar_conteudo(user, texto, "publicacao")
     if decisao and not decisao.get("allowed", True):
         return jsonify(status="blocked", error=decisao.get("message", "A publicação viola as regras da comunidade."), moderation=decisao), 422
+    for imagem_upload in imagens:
+        decisao_imagem = _aeron_moderar_imagem(user, imagem_upload, "imagem de publicação")
+        if decisao_imagem and not decisao_imagem.get("allowed", True):
+            return jsonify(status="blocked", error=decisao_imagem.get("message", "A imagem viola as regras da comunidade."), moderation=decisao_imagem), 422
 
     # ------------------------------------------
     # PREPARAR PUBLICAÇÃO
@@ -3767,108 +3783,79 @@ def apagar_post(post_id):
 @app.route("/posts/<post_id>/like", methods=["POST"])
 def like(post_id):
     data = request.get_json(silent=True) or {}
-    user_id = data.get("user_id")
-
-    if user_id is None:
-        return jsonify(error="user_id obrigatório"), 400
-
+    user = mobile_user_atual()
+    if not user:
+        return jsonify(error="Inicia sessão para reagir."), 401
     try:
-        user_id = int(user_id)
+        user_id = int(data.get("user_id", user.id))
     except (TypeError, ValueError):
         return jsonify(error="user_id inválido"), 400
-
-    if session.get("user_id") is not None and int(session.get("user_id")) != user_id:
+    if user.id != user_id:
         return jsonify(error="Não podes reagir em nome de outro utilizador."), 403
-
     post = db.session.get(Post, post_id)
-
     if not post:
         return jsonify(error="Post não encontrado"), 404
-
-    user = db.session.get(User, user_id)
-
-    if not user:
-        return jsonify(error="Utilizador não encontrado"), 404
-
     if existe_bloqueio(user_id, post.autor_id):
         return jsonify(error="Utilizador bloqueado"), 403
-
-    # Os gostos pertencem à publicação original
+    emoji = str(data.get("emoji") or "👍").strip()
+    permitidos = {"👍", "❤️", "😂", "😮", "😢", "🙏", "🔥", "👏", "😍", "🎉"}
+    if emoji not in permitidos:
+        return jsonify(error="Reação não permitida."), 400
     real_id = post.original_post_id or post.id
-
-    existente = Like.query.filter_by(
-        post_id=real_id,
-        user_id=user_id
-    ).first()
-
+    existente = Like.query.filter_by(post_id=real_id, user_id=user_id).first()
     try:
-        if existente:
-            # ======================================
-            # RETIRAR GOSTO
-            # ======================================
-            db.session.delete(existente)
-
-            # Remover a notificação correspondente
-            Notification.query.filter_by(
-                tipo="like",
-                origem_id=user_id,
-                post_id=real_id
-            ).delete(synchronize_session=False)
-
+        remover = bool(data.get("remove")) or (existente is not None and data.get("emoji") is None)
+        if remover:
+            if existente:
+                db.session.delete(existente)
+            Notification.query.filter_by(tipo="like", origem_id=user_id, post_id=real_id).delete(synchronize_session=False)
             liked = False
-
-        else:
-            # ======================================
-            # ADICIONAR GOSTO
-            # ======================================
-            novo_like = Like(
-                id=str(uuid.uuid4()),
-                post_id=real_id,
-                user_id=user_id
-            )
-
-            db.session.add(novo_like)
-
-            # ======================================
-            # NOTIFICAR O AUTOR
-            # ======================================
-            if int(post.autor_id) != user_id:
-                criar_notificacao(
-                    user_id=post.autor_id,
-                    tipo="like",
-                    origem_id=user_id,
-                    mensagem=f"{user.username} gostou da tua publicação.",
-                    post_id=real_id
-                )
-
+            minha_reacao = None
+        elif existente:
+            existente.emoji = emoji
             liked = True
-
+            minha_reacao = emoji
+        else:
+            db.session.add(Like(id=str(uuid.uuid4()), post_id=real_id, user_id=user_id, emoji=emoji))
+            if int(post.autor_id) != user_id:
+                criar_notificacao(user_id=post.autor_id, tipo="reaction", origem_id=user_id,
+                    mensagem=f"{user.username} reagiu {emoji} à tua publicação.", post_id=real_id)
+            liked = True
+            minha_reacao = emoji
         db.session.flush()
-
-        # Contagem atual dos gostos na publicação original
-        total_likes = Like.query.filter_by(
-            post_id=real_id
-        ).count()
-
+        rows = Like.query.filter_by(post_id=real_id).all()
+        counts = {}
+        for row in rows:
+            e = getattr(row, "emoji", None) or "👍"
+            counts[e] = counts.get(e, 0) + 1
         db.session.commit()
-
-        return jsonify({
-            "liked": liked,
-            "likes": total_likes,
-            "post_id": real_id
-        }), 200
-
+        return jsonify({"liked": liked, "likes": len(rows), "post_id": real_id,
+                        "my_reaction": minha_reacao,
+                        "reactions": [{"emoji": e, "count": n} for e,n in sorted(counts.items())]}), 200
     except Exception:
         db.session.rollback()
+        app.logger.exception("Erro ao processar reação do post %s", post_id)
+        return jsonify(error="Não foi possível atualizar a reação"), 500
 
-        app.logger.exception(
-            "Erro ao processar gosto do post %s",
-            post_id
-        )
-
-        return jsonify(
-            error="Não foi possível atualizar o gosto"
-        ), 500
+@app.route("/posts/<post_id>/reactions", methods=["GET"])
+def listar_reacoes_publicacao(post_id):
+    user = mobile_user_atual()
+    if not user:
+        return jsonify(error="Inicia sessão."), 401
+    post = db.session.get(Post, post_id)
+    if not post:
+        return jsonify(error="Publicação não encontrada."), 404
+    real_id = post.original_post_id or post.id
+    rows = Like.query.filter_by(post_id=real_id).all()
+    counts = {}
+    mine = None
+    for row in rows:
+        emoji = getattr(row, "emoji", None) or "👍"
+        counts[emoji] = counts.get(emoji, 0) + 1
+        if row.user_id == user.id:
+            mine = emoji
+    return jsonify(total=len(rows), my_reaction=mine,
+                   reactions=[{"emoji":e,"count":n} for e,n in sorted(counts.items())]), 200
 
 # ================= COMPARTILHAR =================
 @app.route("/posts/<post_id>/share", methods=["POST"])
@@ -4557,8 +4544,45 @@ def editar_post(post_id):
     return jsonify(status="ok")
 
 #================= LISTAR COMENTÁRIOS (COM RESPOSTAS) =================
-@app.route("/posts/<post_id>/comments", methods=["GET"])
+@app.route("/posts/<post_id>/comments", methods=["GET", "POST"])
 def listar_comentarios(post_id):
+
+    if request.method == "POST":
+        user = mobile_user_atual()
+        if not user:
+            return jsonify(error="Inicia sessão para comentar."), 401
+        post = db.session.get(Post, post_id)
+        if not post:
+            return jsonify(error="Publicação não encontrada."), 404
+        if existe_bloqueio(user.id, post.autor_id):
+            return jsonify(error="Não podes comentar esta publicação."), 403
+        dados = request.get_json(silent=True) or {}
+        texto = str(dados.get("texto") or "").strip()
+        if not texto or len(texto) > 4000:
+            return jsonify(error="O comentário deve ter entre 1 e 4000 caracteres."), 400
+        decisao = _aeron_moderar_conteudo(user, texto, "comentário")
+        if decisao and not decisao.get("allowed", True):
+            return jsonify(error=decisao.get("message", "Comentário bloqueado pela moderação."), moderation=decisao), 422
+        parent_id = str(dados.get("parent_id") or "").strip() or None
+        if parent_id:
+            pai = db.session.get(Comment, parent_id)
+            if not pai or pai.post_id != post_id:
+                return jsonify(error="Comentário original inválido."), 400
+        try:
+            comentario = Comment(id=str(uuid.uuid4()), post_id=post_id, autor_id=user.id,
+                                 texto=texto, parent_id=parent_id)
+            db.session.add(comentario)
+            if post.autor_id != user.id:
+                criar_notificacao(user_id=post.autor_id, tipo="comment", origem_id=user.id,
+                    mensagem=f"{user.username} comentou a tua publicação.", post_id=post_id,
+                    comment_id=comentario.id)
+            db.session.commit()
+            return jsonify(status="ok", id=comentario.id, texto=comentario.texto,
+                           data=comentario.data.isoformat() if comentario.data else None), 201
+        except Exception:
+            db.session.rollback()
+            app.logger.exception("Erro ao criar comentário")
+            return jsonify(error="Não foi possível publicar o comentário."), 500
 
     viewer_id = request.args.get("viewer_id", type=int)
 
@@ -4611,9 +4635,14 @@ def listar_comentarios(post_id):
     
 @app.route("/notifications/<int:user_id>", methods=["GET"])
 def listar_notificacoes(user_id):
+    user = mobile_user_atual()
+    if not user:
+        return jsonify(error="Inicia sessão."), 401
+    if user.id != user_id:
+        return jsonify(error="Sem permissão."), 403
     notifs = (
         Notification.query
-        .filter_by(user_id=user_id)
+        .filter(Notification.user_id == user_id, Notification.tipo != "message")
         .order_by(Notification.data.desc())
         .limit(100)
         .all()
@@ -4663,6 +4692,11 @@ def marcar_notificacao_lida(notif_id):
     except (TypeError, ValueError):
         return jsonify(error="ID do utilizador inválido"), 400
 
+    user = mobile_user_atual()
+    if not user:
+        return jsonify(error="Inicia sessão."), 401
+    if user.id != user_id:
+        return jsonify(error="Sem permissão."), 403
     notif = db.session.get(Notification, notif_id)
 
     if not notif:
@@ -5182,16 +5216,31 @@ def enviar_mensagem():
 @app.route("/messages/<int:user1>/<int:user2>", methods=["GET"])
 def conversa(user1, user2):
 
-    if session.get("user_id") is not None and int(session.get("user_id")) not in (user1, user2):
-        return jsonify(error="Sem permissão para consultar esta conversa."), 403
-
+    utilizador = mobile_user_atual()
+    if not utilizador:
+        return jsonify(error="Inicia sessão para consultar mensagens."), 401
+    if int(utilizador.id) != user1:
+        return jsonify(error="Só podes abrir a conversa na tua própria conta."), 403
     if user1 == user2:
-        return jsonify(error="Conversa inválida"), 400
+        return jsonify(error="Conversa inválida."), 400
+    if existe_bloqueio(user1, user2):
+        return jsonify(error="Esta conversa está bloqueada."), 403
 
     if not db.session.get(User, user1) or not db.session.get(User, user2):
         return jsonify(error="Utilizador não encontrado"), 404
 
     try:
+        # Abrir o histórico é o evento de entrega/leitura: receber no servidor
+        # ou aparecer apenas na lista de conversas não marca como visto.
+        agora_leitura = datetime.utcnow()
+        Message.query.filter_by(to_user_id=user1, from_user_id=user2, lida=False).update(
+            {"lida": True, "read_at": agora_leitura, "delivered_at": agora_leitura},
+            synchronize_session=False
+        )
+        Message.query.filter_by(to_user_id=user1, from_user_id=user2, delivered_at=None).update(
+            {"delivered_at": agora_leitura}, synchronize_session=False
+        )
+        db.session.commit()
         msgs = Message.query.filter(
             db.or_(
                 db.and_(
@@ -5301,6 +5350,13 @@ def conversa(user1, user2):
                     else ""
                 ),
                 "lida": bool(m.lida),
+                "read_at": m.read_at.isoformat() if getattr(m, "read_at", None) else None,
+                "delivered_at": m.delivered_at.isoformat() if getattr(m, "delivered_at", None) else None,
+                "status": "vista" if m.lida else ("entregue" if m.delivered_at else "enviada"),
+                "tipo": getattr(m, "tipo", "text") or "text",
+                "media_url": ("/messages/media/" + m.id if getattr(m, "media_url", None) and not (getattr(m, "view_once", False) and m.opened_at and user1 == m.to_user_id) else None),
+                "view_once": bool(getattr(m, "view_once", False)),
+                "opened_at": m.opened_at.isoformat() if getattr(m, "opened_at", None) else None,
                 "deleted_for_everyone": apagada,
                 "reactions": [
                     {
@@ -5327,6 +5383,12 @@ def conversa(user1, user2):
 @app.route("/messages/unread/<int:user_id>", methods=["GET"])
 def mensagens_nao_lidas(user_id):
 
+    user = mobile_user_atual()
+    if not user:
+        return jsonify(error="Inicia sessão."), 401
+    if user.id != user_id:
+        return jsonify(error="Sem permissão."), 403
+
     # Buscar mensagens não lidas
     msgs = Message.query.filter_by(
         to_user_id=user_id,
@@ -5345,15 +5407,22 @@ def mensagens_nao_lidas(user_id):
 @app.route("/messages/read/<int:user_id>/<int:from_user>", methods=["POST"])
 def marcar_lidas(user_id, from_user):
 
+    user = mobile_user_atual()
+    if not user:
+        return jsonify(error="Inicia sessão."), 401
+    if user.id != user_id:
+        return jsonify(error="Sem permissão."), 403
+
     # 🔒 BLOQUEIO → não mexe nas mensagens
     if existe_bloqueio(user_id, from_user):
         return jsonify(status="bloqueado")
 
+    agora = datetime.utcnow()
     Message.query.filter_by(
         to_user_id=user_id,
         from_user_id=from_user,
         lida=False
-    ).update({"lida": True})
+    ).update({"lida": True, "read_at": agora, "delivered_at": agora})
 
     db.session.commit()
     return jsonify(status="ok")
@@ -9854,11 +9923,37 @@ def messages_live(ticket_id):
         for m in messages
     ])
 
+@app.route("/notifications/<notif_id>/unread", methods=["POST"])
+def aeron_notification_mark_unread(notif_id):
+    user = mobile_user_atual()
+    if not user: return jsonify(error="Inicia sessão."), 401
+    notif = db.session.get(Notification, notif_id)
+    if not notif: return jsonify(error="Notificação não encontrada."), 404
+    if notif.user_id != user.id: return jsonify(error="Sem permissão."), 403
+    notif.lida = False
+    db.session.commit()
+    return jsonify(status="ok", lida=False), 200
+
+@app.route("/notifications/<notif_id>/delete", methods=["POST", "DELETE"])
+def aeron_notification_delete(notif_id):
+    user = mobile_user_atual()
+    if not user: return jsonify(error="Inicia sessão."), 401
+    notif = db.session.get(Notification, notif_id)
+    if not notif: return jsonify(error="Notificação não encontrada."), 404
+    if notif.user_id != user.id: return jsonify(error="Sem permissão."), 403
+    db.session.delete(notif)
+    db.session.commit()
+    return jsonify(status="ok"), 200
+
 @app.route("/notifications/<int:user_id>")
 def notifications(user_id):
-
-    notifs = Notification.query.filter_by(
-        user_id=user_id
+    user = mobile_user_atual()
+    if not user:
+        return jsonify(error="Inicia sessão."), 401
+    if user.id != user_id:
+        return jsonify(error="Sem permissão."), 403
+    notifs = Notification.query.filter(
+        Notification.user_id == user_id, Notification.tipo != "message"
     ).order_by(Notification.data.desc()).limit(50).all()
 
     return jsonify([
@@ -10176,9 +10271,15 @@ def pending_follow_list(user_id):
 @app.route("/notifications/unread/<int:user_id>")
 def unread_notifications(user_id):
 
-    total = Notification.query.filter_by(
-        user_id=user_id,
-        lida=False
+    user = mobile_user_atual()
+    if not user:
+        return jsonify(error="Inicia sessão."), 401
+    if user.id != user_id:
+        return jsonify(error="Sem permissão."), 403
+    total = Notification.query.filter(
+        Notification.user_id == user_id,
+        Notification.lida.is_(False),
+        Notification.tipo != "message"
     ).count()
 
     return jsonify(total=total)
@@ -10186,17 +10287,22 @@ def unread_notifications(user_id):
 @app.route("/notifications/read-all", methods=["POST"])
 def read_all_notifications():
 
-    data = request.get_json(force=True)
-
-    Notification.query.filter_by(
-        user_id=data["user_id"],
-        lida=False
-    ).update({
-        "lida": True
-    })
-
+    data = request.get_json(silent=True) or {}
+    user = mobile_user_atual()
+    if not user:
+        return jsonify(error="Inicia sessão."), 401
+    try:
+        user_id = int(data.get("user_id", user.id))
+    except (TypeError, ValueError):
+        return jsonify(error="Utilizador inválido."), 400
+    if user.id != user_id:
+        return jsonify(error="Sem permissão."), 403
+    Notification.query.filter(
+        Notification.user_id == user_id,
+        Notification.lida.is_(False),
+        Notification.tipo != "message"
+    ).update({"lida": True}, synchronize_session=False)
     db.session.commit()
-
     return jsonify(ok=True)
 
 @app.route("/debug-admin")
@@ -12272,7 +12378,10 @@ def admin_admin_stats():
 @app.route("/messages/inbox/<int:user_id>", methods=["GET"])
 def listar_conversas(user_id):
 
-    if session.get("user_id") is not None and int(session.get("user_id")) != user_id:
+    autenticado = mobile_user_atual()
+    if not autenticado:
+        return jsonify(error="Inicia sessão."), 401
+    if autenticado.id != user_id:
         return jsonify(error="Sem permissão para consultar esta caixa de entrada."), 403
 
     user = db.session.get(User, user_id)
@@ -12291,6 +12400,13 @@ def listar_conversas(user_id):
         .order_by(Message.data.desc())
         .all()
     )
+    # A mensagem é considerada entregue quando o destinatário consulta a caixa
+    # de entrada (a mera gravação no servidor não altera o estado).
+    agora_entrega = datetime.utcnow()
+    Message.query.filter_by(to_user_id=user_id, delivered_at=None).update(
+        {"delivered_at": agora_entrega}, synchronize_session=False
+    )
+    db.session.commit()
 
     conversas = {}
 
@@ -12351,6 +12467,7 @@ def listar_conversas(user_id):
             "id": outro.id,
             "username": outro.username,
             "nome": outro.nome,
+            "apelido": getattr(outro, "apelido", None),
             "avatar": mobile_url_avatar(outro.avatar),
             "banner": mobile_url_banner(getattr(outro, "banner", None)),
             "google_picture": outro.google_picture
@@ -12385,6 +12502,11 @@ def listar_conversas(user_id):
 @app.route("/messages/state/<int:user_a>/<int:user_b>", methods=["GET"])
 def estado_conversa_mensagens(user_a, user_b):
 
+    user = mobile_user_atual()
+    if not user:
+        return jsonify(error="Inicia sessão."), 401
+    if user.id not in (user_a, user_b):
+        return jsonify(error="Sem permissão."), 403
     if user_a == user_b:
         return jsonify(error="Não podes conversar contigo próprio."), 400
 
@@ -12440,11 +12562,11 @@ def aceitar_pedido_mensagem(user_a, user_b):
     except (TypeError, ValueError):
         return jsonify(error="ID de utilizador inválido"), 400
 
-    if user_id not in (user_a, user_b):
+    autenticado = mobile_user_atual()
+    if not autenticado:
+        return jsonify(error="Inicia sessão."), 401
+    if user_id not in (user_a, user_b) or autenticado.id != user_id:
         return jsonify(error="Sem permissão."), 403
-
-    if session.get("user_id") is not None and int(session.get("user_id")) != user_id:
-        return jsonify(error="Sessão não autorizada para esta ação."), 403
 
     if user_a == user_b:
         return jsonify(error="Conversa inválida."), 400
@@ -12520,7 +12642,10 @@ def denunciar_mensagem(user_a, user_b):
     if user_a == user_b:
         return jsonify(error="Não podes denunciar-te a ti próprio."), 400
 
-    if user_id not in (user_a, user_b):
+    autenticado = mobile_user_atual()
+    if not autenticado:
+        return jsonify(error="Inicia sessão."), 401
+    if user_id not in (user_a, user_b) or autenticado.id != user_id:
         return jsonify(error="Sem permissão para denunciar esta conversa."), 403
 
     outro_id = user_b if user_id == user_a else user_a
@@ -12531,19 +12656,19 @@ def denunciar_mensagem(user_a, user_b):
     if not reporter or not denunciado:
         return jsonify(error="Utilizador não encontrado."), 404
 
-    motivo = (
-        data.get("reason")
-        or "Denúncia de pedido de mensagem"
-    ).strip()
-
-    if not motivo:
-        motivo = "Denúncia de pedido de mensagem"
+    motivo = str(data.get("reason") or "").strip()
+    if len(motivo) < 5:
+        return jsonify(error="O motivo da denúncia é obrigatório (mínimo 5 caracteres)."), 400
+    if len(motivo) > 3000:
+        return jsonify(error="O motivo é demasiado longo."), 400
+    contexto = str(data.get("context") or "").strip()[:5000]
 
     try:
         denuncia = MessageReport(
             reporter_id=user_id,
             reported_user_id=outro_id,
             reason=motivo,
+            context=contexto or None,
             status="pending"
         )
 
@@ -12748,6 +12873,7 @@ def ver_denuncia_mensagem(report_id):
                     <p><b>Denunciante:</b> @{escape(nome_denunciante)}</p>
                     <p><b>ID da denúncia:</b> #{denuncia.id}</p>
                     <p><b>Motivo:</b> {escape(denuncia.reason or "")}</p>
+                    <p><b>Contexto:</b> {escape(getattr(denuncia, "context", None) or "Não foi fornecido contexto adicional.")}</p>
                     <p><b>Data:</b> {escape(data_denuncia)}</p>
                     <p><b>Estado:</b> {escape(estado)}</p>
                 </div>
@@ -13162,6 +13288,11 @@ def apagar_mensagem_para_mim(message_id):
     except (TypeError, ValueError):
         return jsonify(error="ID de utilizador inválido"), 400
 
+    autenticado = mobile_user_atual()
+    if not autenticado:
+        return jsonify(error="Inicia sessão."), 401
+    if autenticado.id != user_id:
+        return jsonify(error="Sem permissão."), 403
     mensagem = db.session.get(Message, message_id)
 
     if mensagem is None:
@@ -13221,6 +13352,11 @@ def apagar_mensagem_para_todos(message_id):
     except (TypeError, ValueError):
         return jsonify(error="ID de utilizador inválido"), 400
 
+    autenticado = mobile_user_atual()
+    if not autenticado:
+        return jsonify(error="Inicia sessão."), 401
+    if autenticado.id != user_id:
+        return jsonify(error="Sem permissão."), 403
     mensagem = db.session.get(Message, message_id)
 
     if mensagem is None:
@@ -13250,6 +13386,13 @@ def apagar_mensagem_para_todos(message_id):
         ).delete(synchronize_session=False)
 
         db.session.commit()
+        media_rel = getattr(mensagem, "media_url", None)
+        if media_rel and str(media_rel).startswith("messages/"):
+            media_path = os.path.join(app.config.get("UPLOAD_FOLDER", UPLOAD_FOLDER), "messages", os.path.basename(media_rel))
+            try:
+                if os.path.isfile(media_path): os.remove(media_path)
+            except OSError:
+                app.logger.warning("Não foi possível remover o anexo apagado da mensagem %s", message_id)
 
         return jsonify(
             status="ok",
@@ -13291,6 +13434,11 @@ def reagir_a_mensagem(message_id):
     if emoji not in emojis_permitidos:
         return jsonify(error="Reação não permitida"), 400
 
+    autenticado = mobile_user_atual()
+    if not autenticado:
+        return jsonify(error="Inicia sessão."), 401
+    if autenticado.id != user_id:
+        return jsonify(error="Sem permissão."), 403
     mensagem = db.session.get(Message, message_id)
 
     if mensagem is None:
@@ -13316,6 +13464,11 @@ def reagir_a_mensagem(message_id):
             message_id=message_id,
             user_id=user_id
         ).first()
+        if bool(dados.get("remove")):
+            if reacao:
+                db.session.delete(reacao)
+            db.session.commit()
+            return jsonify(status="ok", removed=True, message_id=message_id), 200
 
         if reacao is None:
             reacao = MessageReaction(
@@ -16988,7 +17141,7 @@ def mobile_notifications():
         return jsonify(status="error", msg="Sessão inválida."), 401
 
     notifs = (Notification.query
-        .filter_by(user_id=user.id)
+        .filter(Notification.user_id == user.id, Notification.tipo != "message")
         .order_by(Notification.data.desc())
         .limit(75).all())
 
@@ -17034,7 +17187,7 @@ def mobile_notifications_read_all():
     if not user:
         return jsonify(status="error", msg="Sessão inválida."), 401
     try:
-        Notification.query.filter_by(user_id=user.id, lida=False).update({"lida": True})
+        Notification.query.filter(Notification.user_id == user.id, Notification.lida.is_(False), Notification.tipo != "message").update({"lida": True}, synchronize_session=False)
         db.session.commit()
         return jsonify(status="ok"), 200
     except Exception:
@@ -17063,9 +17216,14 @@ def mobile_post_likes(post_id):
                 "id": pessoa.id,
                 "username": pessoa.username,
                 "nome": pessoa.nome or pessoa.username,
-                "avatar": mobile_url_avatar(pessoa.avatar)
+                "avatar": mobile_url_avatar(pessoa.avatar),
+                "reaction": getattr(like_reg, "emoji", None) or "👍"
             })
-    return jsonify(users=resultado), 200
+    counts = {}
+    for row in likes:
+        e = getattr(row, "emoji", None) or "👍"
+        counts[e] = counts.get(e, 0) + 1
+    return jsonify(users=resultado, total=len(likes), reactions=[{"emoji":e,"count":n} for e,n in sorted(counts.items())]), 200
 
 
 @app.route("/mobile/follow-requests", methods=["GET"])
@@ -19155,19 +19313,29 @@ def aeron_mobile_home():
                     <button class="publish-button" style="background:#334155;color:white" onclick="carregarMensagens('requests')">Pedidos</button>
                 </div>
                 <div id="messages-list"><div class="empty">A carregar mensagens...</div></div>
-                <div id="message-chat" class="post" style="display:none;margin-top:15px">
-                    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
-                        <h3 id="chat-title">Conversa</h3>
+                <div id="message-chat" class="post aeron-chat" style="display:none;margin-top:15px">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+                        <a id="chat-profile-link" href="#" style="display:flex;align-items:center;gap:10px;color:inherit;text-decoration:none;min-width:0">
+                            <img id="chat-avatar" src="/static/avatars/default.png" alt="Avatar" style="width:42px;height:42px;border-radius:50%;object-fit:cover">
+                            <span style="min-width:0"><strong id="chat-title">Conversa</strong><small id="chat-username" style="display:block;color:#94a3b8"></small></span>
+                        </a>
                         <div style="display:flex;gap:6px;flex-wrap:wrap">
-                            <button class="publish-button" style="background:#7f1d1d;color:white" onclick="bloquearConversaAtual()">Bloquear</button>
-                            <button class="publish-button" style="background:#334155;color:white" onclick="fecharConversa()">Fechar</button>
+                            <button class="publish-button" type="button" style="background:#334155;color:white" onclick="menuConversaAeron()">⋯ Opções</button>
+                            <button class="publish-button" type="button" style="background:#334155;color:white" onclick="fecharConversa()">Fechar</button>
                         </div>
                     </div>
-                    <div id="chat-history" style="max-height:48vh;overflow-y:auto;margin:15px 0"></div>
-                    <form id="chat-form" style="display:flex;gap:8px">
-                        <input id="chat-input" maxlength="4000" placeholder="Escreve uma mensagem..." style="flex:1;min-width:0;padding:12px;border-radius:9px;background:#080d18;color:white;border:1px solid #334155" required>
+                    <div id="chat-history" style="max-height:52vh;min-height:180px;overflow-y:auto;margin:15px 0;overscroll-behavior:contain"></div>
+                    <form id="chat-form" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                        <input id="chat-input" maxlength="4000" placeholder="Escreve uma mensagem..." style="flex:1;min-width:120px;padding:12px;border-radius:9px;background:#080d18;color:white;border:1px solid #334155" required>
                         <button class="publish-button" type="submit">Enviar</button>
                     </form>
+                    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:9px">
+                        <label class="publish-button" style="cursor:pointer">📷 Fotografia<input id="chat-image-file" type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden onchange="enviarAnexoMensagem(this,'image',false)"></label>
+                        <label class="publish-button" style="cursor:pointer">🎙️ Áudio<input id="chat-audio-file" type="file" accept="audio/*" hidden onchange="enviarAnexoMensagem(this,'audio',false)"></label>
+                        <label class="publish-button" style="cursor:pointer">👁️ Foto única<input id="chat-once-file" type="file" accept="image/jpeg,image/png,image/webp" hidden onchange="enviarAnexoMensagem(this,'image',true)"></label>
+                        <button id="chat-voice-record" class="publish-button" type="button" onclick="gravarAudioAeron()">🎙️ Gravar voz</button>
+                    </div>
+                    <p style="color:#94a3b8;font-size:11px;margin:8px 0 0">As capturas de ecrã não podem ser impedidas de forma absoluta pelo site.</p>
                 </div>
             </section>
 
@@ -19919,6 +20087,11 @@ def aeron_mobile_home():
                 like.addEventListener("click", async function() {
 
                     like.disabled = true;
+                    const escolha = prompt("Escolhe uma reação: 👍 ❤️ 😂 😮 😢 🙏 🔥 👏 😍 🎉\nDeixa vazio para remover a tua reação.", "👍");
+                    if (escolha === null) { like.disabled = false; return; }
+                    const emoji = escolha.trim();
+                    const permitidas = ["👍","❤️","😂","😮","😢","🙏","🔥","👏","😍","🎉"];
+                    if (emoji && !permitidas.includes(emoji)) { alert("Reação não permitida."); like.disabled = false; return; }
 
                     try {
 
@@ -19931,7 +20104,9 @@ def aeron_mobile_home():
                                     "Content-Type": "application/json"
                                 },
                                 body: JSON.stringify({
-                                    user_id: utilizador && utilizador.id ? utilizador.id : null
+                                    user_id: utilizador && utilizador.id ? utilizador.id : null,
+                                    emoji: emoji || undefined,
+                                    remove: !emoji
                                 })
                             }
                         );
@@ -19941,9 +20116,9 @@ def aeron_mobile_home():
                         if (response.ok) {
 
                             like.textContent =
-                                (result.liked ? "♥ " : "♡ ") +
-                                (Number(result.likes) || 0) +
-                                " gostos";
+                                (result.reactions || []).map(x => x.emoji + " " + x.count).join("  ") +
+                                (result.liked ? " · A tua reação " + (result.my_reaction || "") : " · Reagir") +
+                                " · " + (Number(result.likes) || 0);
 
                         } else {
 
@@ -20430,6 +20605,7 @@ def aeron_mobile_home():
                     }
 
                     const data = await response.json();
+                    atualizarContadoresAeron();
 
                     lista.innerHTML = "";
 
@@ -20467,6 +20643,11 @@ def aeron_mobile_home():
                         const detalhes = document.createElement("small");
                         detalhes.textContent = n.data || "";
                         conteudo.appendChild(detalhes);
+                        const acoesNotificacao=document.createElement("div"); acoesNotificacao.style.cssText="display:flex;gap:6px;flex-wrap:wrap;margin-top:7px";
+                        const estadoBtn=document.createElement("button"); estadoBtn.className="like-button"; estadoBtn.textContent=n.lida?"Marcar como não lida":"Marcar como vista";
+                        estadoBtn.onclick=async()=>{const url=n.lida?"/notifications/"+encodeURIComponent(n.id)+"/unread":"/notifications/"+encodeURIComponent(n.id)+"/read";const r=await fetch(url,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({user_id:utilizador.id})});if(!r.ok){const d=await r.json();alert(d.error||"Não foi possível atualizar.");return;}atualizarContadoresAeron();mostrarNotificacoes();};
+                        const apagarBtn=document.createElement("button"); apagarBtn.className="like-button"; apagarBtn.textContent="Apagar"; apagarBtn.onclick=async()=>{if(!confirm("Apagar esta notificação?"))return;const r=await fetch("/notifications/"+encodeURIComponent(n.id)+"/delete",{method:"POST",credentials:"same-origin"});if(!r.ok){const d=await r.json();alert(d.error||"Não foi possível apagar.");return;}atualizarContadoresAeron();mostrarNotificacoes();};
+                        acoesNotificacao.append(estadoBtn,apagarBtn); conteudo.appendChild(acoesNotificacao);
 
                         if (n.from) {
                             const perfilBtn = document.createElement("button");
@@ -20722,6 +20903,22 @@ def aeron_mobile_home():
             }
 
 
+            async function atualizarContadoresAeron() {
+                if (!(await garantirUtilizadorAtual())) return;
+                try {
+                    const [m,n]=await Promise.all([
+                        fetch("/messages/unread/"+encodeURIComponent(utilizador.id),{credentials:"same-origin",cache:"no-store"}),
+                        fetch("/notifications/unread/"+encodeURIComponent(utilizador.id),{credentials:"same-origin",cache:"no-store"})
+                    ]);
+                    const md=await m.json(), nd=await n.json();
+                    const mb=document.getElementById("nav-messages"), nb=document.getElementById("nav-notifications");
+                    if(mb){let b=mb.querySelector(".aeron-count");if(!b){b=document.createElement("small");b.className="aeron-count";b.style.cssText="margin-left:5px;background:#b91c1c;color:white;border-radius:12px;padding:2px 6px;font-size:10px";mb.appendChild(b);}b.textContent=md.total||"";b.style.display=md.total?"inline-block":"none";}
+                    if(nb){let b=nb.querySelector(".aeron-count");if(!b){b=document.createElement("small");b.className="aeron-count";b.style.cssText="margin-left:5px;background:#b91c1c;color:white;border-radius:12px;padding:2px 6px;font-size:10px";nb.appendChild(b);}b.textContent=nd.total||"";b.style.display=nd.total?"inline-block":"none";}
+                } catch(e) { console.debug("Contadores AERON indisponíveis",e); }
+            }
+            setInterval(atualizarContadoresAeron,15000);
+            document.addEventListener("DOMContentLoaded",atualizarContadoresAeron);
+
             // =============================================
             // MENSAGENS — ACEITES, PEDIDOS E BLOQUEADOS
             // =============================================
@@ -20752,6 +20949,7 @@ def aeron_mobile_home():
                 document.getElementById("messages-section").style.display = "block";
                 atualizarNavegacao("messages");
                 await carregarMensagens("accepted");
+                atualizarContadoresAeron();
                 window.scrollTo({top:0, behavior:"smooth"});
             }
 
@@ -20807,7 +21005,11 @@ def aeron_mobile_home():
                         const preview = document.createElement("p");
                         preview.style.cssText = "color:#94a3b8;font-size:12px;margin-top:8px;overflow-wrap:anywhere";
                         preview.textContent = c.ultima_mensagem_texto || c.ultima_mensagem?.texto || "Sem mensagem";
-                        card.appendChild(identity); card.appendChild(preview);
+                        const meta = document.createElement("div"); meta.style.cssText="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:5px";
+                        const when = document.createElement("small"); when.style.color="#64748b"; when.textContent=(c.ultima_mensagem_data||"").split(" ").slice(-1)[0]||"";
+                        meta.appendChild(when);
+                        if (Number(c.unread_count)>0) { const unread=document.createElement("span"); unread.textContent=String(c.unread_count); unread.style.cssText="background:#b91c1c;color:white;border-radius:20px;min-width:22px;text-align:center;padding:3px 7px;font-size:11px"; meta.appendChild(unread); }
+                        card.appendChild(identity); card.appendChild(preview); card.appendChild(meta);
                         if (tipo === "requests") {
                             const aceitar = document.createElement("button");
                             aceitar.className = "publish-button"; aceitar.style.marginTop = "10px"; aceitar.textContent = "Aceitar pedido";
@@ -20845,6 +21047,9 @@ def aeron_mobile_home():
                 conversaAtual = pessoa;
                 document.getElementById("message-chat").style.display = "block";
                 document.getElementById("chat-title").textContent = pessoa.nome || pessoa.username || "Conversa";
+                document.getElementById("chat-username").textContent = "@" + (pessoa.username || "");
+                document.getElementById("chat-avatar").src = pessoa.avatar || "/static/avatars/default.png";
+                document.getElementById("chat-profile-link").href = "/desktop/profile/" + encodeURIComponent(pessoa.id);
                 await carregarHistoricoConversa();
                 if (chatRefreshHandle) clearInterval(chatRefreshHandle);
                 chatRefreshHandle = setInterval(() => { if (conversaAtual) carregarHistoricoConversa(); }, 5000);
@@ -20867,12 +21072,29 @@ def aeron_mobile_home():
                     if (!r.ok) throw new Error(d.error || "Não foi possível carregar a conversa.");
                     box.innerHTML = "";
                     (Array.isArray(d) ? d : []).forEach(m => {
+                        const minha = Number(m.from) === Number(utilizador.id);
                         const bubble = document.createElement("div");
-                        bubble.style.cssText = "padding:10px 12px;border-radius:12px;margin:7px 0;max-width:88%;overflow-wrap:anywhere;background:" + (Number(m.from) === Number(utilizador.id) ? "#263449;margin-left:auto" : "#172033") + ";";
-                        const text = document.createElement("div"); text.textContent = m.texto || "";
-                        const small = document.createElement("small"); small.style.cssText = "display:block;color:#94a3b8;margin-top:6px;font-size:10px"; small.textContent = m.data || "";
-                        bubble.append(text,small); box.appendChild(bubble);
+                        bubble.style.cssText = "padding:10px 12px;border-radius:14px;margin:7px 0;max-width:min(88%,620px);overflow-wrap:anywhere;background:" + (minha ? "#263449;margin-left:auto" : "#172033;margin-right:auto") + ";";
+                        if (m.tipo === "image" && m.media_url) {
+                            const img = document.createElement("img"); img.src = "/messages/media/" + encodeURIComponent(m.id); img.alt = "Fotografia recebida"; img.loading = "lazy"; img.style.cssText = "display:block;max-width:100%;max-height:360px;border-radius:10px"; bubble.appendChild(img);
+                        } else if (m.tipo === "audio" && m.media_url) {
+                            const audio = document.createElement("audio"); audio.controls = true; audio.src = "/messages/media/" + encodeURIComponent(m.id); audio.style.maxWidth = "100%"; bubble.appendChild(audio);
+                        } else if (m.view_once) {
+                            const once = document.createElement("button"); once.className = "publish-button"; once.textContent = m.opened_at ? "👁️ Conteúdo já aberto" : "👁️ Abrir uma vez"; once.disabled = !!m.opened_at; once.onclick = () => abrirMediaUnica(m.id); bubble.appendChild(once);
+                        }
+                        const text = document.createElement("div"); text.textContent = m.texto || (m.tipo === "image" ? "Fotografia" : m.tipo === "audio" ? "Mensagem de áudio" : ""); bubble.appendChild(text);
+                        const small = document.createElement("small"); small.style.cssText = "display:block;color:#94a3b8;margin-top:6px;font-size:10px"; small.textContent = (m.data || "") + (minha ? (m.lida ? " · Visto" + (m.read_at ? " às " + new Date(m.read_at).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}) : "") : m.delivered_at ? " · Entregue" : " · Enviada") : ""); bubble.appendChild(small);
+                        if (m.reactions && m.reactions.length) { const rr=document.createElement("div"); rr.style.cssText="display:flex;gap:5px;margin-top:5px"; m.reactions.forEach(x=>{const b=document.createElement("span");b.textContent=x.emoji+" "+x.count;b.style.cssText="background:#0b1220;border-radius:12px;padding:3px 7px;font-size:12px";rr.appendChild(b)});bubble.appendChild(rr); }
+                        const actions=document.createElement("div"); actions.style.cssText="display:flex;gap:5px;flex-wrap:wrap;margin-top:7px";
+                        const copy=document.createElement("button");copy.type="button";copy.textContent="Copiar";copy.onclick=()=>navigator.clipboard?.writeText(m.texto||"").catch(()=>{});actions.appendChild(copy);
+                        const react=document.createElement("button");react.type="button";react.textContent="😊 Reagir";react.onclick=()=>reagirMensagemAeron(m.id);actions.appendChild(react);
+                        const hide=document.createElement("button");hide.type="button";hide.textContent="Apagar para mim";hide.onclick=()=>apagarMensagemAeron(m.id,false);actions.appendChild(hide);
+                        if(minha){const del=document.createElement("button");del.type="button";del.textContent="Apagar para todos";del.onclick=()=>apagarMensagemAeron(m.id,true);actions.appendChild(del);}
+                        bubble.appendChild(actions); box.appendChild(bubble);
                     });
+                    // O GET do histórico só é feito ao abrir a conversa; confirmar leitura também
+                    // pelo endpoint legado para clientes que ainda não usam os novos campos.
+                    await fetch("/messages/read/"+encodeURIComponent(utilizador.id)+"/"+encodeURIComponent(conversaAtual.id),{method:"POST",credentials:"same-origin"});
                     box.scrollTop = box.scrollHeight;
                 } catch (e) { box.textContent = e.message || "Erro de ligação."; }
             }
@@ -20893,6 +21115,65 @@ def aeron_mobile_home():
                 } catch (e) { alert("Erro de ligação ao servidor."); }
             });
 
+
+            async function menuConversaAeron() {
+                if (!conversaAtual) return;
+                const escolha = prompt("Opções da conversa:\n1 — Denunciar utilizador\n2 — Bloquear utilizador\n3 — Apagar conversa\nEscreve 1, 2 ou 3:");
+                if (escolha === "1") {
+                    const motivo = prompt("Indica o motivo da denúncia (obrigatório):");
+                    if (!motivo || motivo.trim().length < 5) { alert("O motivo é obrigatório (mínimo 5 caracteres)."); return; }
+                    const r=await fetch("/messages/report/"+Math.min(utilizador.id,conversaAtual.id)+"/"+Math.max(utilizador.id,conversaAtual.id),{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({user_id:utilizador.id,reason:motivo,context:"Denúncia iniciada a partir da conversa privada."})});
+                    const d=await r.json(); alert(r.ok ? "Denúncia enviada para revisão administrativa." : (d.error||"Não foi possível denunciar."));
+                } else if (escolha === "2") await bloquearConversaAtual();
+                else if (escolha === "3") { if(confirm("Apagar esta conversa apenas para ti?")) { const r=await fetch("/messages/conversation/"+conversaAtual.id+"/delete-for-me",{method:"POST",credentials:"same-origin"}); const d=await r.json(); if(!r.ok) alert(d.error||"Não foi possível apagar."); else {fecharConversa();carregarMensagens("accepted");} } }
+            }
+
+            async function reagirMensagemAeron(id) {
+                const emoji=prompt("Escolhe uma reação: 👍 ❤️ 😂 😮 😢 🙏 🔥 👏"); if(!emoji) return;
+                const r=await fetch("/messages/"+encodeURIComponent(id)+"/reaction",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({user_id:utilizador.id,emoji:emoji.trim()})}); const d=await r.json(); if(!r.ok) alert(d.error||"Não foi possível reagir."); else carregarHistoricoConversa();
+            }
+            async function apagarMensagemAeron(id,todos) {
+                if(!confirm(todos?"Apagar esta mensagem para todos?":"Apagar esta mensagem apenas para ti?")) return;
+                const url="/messages/"+encodeURIComponent(id)+(todos?"/delete-for-everyone":"/delete-for-me");
+                const r=await fetch(url,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({user_id:utilizador.id})}); const d=await r.json(); if(!r.ok) alert(d.error||"Não foi possível apagar."); else carregarHistoricoConversa();
+            }
+            async function enviarAnexoMensagem(input,tipo,viewOnce) {
+                if(!input.files||!input.files[0]||!conversaAtual) return;
+                const fd=new FormData(); fd.append("file",input.files[0]); fd.append("to_user_id",conversaAtual.id); fd.append("tipo",tipo); fd.append("view_once",viewOnce?"1":"0");
+                try { const r=await fetch("/messages/upload",{method:"POST",credentials:"same-origin",body:fd}); const d=await r.json(); if(!r.ok) throw new Error(d.error||"Falha no envio."); input.value=""; await carregarHistoricoConversa(); } catch(e){alert(e.message||"Erro no envio do ficheiro.");}
+            }
+            async function gravarAudioAeron() {
+                const botao=document.getElementById("chat-voice-record");
+                if (window.aeronVoiceRecorder && window.aeronVoiceRecorder.state === "recording") {
+                    window.aeronVoiceRecorder.stop();
+                    if(botao)botao.textContent="🎙️ Gravar voz";
+                    return;
+                }
+                if (!conversaAtual || !navigator.mediaDevices || !window.MediaRecorder) { alert("A gravação de áudio não é suportada neste navegador."); return; }
+                try {
+                    const stream = await navigator.mediaDevices.getUserMedia({audio:true});
+                    const rec = new MediaRecorder(stream); const chunks=[];
+                    window.aeronVoiceRecorder=rec;
+                    rec.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
+                    rec.onstop=async()=>{
+                        stream.getTracks().forEach(t=>t.stop());
+                        if(botao)botao.textContent="🎙️ Gravar voz";
+                        const blob=new Blob(chunks,{type:rec.mimeType||"audio/webm"});
+                        const file=new File([blob],"aeron-voice.webm",{type:blob.type});
+                        const fd=new FormData();fd.append("file",file);fd.append("to_user_id",conversaAtual.id);fd.append("tipo","audio");fd.append("view_once","0");
+                        try{const r=await fetch("/messages/upload",{method:"POST",credentials:"same-origin",body:fd});const d=await r.json();if(!r.ok)throw new Error(d.error||"Falha no envio.");await carregarHistoricoConversa()}catch(e){alert(e.message||"Erro no envio do áudio.")}
+                        window.aeronVoiceRecorder=null;
+                    };
+                    rec.start();
+                    if(botao)botao.textContent="⏹️ Parar e enviar";
+                    setTimeout(()=>{if(rec.state==="recording")rec.stop()},60000);
+                } catch(e) { alert("Não foi possível aceder ao microfone. Verifica as permissões do navegador e usa HTTPS."); }
+            }
+
+            async function abrirMediaUnica(id) {
+                const janela=window.open("about:blank","_blank");
+                try { const r=await fetch("/messages/"+encodeURIComponent(id)+"/open-once",{method:"POST",credentials:"same-origin"}); const d=await r.json(); if(!r.ok) throw new Error(d.error||"Conteúdo indisponível."); if(janela){janela.opener=null;janela.location.href=d.url;} else if(d.url){alert("O navegador bloqueou a nova janela. Permite pop-ups para abrir a fotografia de visualização única.");} await carregarHistoricoConversa(); } catch(e){if(janela)janela.close();alert(e.message||"Não foi possível abrir.");}
+            }
 
             async function bloquearConversaAtual() {
                 if (!conversaAtual || !confirm("Queres bloquear este utilizador?")) return;
@@ -26016,6 +26297,76 @@ def _aeron_moderar_conteudo(user, texto, origem):
     return {"allowed": True}
 
 
+def _aeron_moderar_imagem(user, ficheiro, origem):
+    """Classifica imagens com modelo de visão Groq/OpenAI compatível.
+    O ficheiro é enviado ao fornecedor configurado apenas porque a moderação
+    multimodal foi pedida pelo operador da AERON. Requer GROQ_API_KEY e modelo
+    de visão compatível; sem configuração, mantém a política fail-closed."""
+    try:
+        conteudo = ficheiro.read()
+        ficheiro.seek(0)
+        mime = (getattr(ficheiro, "mimetype", None) or "image/jpeg").split(";", 1)[0]
+        if not mime.startswith("image/"):
+            return {"allowed": False, "message": "Formato de imagem inválido."}
+        return _aeron_moderar_imagem_bytes(user, conteudo, mime, origem)
+    except Exception as exc:
+        app.logger.warning("Falha na leitura da imagem para moderação: %s", str(exc)[:250])
+        return {"allowed": False, "message": "Não foi possível analisar a imagem com segurança."}
+
+
+def _aeron_moderar_imagem_bytes(user, conteudo, mime, origem):
+    api_key = (os.environ.get("GROQ_API_KEY") or os.environ.get("GROP_API_KEY") or "").strip()
+    fail_open = os.environ.get("AERON_MODERATION_FAIL_OPEN", "false").strip().lower() in ("1", "true", "yes", "on")
+    if not api_key:
+        return {"allowed": True} if fail_open else {"allowed": False, "message": "A moderação de imagens AERON AI não está configurada; a imagem não foi enviada."}
+    try:
+        from openai import OpenAI
+        client = OpenAI(api_key=api_key, base_url=os.environ.get("GROQ_API_URL", "https://api.groq.com/openai/v1").rstrip("/"), timeout=20.0, max_retries=0)
+        modelo = os.environ.get("AERON_VISION_MODERATION_MODEL", "meta-llama/llama-4-scout-17b-16e-instruct")
+        data_uri = "data:" + mime + ";base64," + base64.b64encode(conteudo).decode("ascii")
+        resposta = client.chat.completions.create(model=modelo, temperature=0, max_tokens=180, messages=[
+            {"role":"system","content":"És o moderador visual da rede social AERON. Analisa a imagem, não a pessoa. Bloqueia pornografia explícita, nudez sexual explícita, exploração sexual de menores, violência gráfica extrema, ameaças visuais e conteúdo proibido. Não bloqueies imagens comuns, arte não explícita, saúde/educação ou contexto jornalístico legítimo. Responde APENAS JSON: {\"action\":\"allow|warning|block\",\"category\":\"none|explicit_sexual|sexual_content_minors|graphic_violence|harassment|other\",\"severity\":\"low|medium|high|critical\",\"reason\":\"motivo breve em português\"}. Se não conseguires determinar, usa warning em vez de block."},
+            {"role":"user","content":[{"type":"text","text":"Classifica esta imagem segundo as regras AERON."},{"type":"image_url","image_url":{"url":data_uri}}]}
+        ])
+        raw=(resposta.choices[0].message.content or "").strip(); raw=raw[raw.find("{"):raw.rfind("}")+1]
+        result=json.loads(raw); action=result.get("action"); cat=str(result.get("category") or "other")[:60]
+        severity=str(result.get("severity") or "medium")[:20]; reason=str(result.get("reason") or "Imagem sinalizada pela moderação.")[:500]
+        if action == "allow": return {"allowed":True}
+        if action == "warning":
+            _aeron_registar_infracao(user,cat,severity,reason,origem,aplicar_suspensao=False)
+            return {"allowed":True,"warning":True,"message":"A imagem foi sinalizada para revisão."}
+        _aeron_registar_infracao(user,cat,severity,reason,origem,aplicar_suspensao=True)
+        return {"allowed":False,"message":"Imagem bloqueada pela moderação AERON AI: "+reason}
+    except Exception as exc:
+        app.logger.warning("Moderação visual indisponível (%s): %s",origem,str(exc)[:300])
+        return {"allowed":True} if fail_open else {"allowed":False,"message":"A moderação visual AERON AI está indisponível. A imagem não foi enviada."}
+
+
+def _aeron_moderar_anexo(user, caminho, tipo, mime, origem):
+    if tipo == "image":
+        with open(caminho, "rb") as f:
+            class UploadProxy:
+                mimetype = mime
+                def read(self): return f.read()
+                def seek(self, pos): return f.seek(pos)
+            return _aeron_moderar_imagem(user, UploadProxy(), origem)
+    # Áudio: transcrição para aplicar o mesmo classificador textual existente.
+    api_key = (os.environ.get("GROQ_API_KEY") or os.environ.get("GROP_API_KEY") or "").strip()
+    fail_open = os.environ.get("AERON_MODERATION_FAIL_OPEN", "false").strip().lower() in ("1", "true", "yes", "on")
+    if not api_key:
+        return {"allowed":True} if fail_open else {"allowed":False,"message":"A moderação de áudio AERON AI não está configurada; o áudio não foi enviado."}
+    try:
+        from openai import OpenAI
+        client=OpenAI(api_key=api_key,base_url=os.environ.get("GROQ_API_URL","https://api.groq.com/openai/v1").rstrip("/"),timeout=30.0,max_retries=0)
+        with open(caminho,"rb") as audio:
+            transcricao=client.audio.transcriptions.create(model=os.environ.get("AERON_AUDIO_MODERATION_MODEL","whisper-large-v3-turbo"),file=audio)
+        texto=(getattr(transcricao,"text","") or "").strip()
+        return _aeron_moderar_conteudo(user,texto,origem+" (transcrição)")
+    except Exception as exc:
+        app.logger.warning("Moderação de áudio indisponível (%s): %s",origem,str(exc)[:300])
+        return {"allowed":True} if fail_open else {"allowed":False,"message":"Não foi possível analisar o áudio com segurança; o envio foi cancelado."}
+
+
 def _aeron_registar_infracao(user, categoria, severidade, motivo, origem, aplicar_suspensao=True):
     anteriores = AeronModerationStrike.query.filter_by(user_id=user.id).count()
     minutos = 0
@@ -26093,9 +26444,171 @@ except Exception:
     app.logger.exception("Falha ao criar tabelas de moderação/avisos/verificação AERON.")
 
 
+
+# ============================================================
+# AERON — ANEXOS, VISUALIZAÇÃO ÚNICA E APAGAR CONVERSA
+# ============================================================
+
+@app.route("/messages/upload", methods=["POST"])
+def aeron_upload_message():
+    user = mobile_user_atual()
+    if not user:
+        return jsonify(error="Inicia sessão."), 401
+    try:
+        to_user_id = int(request.form.get("to_user_id"))
+    except (TypeError, ValueError):
+        return jsonify(error="Destinatário inválido."), 400
+    tipo = str(request.form.get("tipo") or "image").lower()
+    view_once = str(request.form.get("view_once") or "0").lower() in ("1", "true", "yes")
+    ficheiro = request.files.get("file")
+    if tipo not in ("image", "audio") or not ficheiro or not ficheiro.filename:
+        return jsonify(error="Anexo inválido."), 400
+    destinatario = db.session.get(User, to_user_id)
+    if not destinatario or user.id == to_user_id:
+        return jsonify(error="Destinatário inválido."), 404
+    if existe_bloqueio(user.id, to_user_id):
+        return jsonify(error="Não é possível enviar anexos a este utilizador."), 403
+    mime = (ficheiro.mimetype or "").lower().split(";", 1)[0].strip()
+    extensao = os.path.splitext(ficheiro.filename)[1].lower()
+    imagens = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/gif": ".gif"}
+    audios = {"audio/webm": ".webm", "audio/ogg": ".ogg", "audio/mpeg": ".mp3", "audio/mp4": ".m4a", "audio/wav": ".wav", "audio/x-wav": ".wav", "video/webm": ".webm"}
+    permitidos = imagens if tipo == "image" else audios
+    if mime not in permitidos:
+        return jsonify(error="Formato de ficheiro não permitido."), 415
+    if view_once and tipo != "image":
+        return jsonify(error="A visualização única está disponível apenas para fotografias."), 400
+    menor, maior = sorted((user.id, to_user_id))
+    conversa = MessageConversation.query.filter_by(user1_id=menor, user2_id=maior).first()
+    if conversa and conversa.status == "blocked":
+        return jsonify(error="Esta conversa está bloqueada."), 403
+    if conversa and conversa.status == "pending" and conversa.requested_by_id != user.id:
+        return jsonify(error="Tens de aceitar o pedido antes de responder."), 403
+    # Respeitar privacidade de contas e estado de suspensão.
+    if getattr(user, "banido", False) or getattr(user, "bloqueado", False):
+        return jsonify(error="A tua conta não pode enviar mensagens."), 403
+    nome = uuid.uuid4().hex + permitidos[mime]
+    pasta = os.path.join(app.config.get("UPLOAD_FOLDER", UPLOAD_FOLDER), "messages")
+    os.makedirs(pasta, exist_ok=True)
+    caminho = os.path.join(pasta, nome)
+    try:
+        ficheiro.save(caminho)
+        decisao_anexo = _aeron_moderar_anexo(user, caminho, tipo, mime, "anexo de mensagem privada")
+        if decisao_anexo and not decisao_anexo.get("allowed", True):
+            try: os.remove(caminho)
+            except OSError: pass
+            return jsonify(status="blocked", error=decisao_anexo.get("message", "O anexo viola as regras da comunidade."), moderation=decisao_anexo), 422
+        relativo = "messages/" + nome
+        msg = Message(id=str(uuid.uuid4()), from_user_id=user.id, to_user_id=to_user_id,
+                      texto="", lida=False, tipo=tipo, media_url=relativo,
+                      view_once=view_once, delivered_at=None)
+        if conversa is None:
+            conversa = MessageConversation(user1_id=menor, user2_id=maior,
+                requested_by_id=user.id, status="pending")
+            db.session.add(conversa)
+        db.session.add(msg)
+        db.session.commit()
+        return jsonify(status="ok", message_id=msg.id), 201
+    except Exception:
+        db.session.rollback()
+        try:
+            if os.path.exists(caminho): os.remove(caminho)
+        except OSError: pass
+        app.logger.exception("Erro ao guardar anexo de mensagem")
+        return jsonify(error="Não foi possível guardar o anexo."), 500
+
+@app.route("/messages/media/<string:message_id>", methods=["GET"])
+def aeron_serve_message_media(message_id):
+    user = mobile_user_atual()
+    if not user: return jsonify(error="Inicia sessão."), 401
+    msg = db.session.get(Message, message_id)
+    if not msg or user.id not in (msg.from_user_id, msg.to_user_id):
+        return jsonify(error="Anexo não encontrado."), 404
+    if existe_bloqueio(msg.from_user_id, msg.to_user_id):
+        return jsonify(error="Anexo indisponível devido a um bloqueio."), 403
+    if MessageHidden.query.filter_by(message_id=msg.id, user_id=user.id).first():
+        return jsonify(error="Anexo indisponível."), 404
+    if MessageDeletedForEveryone.query.filter_by(message_id=msg.id).first():
+        return jsonify(error="Anexo apagado."), 404
+    if msg.view_once and user.id == msg.from_user_id:
+        return jsonify(error="O conteúdo de visualização única só pode ser aberto pelo destinatário."), 403
+    if msg.view_once and msg.opened_at:
+        return jsonify(error="Este conteúdo já foi aberto."), 410
+    caminho_relativo = msg.media_url or ""
+    if not caminho_relativo.startswith("messages/"):
+        return jsonify(error="Anexo inválido."), 404
+    pasta = os.path.join(app.config.get("UPLOAD_FOLDER", UPLOAD_FOLDER), "messages")
+    nome = os.path.basename(caminho_relativo)
+    if msg.view_once:
+        msg.opened_at = datetime.utcnow()
+        db.session.commit()
+    return send_from_directory(pasta, nome, as_attachment=False, conditional=True, max_age=0)
+
+@app.route("/messages/<string:message_id>/open-once", methods=["POST"])
+def aeron_open_once_message(message_id):
+    user = mobile_user_atual()
+    if not user: return jsonify(error="Inicia sessão."), 401
+    msg = db.session.get(Message, message_id)
+    if not msg or user.id != msg.to_user_id or not msg.view_once:
+        return jsonify(error="Conteúdo indisponível."), 404
+    if msg.opened_at: return jsonify(error="Este conteúdo já foi aberto."), 410
+    if MessageDeletedForEveryone.query.filter_by(message_id=msg.id).first():
+        return jsonify(error="Conteúdo apagado."), 404
+    return jsonify(status="ok", url="/messages/media/" + msg.id), 200
+
+@app.route("/messages/conversation/<int:other_id>/delete-for-me", methods=["POST"])
+def aeron_delete_conversation_for_me(other_id):
+    user = mobile_user_atual()
+    if not user: return jsonify(error="Inicia sessão."), 401
+    if user.id == other_id: return jsonify(error="Conversa inválida."), 400
+    ids = [m.id for m in Message.query.filter(db.or_(
+        db.and_(Message.from_user_id == user.id, Message.to_user_id == other_id),
+        db.and_(Message.from_user_id == other_id, Message.to_user_id == user.id))).all()]
+    try:
+        existentes = {x.message_id for x in MessageHidden.query.filter(
+            MessageHidden.user_id == user.id, MessageHidden.message_id.in_(ids)).all()} if ids else set()
+        for mid in ids:
+            if mid not in existentes: db.session.add(MessageHidden(message_id=mid, user_id=user.id))
+        db.session.commit()
+        return jsonify(status="ok"), 200
+    except Exception:
+        db.session.rollback(); app.logger.exception("Erro ao ocultar conversa")
+        return jsonify(error="Não foi possível apagar a conversa."), 500
+
+# ============================================================
+# MIGRAÇÃO ADITIVA: acrescenta apenas colunas novas, sem apagar dados.
+# ============================================================
+def _aeron_migrate_message_columns():
+    additions = {
+        "messages": {
+            "delivered_at": "TIMESTAMP NULL", "read_at": "TIMESTAMP NULL",
+            "tipo": "VARCHAR(20) NOT NULL DEFAULT 'text'", "media_url": "VARCHAR(500) NULL",
+            "view_once": "BOOLEAN NOT NULL DEFAULT FALSE", "opened_at": "TIMESTAMP NULL"
+        },
+        "likes": {"emoji": "VARCHAR(16) NOT NULL DEFAULT '👍'"},
+        "message_reports": {"context": "TEXT NULL"}
+    }
+    inspector = inspect(db.engine)
+    tabelas = set(inspector.get_table_names())
+    with db.engine.begin() as conn:
+        for tabela, colunas in additions.items():
+            if tabela not in tabelas: continue
+            existentes = {c["name"] for c in inspect(db.engine).get_columns(tabela)}
+            for coluna, definicao in colunas.items():
+                if coluna not in existentes:
+                    conn.execute(text(f'ALTER TABLE "{tabela}" ADD COLUMN "{coluna}" {definicao}'))
+
+# Executar migração aditiva depois de a função estar definida (também em WSGI/Render).
+try:
+    with app.app_context():
+        db.create_all()
+        _aeron_migrate_message_columns()
+except Exception:
+    app.logger.exception("Falha na migração aditiva do sistema de mensagens AERON.")
+
 if __name__ == "__main__":
     with app.app_context():
         db.create_all()
+        _aeron_migrate_message_columns()
 
     port = int(os.environ.get("PORT", 10000))
     app.run(host="0.0.0.0", port=port)
