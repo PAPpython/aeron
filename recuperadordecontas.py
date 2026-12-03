@@ -21145,7 +21145,7 @@ def aeron_mobile_home():
             function menuConversaPessoa(pessoa) {
                 if (!pessoa || !pessoa.id) return;
                 conversaAtual = pessoa;
-                const escolha = prompt("Opções da conversa\n1 · 🚩 Denunciar\n2 · ⛔ Bloquear\n3 · 🗑️ Apagar conversa\nEscolhe 1, 2 ou 3:");
+                const escolha = prompt("Opções da conversa\\n1 · 🚩 Denunciar\\n2 · ⛔ Bloquear\\n3 · 🗑️ Apagar conversa\\nEscolhe 1, 2 ou 3:");
                 if (escolha === "1" || escolha === "2" || escolha === "3") menuConversaAeron(escolha);
             }
 
@@ -21160,7 +21160,7 @@ def aeron_mobile_home():
 
             async function menuConversaAeron(escolhaForcada) {
                 if (!conversaAtual) return;
-                const escolha = prompt("Opções da conversa:\\n1 — Denunciar utilizador\\n2 — Bloquear utilizador\\n3 — Apagar conversa\\nEscreve 1, 2 ou 3:");
+                const escolha = escolhaForcada || prompt("Opções da conversa:\\n1 — Denunciar utilizador\\n2 — Bloquear utilizador\\n3 — Apagar conversa\\nEscreve 1, 2 ou 3:");
                 if (escolha === "1") {
                     const motivo = prompt("Indica o motivo da denúncia (obrigatório):");
                     if (!motivo || motivo.trim().length < 5) { alert("O motivo é obrigatório (mínimo 5 caracteres)."); return; }
