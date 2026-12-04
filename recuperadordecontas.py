@@ -5214,6 +5214,11 @@ def enviar_mensagem():
     if int(utilizador_autenticado.id) != from_user:
         return jsonify(error="Não podes enviar mensagens em nome de outro utilizador."), 403
 
+    # Mensagens privadas entre membros desativadas; o bot oficial mantém o envio automatizado.
+    if str(getattr(utilizador_autenticado, "role", "")).lower() != "bot":
+        return jsonify(status="error", code="PRIVATE_MESSAGES_DISABLED",
+                       error="O envio de mensagens privadas entre utilizadores está temporariamente desativado."), 403
+
     texto = (data.get("texto") or "").strip()
     reply_to_id = data.get("reply_to_id")
     mensagem_original = None
@@ -16902,6 +16907,46 @@ def mobile_remember():
     ), 200
 
 
+
+@app.route("/session/confirm", methods=["GET", "POST"])
+def aeron_session_confirm():
+    """Confirma a permanência da sessão tanto no PC como no telemóvel."""
+    user = mobile_user_atual()
+    if not user:
+        session.clear()
+        if request.method == "POST":
+            return jsonify(status="error", msg="A sessão expirou. Inicia sessão novamente."), 401
+        return redirect("/desktop")
+
+    destino = request.args.get("next") or request.form.get("next") or "/mobile/home"
+    if not isinstance(destino, str) or not destino.startswith(("/mobile/", "/desktop/")) or destino.startswith("//"):
+        destino = "/mobile/home"
+
+    if request.method == "POST":
+        data = request.get_json(silent=True) or request.form
+        valor = data.get("remember", False)
+        manter = valor is True or str(valor).strip().lower() in ("true", "1", "yes", "on", "sim")
+        session.permanent = manter
+        token = session.get("session_token")
+        try:
+            if token:
+                sessao_db = UserSession.query.filter_by(session_token=token, user_id=user.id, active=True).first()
+                if sessao_db:
+                    sessao_db.remember_me = manter
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+            app.logger.exception("Erro ao guardar a preferência de sessão.")
+            return jsonify(status="error", msg="Não foi possível guardar a preferência. Tenta novamente."), 500
+        return jsonify(status="ok", remember_me=manter, redirect=destino), 200
+
+    html = '<!doctype html>\n<html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">\n<meta name="theme-color" content="#080d18"><title>AERON - Manter sessão</title>\n<style>\n*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:22px;background:radial-gradient(circle at top,#172b46,#080d18 65%);color:#eef3fb;font-family:Arial,sans-serif}\n.panel{width:min(520px,100%);padding:clamp(24px,5vw,38px);border:1px solid #46536b;border-radius:22px;background:#101b2c;box-shadow:0 24px 80px #0008;text-align:center}\n.logo{width:78px;height:78px;object-fit:contain;margin-bottom:12px}.brand{color:#e4c66e;font-weight:900;letter-spacing:5px;font-size:20px}\nh1{font-size:clamp(22px,4vw,29px);margin:18px 0 12px}.desc{color:#b8c5d8;line-height:1.65;font-size:15px;margin:0 0 25px}\n.actions{display:flex;gap:12px}.actions button{flex:1;min-height:48px;border:0;border-radius:12px;font-weight:800;font-size:15px;cursor:pointer}\n.yes{background:#d9bd68;color:#101827}.no{background:#26364d;color:#eef3fb;border:1px solid #52647e!important}\nbutton:disabled{opacity:.55;cursor:wait}.error{min-height:20px;color:#ff9999;font-size:13px;margin-top:14px}\n@media(max-width:420px){.actions{flex-direction:column}.panel{border-radius:18px}}\n</style></head><body><main class="panel">\n<img class="logo" src="/static/LOGO/AERON.png" alt="AERON"><div class="brand">AERON</div>\n<h1>Manter sessão iniciada?</h1>\n<p class="desc">Queres manter a sessão iniciada neste dispositivo? Se escolheres Não, terás de iniciar sessão novamente quando a sessão terminar.</p>\n<div class="actions"><button class="yes" id="yes" type="button">Sim, manter sessão</button><button class="no" id="no" type="button">Não</button></div>\n<div class="error" id="error" role="alert"></div></main>\n<script>\nconst next=__NEXT__;\nasync function choose(remember){\n const buttons=[document.getElementById(\'yes\'),document.getElementById(\'no\')];\n buttons.forEach(b=>b.disabled=true);\n document.getElementById(\'error\').textContent=\'\';\n try{\n  const r=await fetch(\'/session/confirm?next=\'+encodeURIComponent(next),{method:\'POST\',credentials:\'same-origin\',headers:{\'Content-Type\':\'application/json\'},body:JSON.stringify({remember})});\n  const d=await r.json();\n  if(!r.ok)throw new Error(d.msg||\'Não foi possível guardar a preferência.\');\n  window.location.replace(d.redirect||next);\n }catch(e){document.getElementById(\'error\').textContent=e.message;buttons.forEach(b=>b.disabled=false)}\n}\ndocument.getElementById(\'yes\').addEventListener(\'click\',()=>choose(true));\ndocument.getElementById(\'no\').addEventListener(\'click\',()=>choose(false));\n</script></body></html>'
+    html = html.replace("__NEXT__", json.dumps(destino))
+    response = app.make_response(html)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 # =====================================================
 # LOGIN MOBILE
 # =====================================================
@@ -17315,26 +17360,8 @@ def aeron_mobile():
                     } catch (storageError) { console.warn("Não foi possível guardar a lista local de contas.", storageError); }
                     document.getElementById("password").value = "";
 
-                    const guardar = confirm(
-                        "Queres manter a sessão iniciada neste dispositivo? Se escolheres Não, terás de iniciar sessão novamente quando a sessão terminar."
-                    );
-
-                    if (guardar) {
-
-                        const rememberResponse = await fetch(
-                            "/mobile/remember",
-                            {
-                                method: "POST",
-                                credentials: "same-origin"
-                            }
-                        );
-
-                        if (!rememberResponse.ok) {
-                            console.warn("Não foi possível guardar a sessão.");
-                        }
-                    }
-
-                    window.location.replace(desktopMode ? "/desktop/home" : "/mobile/home");
+                    const destino = desktopMode ? "/desktop/home" : "/mobile/home";
+                    window.location.replace("/session/confirm?next=" + encodeURIComponent(destino));
 
                 } catch (error) {
 
@@ -19915,24 +19942,9 @@ def aeron_mobile_home():
                         </div>
                     </div>
                     <div id="chat-history" style="max-height:52vh;min-height:180px;overflow-y:auto;margin:15px 0;overscroll-behavior:contain"></div>
-                    <form id="chat-form" class="aeron-chat-composer" style="display:flex;gap:9px;align-items:center;flex-wrap:nowrap">
-                        <div class="aeron-clip-wrap">
-                            <button id="chat-clip-button" class="aeron-clip-button" type="button" aria-label="Anexar ficheiro" title="Anexar ficheiro" onclick="alternarMenuAnexos()">📎</button>
-                            <div id="chat-attach-menu" class="aeron-attach-menu" hidden>
-                                <label>📷 <span>Fotografia</span><input id="chat-image-file" type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden onchange="enviarAnexoMensagem(this,'image',false)"></label>
-                                <label>🎬 <span>Vídeo</span><input id="chat-video-file" type="file" accept="video/mp4,video/webm,video/quicktime" hidden onchange="enviarAnexoMensagem(this,'video',false)"></label>
-                                <label>📄 <span>Documento</span><input id="chat-document-file" type="file" accept=".pdf,.doc,.docx,.txt,.odt,.rtf" hidden onchange="enviarAnexoMensagem(this,'document',false)"></label>
-                                <label>🎵 <span>Áudio</span><input id="chat-audio-file" type="file" accept="audio/*" hidden onchange="enviarAnexoMensagem(this,'audio',false)"></label>
-                                <label>1️⃣ <span>Foto de visualização única</span><input id="chat-once-file" type="file" accept="image/jpeg,image/png,image/webp" hidden onchange="enviarAnexoMensagem(this,'image',true)"></label>
-                                <button type="button" onclick="gravarAudioAeron()">🎙️ Gravar áudio</button>
-                            </div>
-                        </div>
-                        <button id="chat-mic-button" class="aeron-send-button" type="button" aria-label="Gravar mensagem de voz" title="Gravar áudio" onclick="gravarAudioAeron()">🎙️</button>
-                        <input id="chat-input" maxlength="4000" placeholder="Mensagem..." style="flex:1;min-width:0;padding:13px 15px;border-radius:24px;background:#080d18;color:white;border:1px solid #334155" required>
-                        <div id="chat-recording-panel" class="aeron-recording-panel" hidden><button type="button" class="aeron-record-cancel" onclick="cancelarGravacaoAeron()" aria-label="Cancelar gravação" title="Cancelar">✕</button><span class="aeron-record-dot"></span><strong id="chat-recording-time">0:00</strong><div class="aeron-wave" aria-label="A gravar áudio"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><button type="button" class="aeron-record-send" onclick="enviarGravacaoAeron()" aria-label="Enviar gravação" title="Enviar">➤</button></div>
-                        <button id="chat-send-text" class="aeron-send-button" type="submit" aria-label="Enviar mensagem">➤</button>
-                    </form>
-                    <p style="color:#94a3b8;font-size:11px;margin:8px 0 0">As capturas de ecrã não podem ser impedidas de forma absoluta pelo site.</p>
+                    <div class="aeron-chat-composer" style="padding:14px 16px;border:1px solid #334155;border-radius:16px;background:#101b2c;color:#b8c5d8;line-height:1.6;text-align:center">
+                        ✉️ O envio de mensagens privadas entre utilizadores está temporariamente desativado.
+                    </div>
                 </div>
             </section>
 
@@ -21884,7 +21896,8 @@ def aeron_mobile_home():
             function cancelarGravacaoAeron(limite=false){aeronRecordingCancelled=true;const rec=window.aeronVoiceRecorder;if(rec&&rec.state==="recording")rec.stop();aeronRecordingChunks=[];restaurarComposerAeron();window.aeronVoiceRecorder=null;if(limite)alert("A gravação atingiu o limite de 60 segundos e foi cancelada.");}
             async function enviarGravacaoAeron(){const rec=window.aeronVoiceRecorder;if(!rec||rec.state!=="recording")return;rec.onstop=async()=>{if(aeronRecordingStream)aeronRecordingStream.getTracks().forEach(t=>t.stop());aeronRecordingStream=null;pararMedidorAeron();if(aeronRecordingTimer)clearInterval(aeronRecordingTimer);aeronRecordingTimer=null;const chunks=aeronRecordingChunks.slice();aeronRecordingChunks=[];restaurarComposerAeron();if(aeronRecordingCancelled||!chunks.length)return;const blob=new Blob(chunks,{type:rec.mimeType||"audio/webm"}),file=new File([blob],"aeron-voice.webm",{type:blob.type}),fd=new FormData();fd.append("file",file);fd.append("to_user_id",conversaAtual.id);fd.append("tipo","audio");fd.append("view_once","0");try{const r=await fetch("/messages/upload",{method:"POST",credentials:"same-origin",body:fd});const d=await r.json();if(!r.ok)throw new Error(d.error||"Falha no envio.");await carregarHistoricoConversa();}catch(e){alert(e.message||"Erro no envio do áudio.");}window.aeronVoiceRecorder=null;};rec.stop();}
 
-            document.getElementById("chat-form").addEventListener("submit", async function(e) {
+            const aeronChatForm = document.getElementById("chat-form");
+            if (aeronChatForm) aeronChatForm.addEventListener("submit", async function(e) {
                 e.preventDefault();
                 if (!conversaAtual || !conversaAtual.id || !(await garantirUtilizadorAtual())) {
                     alert("Não foi possível identificar a conversa ou a tua sessão.");
@@ -27115,7 +27128,7 @@ def _aeron_bot_user_id():
                 nome="AERON BOT",
                 bio="Conta oficial automatizada da comunidade AERON. Boas-vindas, aniversários e comunicados oficiais. 🚘",
                 avatar=AERON_BOT_AVATAR,
-                banner="bannerdefault",
+                banner=AERON_BOT_AVATAR,
                 avatares_comprados=json.dumps([]),
                 banners_comprados=json.dumps([]),
                 role="bot",
@@ -27137,17 +27150,38 @@ def _aeron_bot_user_id():
             bot_user.nome = "AERON BOT"
             bot_user.role = "bot"
             bot_user.avatar = AERON_BOT_AVATAR
+            bot_user.banner = AERON_BOT_AVATAR
             bot_user.bio = "Conta oficial automatizada da comunidade AERON. Boas-vindas, aniversários e comunicados oficiais. 🚘"
             bot_user.ativo = True
             bot_user.apagado = False
             bot_user.banido = False
             bot_user.bloqueado = False
-            db.session.flush()
+            conta_principal = db.session.get(User, 1)
+        if conta_principal:
+            conta_principal.banner = AERON_BOT_AVATAR
+        db.session.flush()
         return int(bot_user.id)
     except Exception:
         db.session.rollback()
         app.logger.exception("Não foi possível obter/criar a conta oficial AERON BOT.")
         return None
+
+_aeron_branding_bootstrap_done = False
+
+@app.before_request
+def _aeron_bootstrap_official_banners():
+    global _aeron_branding_bootstrap_done
+    if _aeron_branding_bootstrap_done:
+        return None
+    try:
+        _aeron_bot_user_id()
+        db.session.commit()
+        _aeron_branding_bootstrap_done = True
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Não foi possível atualizar os banners oficiais AERON.")
+    return None
+
 
 def _aeron_send_bot_dm(recipient_id, text_value, kind="text", bot_type="welcome"):
     try:
@@ -28247,6 +28281,9 @@ def aeron_upload_message():
     user = mobile_user_atual()
     if not user:
         return jsonify(error="Inicia sessão."), 401
+    if str(getattr(user, "role", "")).lower() != "bot":
+        return jsonify(status="error", code="PRIVATE_MESSAGES_DISABLED",
+                       error="O envio de mensagens e anexos privados entre utilizadores está desativado."), 403
     try:
         to_user_id = int(request.form.get("to_user_id"))
     except (TypeError, ValueError):
@@ -28857,7 +28894,7 @@ def aeron_inject_global_notice_and_update(response):
             html = response.get_data(as_text=True)
             if "</body>" in html and "aeron-global-update-check" not in html:
                 current = str(os.environ.get("AERON_APP_VERSION", "1.0.0"))
-                script = r'''<style>#aeron-update-modal{position:fixed;inset:0;z-index:999999;background:#030712d9;display:none;place-items:center;padding:20px}#aeron-update-modal>div{max-width:520px;width:100%;background:#101d30;border:1px solid #c9a84f;border-radius:18px;padding:24px;color:#eef4ff;font:15px Arial}#aeron-update-modal button{padding:12px 16px;border:0;border-radius:9px;background:#e4c46a;font-weight:bold;cursor:pointer}</style><div id="aeron-update-modal"><div><h2>🚀 Nova atualização AERON</h2><p id="aeron-update-version"></p><pre id="aeron-update-changes" style="white-space:pre-wrap;color:#b9c8dc"></pre><button id="aeron-update-now">Atualizar e reiniciar</button><button id="aeron-update-later" style="background:#2b405e;color:white;margin-left:8px">Mais tarde</button></div></div><script id="aeron-global-update-check">(function(){const version=localStorage.getItem('aeron_client_version')||__AERON_VERSION__;fetch('/api/aeron/onboarding/status',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).then(d=>{if(d&&d.required&&location.pathname!='/onboarding/referral')location.replace('/onboarding/referral')}).catch(()=>{});fetch('/mobile/me',{credentials:'same-origin'}).then(r=>{if(!r.ok||document.getElementById('aeron-quick-menu'))return;if(!['/desktop/home','/mobile/home'].includes(location.pathname))return;const originalMenu=document.querySelector('.menu-button');if(originalMenu)originalMenu.style.display='none';const wrap=document.createElement('div');wrap.id='aeron-quick-menu';wrap.style.cssText='position:fixed;top:14px;right:14px;z-index:99990;display:flex;flex-direction:row-reverse;align-items:center;gap:7px;font:14px Arial';const b=document.createElement('button');b.textContent='⋯';b.title='Mais opções';b.style.cssText='width:42px;height:42px;box-sizing:border-box;border-radius:12px;border:1px solid #b99a4e;background:#101d30;color:#e7c96d;font-size:27px;line-height:1;cursor:pointer;display:grid;place-items:center';const hamburger=document.createElement('button');hamburger.type='button';hamburger.title='Abrir navegação';hamburger.setAttribute('aria-label','Abrir navegação');hamburger.innerHTML='<span style="display:grid;gap:5px;width:19px"><i style="height:2px;background:#e7c96d;border-radius:2px"></i><i style="height:2px;background:#e7c96d;border-radius:2px"></i><i style="height:2px;background:#e7c96d;border-radius:2px"></i></span>';hamburger.style.cssText='width:42px;height:42px;box-sizing:border-box;border-radius:12px;border:1px solid #b99a4e;background:#101d30;color:#e7c96d;cursor:pointer;display:grid;place-items:center;padding:0';const m=document.createElement('div');m.style.cssText='display:none;position:absolute;right:0;top:49px;min-width:190px;background:#101d30;border:1px solid #405776;border-radius:12px;padding:8px;box-shadow:0 12px 30px #0008';[['Partilhar site AERON','/share-aeron'],['Salas de voz','/voice-rooms'],['Convites de grupos','/group-invites']].forEach(x=>{const a=document.createElement('a');a.href=x[1];a.textContent=x[0];a.style.cssText='display:block;padding:10px;color:#eef4ff;text-decoration:none;border-radius:8px';m.append(a)});b.onclick=()=>m.style.display=m.style.display==='block'?'none':'block';hamburger.onclick=()=>{if(typeof window.toggleMenu==='function'){window.toggleMenu();return}const menu=document.getElementById('menu')||document.querySelector('details.menu');if(menu){if(menu.tagName==='DETAILS')menu.open=!menu.open;else menu.style.display=menu.style.display==='block'?'none':'block'}};wrap.append(b, hamburger, m);document.body.append(wrap)}).catch(()=>{});async function check(){try{const u=await fetch('/api/aeron/update-check?platform=desktop&current='+encodeURIComponent(version),{credentials:'same-origin'});if(u.ok){const d=await u.json();if(d.has_update){document.getElementById('aeron-update-version').textContent='Versão '+d.version+' disponível.';document.getElementById('aeron-update-changes').textContent=d.changes||'Melhorias e correções.';document.getElementById('aeron-update-modal').style.display='grid';document.getElementById('aeron-update-now').onclick=()=>{localStorage.setItem('aeron_client_version',d.version);location.reload()};document.getElementById('aeron-update-later').onclick=()=>document.getElementById('aeron-update-modal').style.display='none'}}}catch(e){}}check();setInterval(check,120000)})();</script>'''.replace('__AERON_VERSION__', json.dumps(current))
+                script = r'''<style>#aeron-update-modal{position:fixed;inset:0;z-index:999999;background:#030712d9;display:none;place-items:center;padding:20px}#aeron-update-modal>div{max-width:520px;width:100%;background:#101d30;border:1px solid #c9a84f;border-radius:18px;padding:24px;color:#eef4ff;font:15px Arial}#aeron-update-modal button{padding:12px 16px;border:0;border-radius:9px;background:#e4c46a;font-weight:bold;cursor:pointer}</style><div id="aeron-update-modal"><div><h2>🚀 Nova atualização AERON</h2><p id="aeron-update-version"></p><pre id="aeron-update-changes" style="white-space:pre-wrap;color:#b9c8dc"></pre><button id="aeron-update-now">Atualizar e reiniciar</button><button id="aeron-update-later" style="background:#2b405e;color:white;margin-left:8px">Mais tarde</button></div></div><script id="aeron-global-update-check">(function(){const version=localStorage.getItem('aeron_client_version')||__AERON_VERSION__;fetch('/api/aeron/onboarding/status',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).then(d=>{if(d&&d.required&&location.pathname!='/onboarding/referral')location.replace('/onboarding/referral')}).catch(()=>{});if(['/desktop/home','/mobile/home'].includes(location.pathname))fetch('/mobile/me',{credentials:'same-origin'}).then(r=>{if(!r.ok||document.getElementById('aeron-quick-menu'))return;const originalMenu=document.querySelector('.menu-button');if(originalMenu)originalMenu.style.display='none';const wrap=document.createElement('div');wrap.id='aeron-quick-menu';wrap.style.cssText='position:fixed;top:14px;right:14px;z-index:99990;display:flex;flex-direction:row-reverse;align-items:center;gap:7px;font:14px Arial';const b=document.createElement('button');b.textContent='⋯';b.title='Mais opções';b.style.cssText='width:42px;height:42px;box-sizing:border-box;border-radius:12px;border:1px solid #b99a4e;background:#101d30;color:#e7c96d;font-size:27px;line-height:1;cursor:pointer;display:grid;place-items:center';const hamburger=document.createElement('button');hamburger.type='button';hamburger.title='Abrir navegação';hamburger.setAttribute('aria-label','Abrir navegação');hamburger.innerHTML='<span style="display:grid;gap:5px;width:19px"><i style="height:2px;background:#e7c96d;border-radius:2px"></i><i style="height:2px;background:#e7c96d;border-radius:2px"></i><i style="height:2px;background:#e7c96d;border-radius:2px"></i></span>';hamburger.style.cssText='width:42px;height:42px;box-sizing:border-box;border-radius:12px;border:1px solid #b99a4e;background:#101d30;color:#e7c96d;cursor:pointer;display:grid;place-items:center;padding:0';const m=document.createElement('div');m.style.cssText='display:none;position:absolute;right:0;top:49px;min-width:190px;background:#101d30;border:1px solid #405776;border-radius:12px;padding:8px;box-shadow:0 12px 30px #0008';[['Partilhar site AERON','/share-aeron'],['Salas de voz','/voice-rooms'],['Convites de grupos','/group-invites']].forEach(x=>{const a=document.createElement('a');a.href=x[1];a.textContent=x[0];a.style.cssText='display:block;padding:10px;color:#eef4ff;text-decoration:none;border-radius:8px';m.append(a)});b.onclick=()=>m.style.display=m.style.display==='block'?'none':'block';hamburger.onclick=()=>{if(typeof window.toggleMenu==='function'){window.toggleMenu();return}const menu=document.getElementById('menu')||document.querySelector('details.menu');if(menu){if(menu.tagName==='DETAILS')menu.open=!menu.open;else menu.style.display=menu.style.display==='block'?'none':'block'}};wrap.append(b, hamburger, m);document.body.append(wrap)}).catch(()=>{});async function check(){try{const u=await fetch('/api/aeron/update-check?platform=desktop&current='+encodeURIComponent(version),{credentials:'same-origin'});if(u.ok){const d=await u.json();if(d.has_update){document.getElementById('aeron-update-version').textContent='Versão '+d.version+' disponível.';document.getElementById('aeron-update-changes').textContent=d.changes||'Melhorias e correções.';document.getElementById('aeron-update-modal').style.display='grid';document.getElementById('aeron-update-now').onclick=()=>{localStorage.setItem('aeron_client_version',d.version);location.reload()};document.getElementById('aeron-update-later').onclick=()=>document.getElementById('aeron-update-modal').style.display='none'}}}catch(e){}}check();setInterval(check,120000)})();</script>'''.replace('__AERON_VERSION__', json.dumps(current))
                 html = html.replace("</body>", script + "</body>")
                 response.set_data(html)
                 response.headers["Content-Length"] = str(len(response.get_data()))
