@@ -8337,7 +8337,7 @@ Estatísticas Admin</button></div>
 <div class="card"><button onclick="location.href='/admin/aeron/referrals'">📝
 Respostas de formulário</button></div>
 <div class="card"><button onclick="location.href='/admin/aeron/candidaturas'">📝 Respostas formulário verificado / criador de conteúdo</button></div>
-<div class="card"><button onclick="location.href='/admin/bots'">🤖 Gestão AERON BOT · Boas-vindas, aniversários e avisos</button></div>
+<div class="card"><button onclick="location.href='/admin/avisos-comunidade'">📢 Enviar aviso à comunidade</button></div>
 
 </div><div id="notice" class="notice" role="status"></div></main>
 <script>
@@ -23017,13 +23017,6 @@ def aeron_mobile_home():
 
     if _aeron_is_admin(user):
         pagina_home = pagina_home.replace(
-            """<button id="aeron-support-menu" onclick="abrirLink('/suporte/new')">🎧 Suporte</button>""",
-            """<button type="button" onclick="abrirLink('/admin/bots')">🤖 Editar bots AERON</button><button id="aeron-support-menu" onclick="abrirLink('/suporte/new')">🎧 Suporte</button>""",
-            1
-        )
-
-    if _aeron_is_admin(user):
-        pagina_home = pagina_home.replace(
             "<button id=\"aeron-support-menu\" onclick=\"abrirLink('/suporte/new')\">🎧 Suporte</button>",
             '<button id="aeron-support-menu" type="button" disabled title="Administradores não podem abrir tickets" style="opacity:.42;cursor:not-allowed;color:#94a3b8">🔒 — 🎧 Suporte (indisponível para administradores)</button>',
             1
@@ -27165,6 +27158,23 @@ def _aeron_bot_template(bot_type, default_text, **values):
     if config and not config.enabled:
         return None
     template = (config.message_template or "").strip() if config else ""
+    # Atualiza automaticamente apenas os textos antigos que vinham por defeito;
+    # mensagens personalizadas guardadas pela administração são preservadas.
+    legacy_defaults = {
+        "welcome": "👋 Olá, @{username}! Bem-vindo(a) à AERON!\n\nÉ um prazer receber-te na nossa comunidade! Aqui, a paixão pelos automóveis transforma-se em partilha, amizade, conhecimento e grandes experiências.\n\n🚘 Explora o feed e descobre as novidades da comunidade.\n🔧 Partilha os teus automóveis, projetos, modificações, dúvidas e experiências.\n🏁 Encontra pessoas com os mesmos interesses e participa nos grupos e eventos.\n💬 Não tenhas receio de participar: esta comunidade também é tua!\n\nRespeita os outros membros e ajuda-nos a manter um ambiente positivo, divertido e acolhedor.\n\nPrepara-te para acelerar connosco! Obrigado por fazeres parte desta viagem.\n\nAERON — MASTERING PERFORMANCE 🚘\n🤖 Conta oficial AERON BOT",
+        "birthday": "🎂 Hoje é o teu dia, @{username}!\n\nToda a equipa AERON te deseja um aniversário fantástico, cheio de alegria, boas surpresas, saúde e novas conquistas!\n\nQue nunca te faltem motivos para sorrir, sonhos para alcançar e, claro, muitos quilómetros de boas aventuras! 🚘🏁\n\nAproveita o teu dia ao máximo. Hoje a estrada é tua!\n\n🎉 Muitos parabéns!\n\nAERON — MASTERING PERFORMANCE",
+        "announcement": "📢 COMUNICADO OFICIAL AERON\n\n{title}\n\n{message}\n\nObrigado por continuares a fazer parte desta comunidade.\n\nAERON — MASTERING PERFORMANCE",
+    }
+    selected_defaults = {
+        "welcome": "👋 Olá, @{username}! Bem-vindo(a) à AERON!\n\nEstamos muito felizes por te receber nesta comunidade criada para todos os apaixonados pelo mundo automóvel. 🏎️\n\nAqui podes partilhar os teus projetos, mostrar a tua máquina, conhecer pessoas com os mesmos interesses, participar em grupos, descobrir novidades e fazer parte de uma comunidade que vive a paixão pelos automóveis.\n\nAlgumas sugestões para começares:\n- Completa o teu perfil.\n- Faz a tua primeira publicação.\n- Descobre outros membros.\n- Entra nos grupos da comunidade.\n- Partilha a tua paixão!\n\nSe precisares de ajuda, estamos aqui para ti.\n\nObrigado por fazeres parte desta viagem!\n\nAERON — MASTERING PERFORMANCE 🏁",
+        "birthday": "🥳 MOTOR LIGADO, @{username}! Hoje é dia de festa!\n\nA tua comunidade AERON deseja-te um fantástico aniversário! 🎂\n\nQue nunca te faltem:\n🏆 Conquistas para celebrar.\n❤️ Pessoas especiais para acompanhar.\n🔥 Paixão para continuar a sonhar.\n🚘 Estradas para descobrir.\n✨ Motivos para sorrir todos os dias.\n\nObrigado por fazeres parte da família AERON.\n\nEsperamos que tenhas um dia extraordinário e um novo ano cheio de coisas boas!\n\nAERON — MASTERING PERFORMANCE 🏁",
+        "announcement": "🛡️ INFORMAÇÃO DA EQUIPA AERON\n\nCaro(a) membro,\n\nA administração da AERON pretende informar todos os membros sobre o seguinte assunto:\n\nAssunto: {title}\n\n{message}\n\nEsta comunicação é dirigida à comunidade para garantir que todos os utilizadores têm acesso à mesma informação.\n\nAgradecemos a tua compreensão e participação.\n\nCom os melhores cumprimentos,\n\nAdministração AERON\nAERON — MASTERING PERFORMANCE",
+    }
+    if template and template == legacy_defaults.get(bot_type):
+        template = selected_defaults[bot_type]
+        if config is not None:
+            config.message_template = template
+            db.session.commit()
     if not template:
         template = default_text
     safe_values = {k: str(v or "") for k, v in values.items()}
@@ -27219,6 +27229,81 @@ def _aeron_apply_birthday_post_reward(user):
         app.logger.exception("Não foi possível atribuir o bónus de aniversário ao utilizador %s", user.id)
         return False
 
+@app.route("/admin/avisos-comunidade", methods=["GET"])
+def aeron_admin_avisos_page():
+    admin = mobile_user_atual()
+    if not admin:
+        return redirect("/desktop")
+    if not _aeron_is_admin(admin):
+        return "Esta área só pode ser utilizada pela administração AERON.", 403
+    return render_template_string(r"""<!doctype html>
+<html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AERON · Avisos à comunidade</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#080d18;color:#eef4ff;font:15px Arial;padding:22px}
+.wrap{max-width:820px;margin:auto}.card{background:#101d30;border:1px solid #354d6c;border-radius:16px;padding:22px;margin:16px 0}
+.muted{color:#a9bad1}h1,h2{color:#e7c96d}label{display:block;color:#dbe5f3;font-weight:700;margin:12px 0}
+input,textarea{box-sizing:border-box;width:100%;padding:12px;margin-top:7px;border-radius:9px;border:1px solid #405776;background:#081322;color:white;font:inherit}
+textarea{resize:vertical;min-height:150px}.btn{padding:12px 16px;border:0;border-radius:9px;background:#d7b85f;color:#101827;font-weight:800;cursor:pointer}
+.btn.secondary{background:#263d5b;color:white}.actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
+#status{min-height:24px;white-space:pre-wrap}.warning{border-left:3px solid #d7b85f;padding:10px 12px;background:#172337;border-radius:7px}
+</style></head><body><main class="wrap">
+<a href="/admin/dashboard" style="color:#e7c96d">← Voltar ao painel de administração</a>
+<h1>📢 Enviar aviso à comunidade</h1>
+<p class="muted">Escreve um comunicado oficial. Podes primeiro enviar um teste apenas para a tua própria conta e, quando estiver tudo correto, publicar e enviar a todos os membros através da conta AERON BOT.</p>
+<section class="card">
+<h2>✍️ Escrever comunicado</h2>
+<form id="broadcast-form">
+<label for="notice-title">Título do aviso<input id="notice-title" name="title" required maxlength="160" placeholder="Ex.: Novidades importantes na AERON"></label>
+<label for="notice-message">Mensagem<textarea id="notice-message" name="message" required maxlength="4000" placeholder="Escreve aqui o comunicado que queres partilhar com a comunidade..."></textarea></label>
+<label style="display:flex;align-items:center;gap:9px;font-weight:500"><input style="width:auto;margin:0" type="checkbox" name="pinned" checked> Fixar o aviso na página de avisos do site</label>
+<div class="warning muted">O teste é enviado apenas para a tua conta de administrador. Só o botão de publicação envia o aviso à comunidade inteira.</div>
+<div class="actions">
+<button class="btn secondary" type="button" id="test-button">🧪 Enviar teste para mim</button>
+<button class="btn" type="submit" id="publish-button">📢 Publicar e enviar a todos</button>
+</div>
+</form>
+<p id="status" class="muted" role="status" aria-live="polite"></p>
+</section>
+</main><script>
+const form=document.getElementById('broadcast-form');
+const statusBox=document.getElementById('status');
+const testButton=document.getElementById('test-button');
+const publishButton=document.getElementById('publish-button');
+function payload(){const fd=new FormData(form);fd.set('pinned',form.elements.pinned.checked?'true':'false');return fd;}
+async function post(url){const response=await fetch(url,{method:'POST',credentials:'same-origin',body:payload()});let data={};try{data=await response.json()}catch(e){}if(!response.ok)throw new Error(data.error||data.msg||'Não foi possível concluir o pedido.');return data;}
+testButton.addEventListener('click',async()=>{if(!form.reportValidity())return;testButton.disabled=true;statusBox.textContent='A enviar mensagem de teste para a tua conta...';try{const data=await post('/admin/api/bots/broadcast/test');statusBox.textContent=data.message||'Mensagem de teste enviada para a tua conta.';}catch(error){statusBox.textContent=error.message;}finally{testButton.disabled=false;}});
+form.addEventListener('submit',async event=>{event.preventDefault();if(!form.reportValidity())return;if(!confirm('Tens a certeza de que queres publicar este aviso e enviá-lo por mensagem privada a toda a comunidade?'))return;publishButton.disabled=true;testButton.disabled=true;statusBox.textContent='A publicar e a enviar o aviso...';try{const data=await post('/admin/api/bots/broadcast');statusBox.textContent='Aviso publicado. Mensagens privadas enviadas: '+(data.sent??0)+'.';form.reset();}catch(error){statusBox.textContent=error.message;}finally{publishButton.disabled=false;testButton.disabled=false;}});
+</script></body></html>""")
+
+@app.route("/admin/api/bots/broadcast/test", methods=["POST"])
+def aeron_admin_bot_broadcast_test():
+    admin = mobile_user_atual()
+    if not admin or not _aeron_is_admin(admin):
+        return _aeron_auto_json_error("Apenas a administração AERON pode testar avisos.", 403)
+    config = _aeron_bot_config("announcement")
+    if config and not config.enabled:
+        return _aeron_auto_json_error("O bot de avisos está desativado.", 409)
+    data = request.form if request.form else (request.get_json(silent=True) or {})
+    title = str(data.get("title") or "").strip()[:160]
+    message = str(data.get("message") or "").strip()[:4000]
+    if not title or not message:
+        return _aeron_auto_json_error("Indica um título e uma mensagem para o teste.")
+    default_announcement = "🛡️ INFORMAÇÃO DA EQUIPA AERON\\n\\nCaro(a) membro,\\n\\nA administração da AERON pretende informar todos os membros sobre o seguinte assunto:\\n\\nAssunto: {title}\\n\\n{message}\\n\\nEsta comunicação é dirigida à comunidade para garantir que todos os utilizadores têm acesso à mesma informação.\\n\\nAgradecemos a tua compreensão e participação.\\n\\nCom os melhores cumprimentos,\\n\\nAdministração AERON\\nAERON — MASTERING PERFORMANCE"
+    bot_text = _aeron_bot_template("announcement", default_announcement, title=title, message=message)
+    if not bot_text:
+        return _aeron_auto_json_error("O bot de avisos está desativado.", 409)
+    bot_text = _aeron_bot_dm_content("announcement", bot_text, title=title, message=message)
+    bot_id = _aeron_bot_user_id()
+    if not bot_id or bot_id == admin.id:
+        return _aeron_auto_json_error("Não foi possível identificar a conta oficial AERON BOT.", 500)
+    sent_message = _aeron_send_bot_dm(admin.id, bot_text, bot_type="announcement")
+    if not sent_message:
+        db.session.rollback()
+        return _aeron_auto_json_error("Não foi possível enviar a mensagem de teste.", 500)
+    db.session.commit()
+    return jsonify(status="ok", sent=1, message="Teste enviado para a tua conta privada pelo AERON BOT. Não foi publicado para a comunidade.")
+
 @app.route("/admin/bots", methods=["GET"])
 def aeron_admin_bots_page():
     admin = mobile_user_atual()
@@ -27230,7 +27315,7 @@ def aeron_admin_bots_page():
     bot_user = db.session.get(User, bot_user_id) if bot_user_id else None
     if bot_user_id:
         db.session.commit()
-    return render_template_string(r"""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Bots</title><style>body{margin:0;background:#080d18;color:#eef4ff;font:15px Arial;padding:22px}.wrap{max-width:950px;margin:auto}.card{background:#101d30;border:1px solid #354d6c;border-radius:16px;padding:20px;margin:14px 0}.muted{color:#a9bad1}input,textarea,select{box-sizing:border-box;width:100%;padding:11px;margin:6px 0 12px;border-radius:9px;border:1px solid #405776;background:#081322;color:white}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}.btn{padding:11px 15px;border:0;border-radius:9px;background:#d7b85f;color:#101827;font-weight:800;cursor:pointer}.secondary{background:#263d5b;color:white}label{display:block;color:#dbe5f3;font-weight:700}h1,h2{color:#e7c96d}small{color:#a9bad1}</style><main class="wrap"><a href="/desktop/home" style="color:#e7c96d">← Voltar à AERON</a><h1>🤖 Gestão de Bots AERON</h1><p class="muted">Conta oficial: <strong>AERON BOT</strong> · @{{ bot_username }} · <a href="{{ bot_profile_url }}" style="color:#e7c96d">Ver perfil</a> · Logótipo oficial AERON. As três categorias de mensagens são enviadas por esta mesma conta.</p><p class="muted">O remetente e o avatar são únicos: AERON BOT com o logótipo oficial. Aqui podes editar os textos e ativar/desativar cada tipo de mensagem. A conta não tem permissões de administração.</p><div class="grid"><section class="card"><h2>👋 Bot de boas-vindas</h2><p class="muted">Envia uma única mensagem privada quando uma conta é criada e inicia sessão pela primeira vez.</p><form data-type="welcome"><label><input type="checkbox" name="enabled" checked> Ativo</label><label>Título da mensagem privada<input name="title_template" maxlength="200" placeholder="Bem-vindo à AERON!"></label><label>Mensagem (usa {username} e {name})<textarea name="message_template" rows="5" placeholder="Bem-vindo à AERON, @{username}!">👋 Olá, @{username}! Bem-vindo(a) à AERON!\n\nÉ um prazer receber-te na nossa comunidade! Aqui, a paixão pelos automóveis transforma-se em partilha, amizade, conhecimento e grandes experiências.\n\n🚘 Explora o feed e descobre as novidades da comunidade.\n🔧 Partilha os teus automóveis, projetos, modificações, dúvidas e experiências.\n🏁 Encontra pessoas com os mesmos interesses e participa nos grupos e eventos.\n💬 Não tenhas receio de participar: esta comunidade também é tua!\n\nRespeita os outros membros e ajuda-nos a manter um ambiente positivo, divertido e acolhedor.\n\nPrepara-te para acelerar connosco! Obrigado por fazeres parte desta viagem.\n\nAERON — MASTERING PERFORMANCE 🚘\n🤖 Conta oficial AERON BOT</textarea></label><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn" type="submit">Guardar bot</button></div></form></section><section class="card"><h2>🎂 Bot de aniversários</h2><p class="muted">Envia automaticamente uma mensagem privada ao aniversariante, uma vez por ano, apenas no dia do aniversário. O prémio de 1500 moedas continua associado à publicação no próprio dia.</p><form data-type="birthday"><label><input type="checkbox" name="enabled" checked> Ativo</label><label>Título da mensagem privada<input name="title_template" maxlength="200" placeholder="Feliz aniversário!"></label><label>Mensagem (usa {username})<textarea name="message_template" rows="5">🎂 Hoje é o teu dia, @{username}!\n\nToda a equipa AERON te deseja um aniversário fantástico, cheio de alegria, boas surpresas, saúde e novas conquistas!\n\nQue nunca te faltem motivos para sorrir, sonhos para alcançar e, claro, muitos quilómetros de boas aventuras! 🚘🏁\n\nAproveita o teu dia ao máximo. Hoje a estrada é tua!\n\n🎉 Muitos parabéns!\n\nAERON — MASTERING PERFORMANCE</textarea></label><small>A mensagem privada é enviada apenas ao aniversariante. Os amigos podem receber a notificação social habitual. O bónus de 1500 moedas continua associado à publicação no próprio dia.</small><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn" type="submit">Guardar bot</button></div></form></section><section class="card"><h2>📢 Bot de avisos</h2><p class="muted">Envia comunicados oficiais por mensagem privada a toda a comunidade quando a administração os publica.</p><form data-type="announcement"><label><input type="checkbox" name="enabled" checked> Ativo</label><label>Título da mensagem privada<input name="title_template" maxlength="200" placeholder="Novidades AERON"></label><label>Mensagem padrão<textarea name="message_template" rows="6">📢 COMUNICADO OFICIAL AERON\n\n{title}\n\n{message}\n\nObrigado por continuares a fazer parte desta comunidade.\n\nAERON — MASTERING PERFORMANCE</textarea></label><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn" type="submit">Guardar bot</button></div></form><hr style="border-color:#354d6c;margin:18px 0"><h3>Enviar aviso a todos</h3><p class="muted">Escreve o título e o texto. O aviso ficará disponível em /avisos e será enviado por mensagem privada pelo bot.</p><form id="broadcast-form"><label>Título<input name="title" required maxlength="160"></label><label>Mensagem<textarea name="message" required rows="4" maxlength="4000"></textarea></label><label><input type="checkbox" name="pinned" checked> Fixar aviso no site</label><button class="btn">Publicar e notificar todos</button></form></section></div><p id="status" class="muted" role="status"></p></main><script>const statusBox=document.getElementById('status');async function sendForm(form,url){const data=new FormData(form);if(form.querySelector('[name=verified]'))data.set('verified',form.querySelector('[name=verified]').checked?'true':'false');if(form.querySelector('[name=enabled]'))data.set('enabled',form.querySelector('[name=enabled]').checked?'true':'false');if(form.querySelector('[name=pinned]'))data.set('pinned',form.querySelector('[name=pinned]').checked?'true':'false');const r=await fetch(url,{method:'POST',credentials:'same-origin',body:data});const d=await r.json();if(!r.ok)throw Error(d.error||'Não foi possível guardar.');return d}document.querySelectorAll('form[data-type]').forEach(form=>{fetch('/admin/api/bots/'+form.dataset.type,{credentials:'same-origin'}).then(r=>r.json()).then(d=>{if(!d.config)return;for(const [k,v] of Object.entries(d.config)){const field=form.elements[k];if(field){if(field.type==='checkbox')field.checked=!!v;else if(field.type!=='file')field.value=v??''}}}).catch(()=>{});form.addEventListener('submit',async e=>{e.preventDefault();try{await sendForm(form,'/admin/api/bots/'+form.dataset.type);statusBox.textContent='Configuração guardada.'}catch(x){statusBox.textContent=x.message}})});document.querySelectorAll('[data-send-bot]').forEach(button=>button.addEventListener('click',async()=>{const form=button.closest('form[data-type]');if(!form)return;button.disabled=true;try{await sendForm(form,'/admin/api/bots/'+button.dataset.sendBot);const r=await fetch('/admin/api/bots/'+button.dataset.sendBot+'/send',{method:'POST',credentials:'same-origin'});const d=await r.json();if(!r.ok)throw Error(d.error||'Não foi possível enviar.');statusBox.textContent='Mensagem privada enviada a '+d.sent+' utilizador(es).'}catch(e){statusBox.textContent=e.message}finally{button.disabled=false}}));document.getElementById('broadcast-form').addEventListener('submit',async e=>{e.preventDefault();try{await sendForm(e.target,'/admin/api/bots/broadcast');e.target.reset();statusBox.textContent='Aviso publicado e enviado aos utilizadores.'}catch(x){statusBox.textContent=x.message}});</script></html>""", bot_username=(bot_user.username if bot_user else AERON_BOT_USERNAME), bot_profile_url=(f"/desktop/profile/{bot_user_id}" if bot_user_id else "/desktop/home"))
+    return render_template_string(r"""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Bots</title><style>body{margin:0;background:#080d18;color:#eef4ff;font:15px Arial;padding:22px}.wrap{max-width:950px;margin:auto}.card{background:#101d30;border:1px solid #354d6c;border-radius:16px;padding:20px;margin:14px 0}.muted{color:#a9bad1}input,textarea,select{box-sizing:border-box;width:100%;padding:11px;margin:6px 0 12px;border-radius:9px;border:1px solid #405776;background:#081322;color:white}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}.btn{padding:11px 15px;border:0;border-radius:9px;background:#d7b85f;color:#101827;font-weight:800;cursor:pointer}.secondary{background:#263d5b;color:white}label{display:block;color:#dbe5f3;font-weight:700}h1,h2{color:#e7c96d}small{color:#a9bad1}</style><main class="wrap"><a href="/desktop/home" style="color:#e7c96d">← Voltar à AERON</a><h1>🤖 Gestão de Bots AERON</h1><p class="muted">Conta oficial: <strong>AERON BOT</strong> · @{{ bot_username }} · <a href="{{ bot_profile_url }}" style="color:#e7c96d">Ver perfil</a> · Logótipo oficial AERON. As três categorias de mensagens são enviadas por esta mesma conta.</p><p class="muted">O remetente e o avatar são únicos: AERON BOT com o logótipo oficial. Aqui podes editar os textos e ativar/desativar cada tipo de mensagem. A conta não tem permissões de administração.</p><div class="grid"><section class="card"><h2>👋 Bot de boas-vindas</h2><p class="muted">Envia uma única mensagem privada quando uma conta é criada e inicia sessão pela primeira vez.</p><form data-type="welcome"><label><input type="checkbox" name="enabled" checked> Ativo</label><label>Título da mensagem privada<input name="title_template" maxlength="200" placeholder="Bem-vindo à AERON!"></label><label>Mensagem (usa {username} e {name})<textarea name="message_template" rows="5" placeholder="Bem-vindo à AERON, @{username}!">👋 Olá, @{username}! Bem-vindo(a) à AERON!\n\nEstamos muito felizes por te receber nesta comunidade criada para todos os apaixonados pelo mundo automóvel. 🏎️\n\nAqui podes partilhar os teus projetos, mostrar a tua máquina, conhecer pessoas com os mesmos interesses, participar em grupos, descobrir novidades e fazer parte de uma comunidade que vive a paixão pelos automóveis.\n\nAlgumas sugestões para começares:\n- Completa o teu perfil.\n- Faz a tua primeira publicação.\n- Descobre outros membros.\n- Entra nos grupos da comunidade.\n- Partilha a tua paixão!\n\nSe precisares de ajuda, estamos aqui para ti.\n\nObrigado por fazeres parte desta viagem!\n\nAERON — MASTERING PERFORMANCE 🏁</textarea></label><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn" type="submit">Guardar bot</button></div></form></section><section class="card"><h2>🎂 Bot de aniversários</h2><p class="muted">Envia automaticamente uma mensagem privada ao aniversariante, uma vez por ano, apenas no dia do aniversário. O prémio de 1500 moedas continua associado à publicação no próprio dia.</p><form data-type="birthday"><label><input type="checkbox" name="enabled" checked> Ativo</label><label>Título da mensagem privada<input name="title_template" maxlength="200" placeholder="Feliz aniversário!"></label><label>Mensagem (usa {username})<textarea name="message_template" rows="5">🥳 MOTOR LIGADO, @{username}! Hoje é dia de festa!\n\nA tua comunidade AERON deseja-te um fantástico aniversário! 🎂\n\nQue nunca te faltem:\n🏆 Conquistas para celebrar.\n❤️ Pessoas especiais para acompanhar.\n🔥 Paixão para continuar a sonhar.\n🚘 Estradas para descobrir.\n✨ Motivos para sorrir todos os dias.\n\nObrigado por fazeres parte da família AERON.\n\nEsperamos que tenhas um dia extraordinário e um novo ano cheio de coisas boas!\n\nAERON — MASTERING PERFORMANCE 🏁</textarea></label><small>A mensagem privada é enviada apenas ao aniversariante. Os amigos podem receber a notificação social habitual. O bónus de 1500 moedas continua associado à publicação no próprio dia.</small><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn" type="submit">Guardar bot</button></div></form></section><section class="card"><h2>📢 Bot de avisos</h2><p class="muted">Envia comunicados oficiais por mensagem privada a toda a comunidade quando a administração os publica.</p><form data-type="announcement"><label><input type="checkbox" name="enabled" checked> Ativo</label><label>Título da mensagem privada<input name="title_template" maxlength="200" placeholder="Novidades AERON"></label><label>Mensagem padrão<textarea name="message_template" rows="6">🛡️ INFORMAÇÃO DA EQUIPA AERON\n\nCaro(a) membro,\n\nA administração da AERON pretende informar todos os membros sobre o seguinte assunto:\n\nAssunto: {title}\n\n{message}\n\nEsta comunicação é dirigida à comunidade para garantir que todos os utilizadores têm acesso à mesma informação.\n\nAgradecemos a tua compreensão e participação.\n\nCom os melhores cumprimentos,\n\nAdministração AERON\nAERON — MASTERING PERFORMANCE</textarea></label><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn" type="submit">Guardar bot</button></div></form><hr style="border-color:#354d6c;margin:18px 0"><h3>Enviar aviso a todos</h3><p class="muted">Escreve o título e o texto. O aviso ficará disponível em /avisos e será enviado por mensagem privada pelo bot.</p><form id="broadcast-form"><label>Título<input name="title" required maxlength="160"></label><label>Mensagem<textarea name="message" required rows="4" maxlength="4000"></textarea></label><label><input type="checkbox" name="pinned" checked> Fixar aviso no site</label><button class="btn">Publicar e notificar todos</button></form></section></div><p id="status" class="muted" role="status"></p></main><script>const statusBox=document.getElementById('status');async function sendForm(form,url){const data=new FormData(form);if(form.querySelector('[name=verified]'))data.set('verified',form.querySelector('[name=verified]').checked?'true':'false');if(form.querySelector('[name=enabled]'))data.set('enabled',form.querySelector('[name=enabled]').checked?'true':'false');if(form.querySelector('[name=pinned]'))data.set('pinned',form.querySelector('[name=pinned]').checked?'true':'false');const r=await fetch(url,{method:'POST',credentials:'same-origin',body:data});const d=await r.json();if(!r.ok)throw Error(d.error||'Não foi possível guardar.');return d}document.querySelectorAll('form[data-type]').forEach(form=>{fetch('/admin/api/bots/'+form.dataset.type,{credentials:'same-origin'}).then(r=>r.json()).then(d=>{if(!d.config)return;for(const [k,v] of Object.entries(d.config)){const field=form.elements[k];if(field){if(field.type==='checkbox')field.checked=!!v;else if(field.type!=='file')field.value=v??''}}}).catch(()=>{});form.addEventListener('submit',async e=>{e.preventDefault();try{await sendForm(form,'/admin/api/bots/'+form.dataset.type);statusBox.textContent='Configuração guardada.'}catch(x){statusBox.textContent=x.message}})});document.querySelectorAll('[data-send-bot]').forEach(button=>button.addEventListener('click',async()=>{const form=button.closest('form[data-type]');if(!form)return;button.disabled=true;try{await sendForm(form,'/admin/api/bots/'+button.dataset.sendBot);const r=await fetch('/admin/api/bots/'+button.dataset.sendBot+'/send',{method:'POST',credentials:'same-origin'});const d=await r.json();if(!r.ok)throw Error(d.error||'Não foi possível enviar.');statusBox.textContent='Mensagem privada enviada a '+d.sent+' utilizador(es).'}catch(e){statusBox.textContent=e.message}finally{button.disabled=false}}));document.getElementById('broadcast-form').addEventListener('submit',async e=>{e.preventDefault();try{await sendForm(e.target,'/admin/api/bots/broadcast');e.target.reset();statusBox.textContent='Aviso publicado e enviado aos utilizadores.'}catch(x){statusBox.textContent=x.message}});</script></html>""", bot_username=(bot_user.username if bot_user else AERON_BOT_USERNAME), bot_profile_url=(f"/desktop/profile/{bot_user_id}" if bot_user_id else "/desktop/home"))
 
 @app.route("/uploads/aeron_bots/<path:filename>")
 def aeron_serve_bot_avatar(filename):
@@ -27246,9 +27331,13 @@ def aeron_admin_bot_config(bot_type):
     config = _aeron_bot_config(bot_type)
     if request.method == "GET":
         if not config: return jsonify(status="ok", config=None)
+        # Se a base de dados ainda tiver um dos textos antigos predefinidos,
+        # atualiza-o para a opção escolhida, sem substituir textos personalizados.
+        _aeron_bot_template(bot_type, "")
+        config = _aeron_bot_config(bot_type) or config
         saved_template = config.message_template or ""
         if bot_type == "birthday" and saved_template.strip() == "🎂 Feliz aniversário, @{username}! Ao publicares hoje, recebes 1500 moedas e o cargo Aniversariante!":
-            saved_template = "🎂 Hoje é o teu dia, @{username}!\n\nToda a equipa AERON te deseja um aniversário fantástico, cheio de alegria, boas surpresas, saúde e novas conquistas!\n\nQue nunca te faltem motivos para sorrir, sonhos para alcançar e, claro, muitos quilómetros de boas aventuras! 🚘🏁\n\nAproveita o teu dia ao máximo. Hoje a estrada é tua!\n\n🎉 Muitos parabéns!\n\nAERON — MASTERING PERFORMANCE"
+            saved_template = "🥳 MOTOR LIGADO, @{username}! Hoje é dia de festa!\n\nA tua comunidade AERON deseja-te um fantástico aniversário! 🎂\n\nQue nunca te faltem:\n🏆 Conquistas para celebrar.\n❤️ Pessoas especiais para acompanhar.\n🔥 Paixão para continuar a sonhar.\n🚘 Estradas para descobrir.\n✨ Motivos para sorrir todos os dias.\n\nObrigado por fazeres parte da família AERON.\n\nEsperamos que tenhas um dia extraordinário e um novo ano cheio de coisas boas!\n\nAERON — MASTERING PERFORMANCE 🏁"
         return jsonify(status="ok", config={"bot_type":config.bot_type,"bot_name":config.bot_name,"avatar_url":config.avatar_url,"verified":config.verified,"enabled":config.enabled,"message_template":saved_template,"title_template":getattr(config,"title_template","")})
     data = request.form if request.form else (request.get_json(silent=True) or {})
     if not config:
@@ -27289,7 +27378,7 @@ def aeron_admin_bot_broadcast():
     db.session.add(announcement)
     bot_id = _aeron_bot_user_id()
     users = User.query.filter_by(ativo=True, apagado=False).filter(User.role != "bot").all()
-    default_announcement = "📢 COMUNICADO OFICIAL AERON\n\n{title}\n\n{message}\n\nObrigado por continuares a fazer parte desta comunidade.\n\nAERON — MASTERING PERFORMANCE"
+    default_announcement = "🛡️ INFORMAÇÃO DA EQUIPA AERON\n\nCaro(a) membro,\n\nA administração da AERON pretende informar todos os membros sobre o seguinte assunto:\n\nAssunto: {title}\n\n{message}\n\nEsta comunicação é dirigida à comunidade para garantir que todos os utilizadores têm acesso à mesma informação.\n\nAgradecemos a tua compreensão e participação.\n\nCom os melhores cumprimentos,\n\nAdministração AERON\nAERON — MASTERING PERFORMANCE"
     bot_text = _aeron_bot_template("announcement", default_announcement, title=title, message=message) or (title + "\n\n" + message)
     bot_text = _aeron_bot_dm_content("announcement", bot_text, title=title, message=message) or (title + "\n\n" + message)
     sent = 0
@@ -27319,13 +27408,17 @@ def _aeron_generate_birthday_text(username):
     if configured and configured.strip() != legacy_short:
         return configured
     return (
-        f"🎂 Hoje é o teu dia, @{username}!\n\n"
-        "Toda a equipa AERON te deseja um aniversário fantástico, cheio de alegria, "
-        "boas surpresas, saúde e novas conquistas!\n\n"
-        "Que nunca te faltem motivos para sorrir, sonhos para alcançar e, claro, "
-        "muitos quilómetros de boas aventuras! 🚘🏁\n\n"
-        "Aproveita o teu dia ao máximo. Hoje a estrada é tua!\n\n"
-        "🎉 Muitos parabéns!\n\nAERON — MASTERING PERFORMANCE"
+        f"🥳 MOTOR LIGADO, @{username}! Hoje é dia de festa!\n\n"
+        "A tua comunidade AERON deseja-te um fantástico aniversário! 🎂\n\n"
+        "Que nunca te faltem:\n"
+        "🏆 Conquistas para celebrar.\n"
+        "❤️ Pessoas especiais para acompanhar.\n"
+        "🔥 Paixão para continuar a sonhar.\n"
+        "🚘 Estradas para descobrir.\n"
+        "✨ Motivos para sorrir todos os dias.\n\n"
+        "Obrigado por fazeres parte da família AERON.\n\n"
+        "Esperamos que tenhas um dia extraordinário e um novo ano cheio de coisas boas!\n\n"
+        "AERON — MASTERING PERFORMANCE 🏁"
     )
 
 
@@ -27337,7 +27430,7 @@ def _aeron_send_first_welcome(user):
         app.logger.warning("Bot AERON sem conta administradora emissora válida.")
         return False
     text_value = _aeron_bot_template("welcome",
-        "👋 Olá, @{username}! Bem-vindo(a) à AERON!\n\nÉ um prazer receber-te na nossa comunidade! Aqui, a paixão pelos automóveis transforma-se em partilha, amizade, conhecimento e grandes experiências.\n\n🚘 Explora o feed e descobre as novidades da comunidade.\n🔧 Partilha os teus automóveis, projetos, modificações, dúvidas e experiências.\n🏁 Encontra pessoas com os mesmos interesses e participa nos grupos e eventos.\n💬 Não tenhas receio de participar: esta comunidade também é tua!\n\nRespeita os outros membros e ajuda-nos a manter um ambiente positivo, divertido e acolhedor.\n\nPrepara-te para acelerar connosco! Obrigado por fazeres parte desta viagem.\n\nAERON — MASTERING PERFORMANCE 🚘\n🤖 Conta oficial AERON BOT",
+        "👋 Olá, @{username}! Bem-vindo(a) à AERON!\n\nEstamos muito felizes por te receber nesta comunidade criada para todos os apaixonados pelo mundo automóvel. 🏎️\n\nAqui podes partilhar os teus projetos, mostrar a tua máquina, conhecer pessoas com os mesmos interesses, participar em grupos, descobrir novidades e fazer parte de uma comunidade que vive a paixão pelos automóveis.\n\nAlgumas sugestões para começares:\n- Completa o teu perfil.\n- Faz a tua primeira publicação.\n- Descobre outros membros.\n- Entra nos grupos da comunidade.\n- Partilha a tua paixão!\n\nSe precisares de ajuda, estamos aqui para ti.\n\nObrigado por fazeres parte desta viagem!\n\nAERON — MASTERING PERFORMANCE 🏁",
         username=user.username, name=getattr(user, "nome", None) or user.username)
     if not text_value:
         return False
