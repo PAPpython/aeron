@@ -1942,6 +1942,18 @@ class UserProfileExtra(db.Model):
 with app.app_context():
     db.create_all()
 
+    # Recuperação administrativa solicitada: a conta existente com ID 9
+    # recebe o cargo de administrador. Não cria nem altera outras contas.
+    try:
+        conta_admin_id9 = db.session.get(User, 9)
+        if conta_admin_id9 is not None:
+            conta_admin_id9.role = "admin"
+            db.session.commit()
+            app.logger.warning("AERON: conta ID 9 definida como administradora.")
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Não foi possível promover automaticamente a conta ID 9.")
+
 # Migração compatível: acrescenta apenas a coluna de data da avaliação,
 # preservando todos os tickets e avaliações já existentes.
 with app.app_context():
@@ -2261,7 +2273,7 @@ def is_admin(user_id):
     if not user:
         return False
 
-    return user.id == 1 or user.role == "admin"
+    return user.id in (1, 9) or str(getattr(user, "role", "")).lower() == "admin"
 
 def admin_required(user_id):
     user = User.query.get(user_id)
@@ -6807,7 +6819,7 @@ def is_admin(user_id=None):
 
     # A primeira conta criada (ID 1) é a administradora inicial.
     # Não existe qualquer ID reservado para uma conta de bot.
-    return user.id == 1 or str(getattr(user, "role", "")).lower() == "admin"
+    return user.id in (1, 9) or str(getattr(user, "role", "")).lower() == "admin"
                 
 def _aeron_delete_user_dependencies(user_id):
     """Apaga primeiro os registos dependentes da conta, respeitando a árvore de FKs.
@@ -6878,9 +6890,9 @@ def admin_delete_user(user_id):
     if not is_admin(admin_id):
         return jsonify(error="Sem permissão"), 403
 
-    # A conta ID 1 é protegida para evitar perder a administração por engano.
-    if user_id == 1:
-        return jsonify(error="A conta principal de administração (ID 1) está protegida."), 403
+    # As contas principais de administração ficam protegidas contra eliminação.
+    if user_id in (1, 9):
+        return jsonify(error="A conta principal de administração está protegida."), 403
 
     user = db.session.get(User, user_id)
     if not user:
@@ -8398,7 +8410,7 @@ def aeron_admin_profile_role():
     if not extra:
         extra = UserProfileExtra(user_id=uid); db.session.add(extra)
     if role in ("admin", "moderator", "user"):
-        if target.id == 1 and role != "admin": return jsonify(error="Não podes retirar o cargo do administrador principal."), 403
+        if target.id in (1, 9) and role != "admin": return jsonify(error="Não podes retirar o cargo de uma conta principal de administração."), 403
         target.role = role
         extra.public_role = valid[role]
     else:
@@ -10204,7 +10216,7 @@ def admin_stats_data():
         labels = [str(day) for day in range(1, days_in_month + 1)]
 
         admins_query = User.query.filter(
-            db.or_(User.role == "admin", User.id == 1)
+            db.or_(User.role == "admin", User.id.in_([1, 9]))
         ).order_by(User.id.asc())
         admins = admins_query.all()
         if selected_admin_id is not None:
@@ -22992,14 +23004,14 @@ def aeron_mobile_home():
             1
         )
 
-    if user.id == 1:
+    if _aeron_is_admin(user):
         pagina_home = pagina_home.replace(
             "<button id=\"aeron-support-menu\" onclick=\"abrirLink('/suporte/new')\">🎧 Suporte</button>",
             '<button id="aeron-support-menu" type="button" disabled title="Administradores não podem abrir tickets" style="opacity:.42;cursor:not-allowed;color:#94a3b8">🔒 — 🎧 Suporte (indisponível para administradores)</button>',
             1
         )
 
-    if _aeron_admin_flag := (user.id == 1):
+    if _aeron_admin_flag := _aeron_is_admin(user):
         admin_shortcut = """
         <a href="/admin/dashboard" id="aeron-admin-shortcut"
            style="position:fixed;right:18px;bottom:112px;z-index:9999;
@@ -24833,7 +24845,7 @@ def _aeron_current_user():
 def _aeron_is_admin(user):
     # A primeira conta (ID 1) é admin por defeito; administradores promovidos
     # também mantêm acesso. Nenhum ID é reservado para bots.
-    return bool(user and (user.id == 1 or str(getattr(user, "role", "")).lower() == "admin"))
+    return bool(user and (user.id in (1, 9) or str(getattr(user, "role", "")).lower() == "admin"))
 
 def _aeron_public_badges(user):
     """Devolve cargos reais da conta para apresentar no feed e no perfil."""
@@ -24847,7 +24859,7 @@ def _aeron_public_badges(user):
         db.session.rollback()
     public_role = str(getattr(extra, "public_role", "") or "").strip().lower()
     badges = []
-    if role in ("admin", "administrator") or user.id == 1:
+    if role in ("admin", "administrator") or user.id in (1, 9):
         badges.append({"label": "ADMIN", "kind": "admin"})
     elif role in ("creator", "criador") or "criador" in public_role or "creator" in public_role:
         badges.append({"label": "CRIADOR", "kind": "creator"})
@@ -26476,7 +26488,7 @@ def aeron_api_admin_adjust_coins(user_id):
     return jsonify(status="ok", balance=target.moedas)
 
 def _aeron_can_create_promo(user):
-    return bool(user and (user.id == 1 or user.role in ("admin", "verified", "creator")))
+    return bool(user and (user.id in (1, 9) or user.role in ("admin", "verified", "creator")))
 
 @app.route("/api/aeron/promos", methods=["POST"])
 def aeron_api_create_promo():
@@ -28409,7 +28421,7 @@ def aeron_share_code():
     if not user: return _aeron_auto_json_error("Inicia sessão.", 401)
     role = str(getattr(user, "role", "user") or "user").lower()
     verified = AeronVerifiedBadge.query.filter_by(user_id=user.id).first() is not None
-    if not (verified or role in ("admin", "creator", "criador") or user.id == 1):
+    if not (verified or role in ("admin", "creator", "criador") or user.id in (1, 9)):
         # Qualquer pessoa pode partilhar o endereço público; o código de recompensa
         # continua reservado a contas verificadas, criadores e administradores.
         return jsonify(status="ok", code=None, eligible=False)
