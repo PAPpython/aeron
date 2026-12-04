@@ -20327,14 +20327,16 @@ def aeron_mobile_home():
                 if (!elemento) return;
 
                 if (!valor || typeof valor !== "string") {
-                    elemento.style.backgroundImage = "";
+                    elemento.style.backgroundImage = 'url("/static/LOGO/AERON.png")';
+                    elemento.style.backgroundColor = "#03060c";
                     return;
                 }
 
                 valor = valor.trim();
 
-                if (!valor) {
-                    elemento.style.backgroundImage = "";
+                if (!valor || ["default", "bannerdefault", "default.png", "none"].includes(valor.toLowerCase())) {
+                    elemento.style.backgroundImage = 'url("/static/LOGO/AERON.png")';
+                    elemento.style.backgroundColor = "#03060c";
                     return;
                 }
 
@@ -23212,7 +23214,7 @@ def aeron_desktop_home():
         body.aeron-desktop #profile-section { margin:0; }
         body.aeron-desktop #profile-section > .section-heading:first-child { display:none; }
         body.aeron-desktop .profile-card { width:100%; margin:0 0 20px; border-radius:0 0 16px 16px; background:#101827; border:1px solid #263247; overflow:visible; }
-        body.aeron-desktop .profile-cover { width:100%; height:390px; min-height:390px; max-height:390px; border-radius:0; background-color:#03060c; background-size:contain !important; background-position:center center !important; background-repeat:no-repeat !important; border-bottom:1px solid #334155; }
+        body.aeron-desktop .profile-cover { width:100%; height:390px; min-height:390px; max-height:390px; border-radius:0; background-color:#03060c !important; background-size:auto 94% !important; background-position:center center !important; background-repeat:no-repeat !important; border-bottom:1px solid #334155; }
         body.aeron-desktop .profile-main { padding:0 18px 22px; }
         body.aeron-desktop .profile-avatar-container { margin-top:-43px; margin-bottom:13px; }
         body.aeron-desktop .profile-avatar { width:88px; height:88px; border:4px solid #101827; outline:2px solid #d6b65b; box-shadow:0 5px 16px #0008; }
@@ -23240,7 +23242,7 @@ def aeron_desktop_home():
           }
           if (cover) {
             cover.style.backgroundColor = "#03060c";
-            cover.style.backgroundSize = "contain";
+            cover.style.backgroundSize = "auto 94%";
             cover.style.backgroundPosition = "center center";
             cover.style.backgroundRepeat = "no-repeat";
           }
@@ -25461,36 +25463,19 @@ def aeron_desktop_public_profile(user_id):
 
     own_follow = Follow.query.filter_by(follower_id=viewer.id, followed_id=target.id).first() if not own_profile else None
     pending_follow = FollowRequest.query.filter_by(sender_id=viewer.id, receiver_id=target.id, status="pending").first() if not own_profile else None
+    # Por pedido do utilizador, os perfis públicos não mostram ações sociais
+    # (seguir, mensagem, chamadas, bloquear ou denunciar).
     profile_actions_html = ""
-    if not own_profile:
-        follow_label = "A seguir" if own_follow else ("Pedido enviado · Cancelar" if pending_follow else "Seguir")
-        follow_class = "secondary" if own_follow or pending_follow else "primary"
-        profile_actions_html = (
-            f'<div class="profile-actions"><button class="action-btn {follow_class}" id="profile-follow-btn" onclick="aeronToggleFollow()">{follow_label}</button>'
-            f'<a class="action-btn primary" href="/desktop/home?open_message={target.id}">✉ Enviar mensagem</a>'
-            f'<button class="action-btn secondary" type="button" onclick="aeronStartPrivateCall(\'voice\')">📞 Ligar</button>'
-            f'<button class="action-btn secondary" type="button" onclick="aeronStartPrivateCall(\'video\')">📹 Videochamada</button></div>'
-        )
-
-    if own_profile:
-        menu_actions_html = ""
-    else:
-        menu_actions_html = (
-            f'<button type="button" onclick="aeronReportProfile()">🚩 Denunciar</button>'
-            f'<button type="button" onclick="aeronBlockProfile()">🚫 Bloquear</button>'
-        )
+    menu_actions_html = ""
 
     template = r"""<!doctype html><html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Perfil AERON</title><style>
     *{box-sizing:border-box}body{margin:0;background:#080d18;color:#edf4ff;font-family:Arial;padding:22px}.wrap{max-width:900px;margin:auto}.topbar{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px}.back{display:inline-flex;padding:10px 14px;background:#d7b85f;color:#101827;border-radius:10px;text-decoration:none;font-weight:800}.profile{background:#101d30;padding:20px;border-radius:16px;margin-top:14px;border:1px solid #263d5b}.profile-head{display:flex;align-items:flex-start;gap:15px;position:relative;padding-right:52px}.identity{min-width:0}.avatar{width:82px;height:82px;border-radius:50%;object-fit:cover;flex-shrink:0}.menu{position:absolute;right:0;top:0}.menu summary{cursor:pointer;list-style:none;padding:9px 13px;border:1px solid #36547a;border-radius:10px;color:#e7c96d;font-size:22px;line-height:20px}.menu summary::-webkit-details-marker{display:none}.menu-pop{position:absolute;right:0;top:44px;z-index:30;width:220px;background:#0b1728;border:1px solid #36547a;border-radius:12px;padding:8px;box-shadow:0 12px 30px #0008}.menu-pop button,.menu-pop a{display:block;width:100%;text-align:left;background:none;border:0;color:#edf4ff;padding:10px;border-radius:8px;text-decoration:none;cursor:pointer;font-size:14px}.menu-pop button:hover,.menu-pop a:hover{background:#172a43}.more-info{padding:9px 10px;color:#e7c96d}.more-info summary{font-size:14px;border:0;padding:8px 0}.more-info p{color:#aabbd2;font-size:13px;margin:7px 0}.section{margin-top:22px}.section h2{font-size:20px}.vehicle-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}.muted{color:#9eafc7}.social-stats{display:flex;gap:18px;flex-wrap:wrap;margin-top:16px;padding:12px 0;border-top:1px solid #263d5b;border-bottom:1px solid #263d5b}.social-stats span{color:#aabbd2}.social-stats strong{color:#f3d77e;font-size:19px;margin-right:5px}.social-lists{display:flex;gap:12px;flex-wrap:wrap;margin-top:12px}.social-lists details,.blocked-menu{flex:1;min-width:190px;background:#0b1728;border:1px solid #29415f;border-radius:10px;padding:10px}.social-lists summary,.blocked-menu summary{cursor:pointer;color:#e7c96d;font-weight:700}.social-lists details div{margin-top:8px}.profile-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}.action-btn{display:inline-flex;align-items:center;justify-content:center;padding:11px 16px;border-radius:10px;text-decoration:none;font-weight:700;border:0;cursor:pointer}.action-btn.primary{background:#d7b85f;color:#101827}.action-btn.secondary{background:#263d5b;color:#edf4ff}.blocked-users-list{margin-top:10px}.blocked-person{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;border-top:1px solid #263d5b}.blocked-person a{color:#e7c96d;text-decoration:none}.blocked-person button{background:#263d5b;color:white;border:0;border-radius:8px;padding:7px 10px;cursor:pointer}.menu-pop{max-height:70vh;overflow:auto}@media(max-width:600px){body{padding:12px}.profile{padding:14px}.avatar{width:64px;height:64px}.profile-head{gap:10px;padding-right:46px}}
-    </style></head><body><main class="wrap"><div class="topbar"><a class="back" href="/desktop/home">← Voltar para AERON</a><span class="muted">AERON · Perfil</span></div>{{ banner_html|safe }}<section class="profile"><div class="profile-head"><img class="avatar" src="{{ avatar }}" alt="Avatar"><div class="identity"><h1 style="margin:0 0 6px">{{ name }} {{ badge_html|safe }}</h1><p class="muted" style="margin:0 0 6px">@{{ username }} · ID: {{ target_id }}</p><small style="color:#e7c96d">{{ role_label }}</small>{{ profession_html|safe }}</div><details class="menu"><summary aria-label="Mais opções">⋯</summary><div class="menu-pop">{{ menu_actions_html|safe }}<details class="more-info"><summary>Mais informações</summary><p>Grupos: {{ group_count }}</p><p>Conta criada em: {{ created_label }}</p></details></div></details></div>{{ bio_html|safe }}{{ about_html|safe }}{{ social_stats_html|safe }}{{ profile_actions_html|safe }}<div style="margin-top:12px">{{ links_html|safe }}</div></section>{% if not viewer_is_admin %}<section class="section" style="background:linear-gradient(135deg,#101d30,#172943);border:1px solid #d6ad42;border-radius:15px;padding:16px;margin-top:18px"><h2 style="margin:0 0 7px;color:#e7c96d">🏅 Faz parte da identidade AERON</h2><p style="color:#cbd5e1;margin:0 0 12px">Podes candidatar-te ao selo de verificado ou ao cargo de criador de conteúdo. As candidaturas são analisadas pela administração.</p><div style="display:flex;gap:10px;flex-wrap:wrap"><a class="action-btn primary" href="/candidatura/verificado">Candidatar para verificado</a><a class="action-btn secondary" href="/candidatura/criador">Candidatar para criador de conteúdo</a></div></section>{% endif %}<section class="section"><h2>Publicações</h2>{{ cards|safe }}</section><section class="section"><h2>🚘 A minha garagem</h2><p class="muted">Os automóveis que {{ owner_word }} mostrar no perfil.</p><div class="vehicle-grid">{{ garage_html|safe }}</div></section><section class="section"><h2>☆ Lista de desejos</h2><p class="muted">Os automóveis que {{ owner_word }} gostaria de ter.</p><div class="vehicle-grid">{{ wishlist_html|safe }}</div></section></main><script>
+    </style></head><body><main class="wrap"><div class="topbar"><a class="back" href="/desktop/home">← Voltar para AERON</a><span class="muted">AERON · Perfil</span></div>{{ banner_html|safe }}<section class="profile"><div class="profile-head"><img class="avatar" src="{{ avatar }}" alt="Avatar"><div class="identity"><h1 style="margin:0 0 6px">{{ name }} {{ badge_html|safe }}</h1><p class="muted" style="margin:0 0 6px">@{{ username }} · ID: {{ target_id }}</p><small style="color:#e7c96d">{{ role_label }}</small>{{ profession_html|safe }}</div></div>{{ bio_html|safe }}{{ about_html|safe }}{{ social_stats_html|safe }}{{ profile_actions_html|safe }}<div style="margin-top:12px">{{ links_html|safe }}</div></section>{% if not viewer_is_admin %}<section class="section" style="background:linear-gradient(135deg,#101d30,#172943);border:1px solid #d6ad42;border-radius:15px;padding:16px;margin-top:18px"><h2 style="margin:0 0 7px;color:#e7c96d">🏅 Faz parte da identidade AERON</h2><p style="color:#cbd5e1;margin:0 0 12px">Podes candidatar-te ao selo de verificado ou ao cargo de criador de conteúdo. As candidaturas são analisadas pela administração.</p><div style="display:flex;gap:10px;flex-wrap:wrap"><a class="action-btn primary" href="/candidatura/verificado">Candidatar para verificado</a><a class="action-btn secondary" href="/candidatura/criador">Candidatar para criador de conteúdo</a></div></section>{% endif %}<section class="section"><h2>Publicações</h2>{{ cards|safe }}</section><section class="section"><h2>🚘 A minha garagem</h2><p class="muted">Os automóveis que {{ owner_word }} mostrar no perfil.</p><div class="vehicle-grid">{{ garage_html|safe }}</div></section><section class="section"><h2>☆ Lista de desejos</h2><p class="muted">Os automóveis que {{ owner_word }} gostaria de ter.</p><div class="vehicle-grid">{{ wishlist_html|safe }}</div></section></main><script>
 const AERON_VIEWER_ID={{ viewer_id|tojson }};
 const AERON_TARGET_ID={{ target_id|tojson }};
 const AERON_OWN_PROFILE={{ own_profile|tojson }};
 async function aeronVoteProfilePoll(pollId){const box=document.querySelector('.aeron-profile-poll[data-poll-id="'+pollId+'"]');if(!box)return;const chosen=[...box.querySelectorAll('input:checked')].map(x=>Number(x.value));const feedback=box.querySelector('.aeron-poll-feedback');if(!chosen.length){feedback.textContent='Seleciona uma opção.';return}const button=box.querySelector('.aeron-profile-vote');button.disabled=true;try{const r=await fetch('/api/aeron/polls/'+pollId+'/vote',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({option_ids:chosen})});const result=await r.json();if(!r.ok)throw new Error(result.error||result.msg||'Não foi possível guardar o voto.');feedback.textContent=result.changed?'Resposta alterada com sucesso.':'Voto guardado com sucesso.';setTimeout(()=>location.reload(),450)}catch(e){feedback.textContent=e.message;button.disabled=false}}
-async function aeronStartPrivateCall(mode){try{const r=await fetch('/api/aeron/private-calls',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({to_user_id:AERON_TARGET_ID,mode})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível iniciar a chamada.');window.open(d.url,'_blank','noopener')}catch(e){alert(e.message)}}
-async function aeronToggleFollow(){const b=document.getElementById('profile-follow-btn');if(!b)return;const antes=b.textContent;b.disabled=true;try{const r=await fetch('/users/'+AERON_TARGET_ID+'/follow',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:AERON_VIEWER_ID})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível atualizar o seguimento.');if(d.pending){b.textContent='Pedido enviado · Cancelar';b.classList.remove('primary');b.classList.add('secondary')}else if(d.cancelled){b.textContent='Seguir';b.classList.remove('secondary');b.classList.add('primary')}else{b.textContent=d.following?'A seguir':'Seguir';b.classList.toggle('secondary',!!d.following);b.classList.toggle('primary',!d.following);const count=document.getElementById('profile-followers-count');if(count){const n=Number(count.textContent)||0;count.textContent=String(Math.max(0,n+(d.following?1:-1)))}}}catch(e){b.textContent=antes;alert(e.message)}finally{b.disabled=false}}
-async function aeronReportProfile(){const motivo=prompt('Motivo da denúncia:');if(!motivo)return;try{const r=await fetch('/users/'+AERON_TARGET_ID+'/report',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:AERON_VIEWER_ID,motivo})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível enviar a denúncia.');alert(d.message||d.msg||'Denúncia enviada.')}catch(e){alert(e.message)}}
-async function aeronBlockProfile(){if(!confirm('Queres bloquear este utilizador?'))return;try{const r=await fetch('/users/'+AERON_TARGET_ID+'/block',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:AERON_VIEWER_ID})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível bloquear.');alert('Utilizador bloqueado.');window.location.href='/desktop/home'}catch(e){alert(e.message)}}
+
 
 </script></body></html>"""
     owner_word = "escolheste" if own_profile else "escolheu"
