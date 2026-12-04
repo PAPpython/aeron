@@ -6809,74 +6809,111 @@ def is_admin(user_id=None):
     if user.id == 1:
         return True
 
-    return user.role == "admin"
+    # A conta nº 2 é reservada ao bot oficial e nunca deve obter permissões de administrador.
+    return user.id != 2 and user.role == "admin"
                 
+def _aeron_delete_user_dependencies(user_id):
+    """Apaga primeiro os registos dependentes da conta, respeitando a árvore de FKs.
+
+    A rotina usa as tabelas/foreign keys declaradas no modelo SQLAlchemy, evitando
+    que uma tabela nova deixe a eliminação da conta a meio por violação de FK.
+    Não remove tabelas nem altera o esquema da base de dados.
+    """
+    from sqlalchemy import and_
+
+    users_table = User.__table__
+    tables = list(db.metadata.tables.values())
+    visited = set()
+    active = set()
+
+    def _row_identity(table, row):
+        pk = list(table.primary_key.columns)
+        if not pk:
+            return (table.fullname, repr(dict(row)))
+        return (table.fullname, tuple(row[col.name] for col in pk))
+
+    def _delete_row_and_children(table, row):
+        identity = _row_identity(table, row)
+        if identity in visited or identity in active:
+            return
+        active.add(identity)
+
+        # Para cada tabela que referencia esta tabela, localizar e apagar primeiro
+        # os respetivos registos dependentes.
+        for child in tables:
+            if child is table:
+                continue
+            for fk in child.foreign_keys:
+                parent_col = fk.column
+                if parent_col.table is not table:
+                    continue
+                child_col = fk.parent
+                parent_value = row[parent_col.name]
+                child_rows = db.session.execute(
+                    child.select().where(child_col == parent_value)
+                ).mappings().all()
+                for child_row in child_rows:
+                    _delete_row_and_children(child, child_row)
+                # As linhas já foram removidas recursivamente; esta operação também
+                # cobre tabelas sem chave primária declarada.
+                db.session.execute(child.delete().where(child_col == parent_value))
+
+        pk_columns = list(table.primary_key.columns)
+        if pk_columns:
+            conditions = [column == row[column.name] for column in pk_columns]
+            db.session.execute(table.delete().where(and_(*conditions)))
+        active.discard(identity)
+        visited.add(identity)
+
+    user_row = db.session.execute(
+        users_table.select().where(users_table.c.id == int(user_id))
+    ).mappings().first()
+    if user_row is None:
+        return False
+    _delete_row_and_children(users_table, user_row)
+    return True
+
+
 @app.route("/admin/delete-user/<int:user_id>", methods=["DELETE"])
 def admin_delete_user(user_id):
-
-    data = request.get_json(force=True)
     admin_id = session.get("user_id")
 
-    # 🔒 só admin
     if not is_admin(admin_id):
         return jsonify(error="Sem permissão"), 403
 
-    user = User.query.get(user_id)
+    # As duas primeiras contas são reservadas: nº 1 = administrador; nº 2 = bot AERON.
+    if user_id in (1, 2):
+        return jsonify(error="As contas nº 1 (administrador) e nº 2 (bot oficial AERON) estão protegidas e não podem ser apagadas."), 403
 
+    user = db.session.get(User, user_id)
     if not user:
-        return jsonify(error="User não encontrado"), 404
+        return jsonify(error=f"A conta com o ID {user_id} não existe."), 404
 
-    # 🚫 impedir apagar outro admin (opcional)
-    if user.role == "admin":
-        return jsonify(error="Não podes apagar outro admin"), 403
-
-    # ===============================
-    # 🧹 LIMPEZA COMPLETA (igual ao ban)
-    # ===============================
-
-    Post.query.filter_by(autor_id=user.id).delete()
-
-    Comment.query.filter_by(autor_id=user.id).delete()
-
-    Like.query.filter_by(user_id=user.id).delete()
-
-    CommentLike.query.filter_by(user_id=user.id).delete()
-
-    Message.query.filter(
-        db.or_(
-            Message.from_user_id == user.id,
-            Message.to_user_id == user.id
-        )
-    ).delete()
-
-    Follow.query.filter(
-        db.or_(
-            Follow.follower_id == user.id,
-            Follow.followed_id == user.id
-        )
-    ).delete()
-
-    Notification.query.filter(
-        db.or_(
-            Notification.user_id == user.id,
-            Notification.origem_id == user.id
-        )
-    ).delete()
-
-    # 🗑 apagar user e registar a ação antes de perder o nome de utilizador.
     username_apagado = user.username or f"utilizador #{user.id}"
-    db.session.delete(user)
-    db.session.commit()
+    try:
+        if not _aeron_delete_user_dependencies(user_id):
+            db.session.rollback()
+            return jsonify(error="Não foi possível localizar a conta para apagar."), 404
+        db.session.commit()
+    except Exception as exc:
+        db.session.rollback()
+        app.logger.exception("Falha ao apagar a conta AERON %s", user_id)
+        return jsonify(error="A conta não foi apagada porque ainda existem dados relacionados. Consulta os logs do servidor."), 500
 
-    registar_acao_admin(
-        admin_id=admin_id,
-        action="user_deleted",
-        target_type="user",
-        target_id=user_id,
-        description=f"Conta {username_apagado} apagada pelo administrador"
-    )
+    try:
+        registar_acao_admin(
+            admin_id=admin_id,
+            action="user_deleted",
+            target_type="user",
+            target_id=user_id,
+            description=f"Conta {username_apagado} apagada pelo administrador"
+        )
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("A conta foi apagada, mas não foi possível registar a ação administrativa.")
 
-    return jsonify(status="ok")
+    return jsonify(status="ok", deleted_user_id=user_id, username=username_apagado)
 
 @app.route("/admin/avisar-user", methods=["POST"])
 def avisar_user():
@@ -8144,8 +8181,7 @@ Estatísticas Admin</button></div>
 <div class="card"><button onclick="location.href='/admin/aeron/referrals'">📝
 Respostas de formulário</button></div>
 <div class="card"><button onclick="location.href='/admin/aeron/candidaturas'">📝 Respostas formulário verificado / criador de conteúdo</button></div>
-<div class="card"><button onclick="location.href='/admin/bots'">🤖
-Bots AERON</button></div>
+
 </div><div id="notice" class="notice" role="status"></div></main>
 <script>
 async function enviar(url, method, dados){{
@@ -8169,7 +8205,7 @@ async function acao(tipo){{
   else if(tipo==='ban-ia')await enviar('/admin/ban-ia/'+id,'POST',{{}});
   else if(tipo==='promote')await enviar('/admin/promote','POST',{{admin_id:{user.id},user_id:id}});
   else if(tipo==='demote')await enviar('/admin/demote','POST',{{admin_id:{user.id},user_id:id}});
-  else if(tipo==='delete-user'){{if(!confirm('Tens a certeza que queres apagar a conta '+id+'?'))return;await enviar('/admin/delete-user/'+id,'DELETE',{{}})}}
+  else if(tipo==='delete-user'){{if(id==='1'||id==='2')throw new Error('As contas 1 (administrador) e 2 (bot AERON) estão protegidas.');if(!confirm('ATENÇÃO: vais apagar permanentemente a conta ID '+id+' e os respetivos dados associados. Continuar?'))return;await enviar('/admin/delete-user/'+id,'DELETE',{{}})}}
   else if(tipo==='delete-post'){{id=prompt('ID do post a apagar:');if(!id)return;await enviar('/admin/posts/'+encodeURIComponent(id),'DELETE',{{admin_id:{user.id}}})}}
   else if(tipo==='delete-comment'){{id=prompt('ID do comentário a apagar:');if(!id)return;await enviar('/admin/comments/'+encodeURIComponent(id),'DELETE',{{admin_id:{user.id}}})}}
   n.textContent='Operação concluída com sucesso.';
@@ -19342,6 +19378,18 @@ def aeron_mobile_home():
             </div>
 
 
+            <!-- CANDIDATURAS: aparecem no início, antes das publicações -->
+            <section id="aeron-application-shortcuts" style="margin:18px 0 24px;padding:18px;border:1px solid #d6ad42;border-radius:16px;background:linear-gradient(135deg,#101d30,#172943);box-shadow:0 12px 30px #0003">
+                <div style="margin-bottom:13px">
+                    <h2 style="margin:0 0 6px;color:#e7c96d;font-size:20px">🏅 Faz parte da identidade AERON</h2>
+                    <p style="margin:0;color:#cbd5e1;font-size:13px">Queres obter o selo de verificado ou tornar-te criador de conteúdo? Envia a tua candidatura à equipa AERON.</p>
+                </div>
+                <div style="display:flex;gap:12px;flex-wrap:wrap">
+                    <a href="/candidatura/verificado" style="display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:13px 18px;border-radius:10px;background:linear-gradient(100deg,#d9bd68,#f0d98f);color:#101827;text-decoration:none;font-weight:900;box-shadow:0 5px 16px #0003">✓ Concorrer a verificado</a>
+                    <a href="/candidatura/criador" style="display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:13px 18px;border-radius:10px;background:linear-gradient(100deg,#2868ad,#438bd1);color:white;text-decoration:none;font-weight:900;box-shadow:0 5px 16px #0003">★ Concorrer a criador de conteúdo</a>
+                </div>
+            </section>
+
             <!-- FEED -->
 
             <section id="feed-section">
@@ -22799,14 +22847,21 @@ def aeron_mobile_home():
 
     pagina_home = render_template_string(html_home)
 
-    if getattr(user, "role", None) == "admin" or user.id == 1:
+    if user.id == 2:
+        pagina_home = pagina_home.replace(
+            """<button id="aeron-support-menu" onclick="abrirLink('/suporte/new')">🎧 Suporte</button>""",
+            """<button type="button" onclick="abrirLink('/admin/bots')">🤖 Editar bots AERON</button><button id="aeron-support-menu" onclick="abrirLink('/suporte/new')">🎧 Suporte</button>""",
+            1
+        )
+
+    if user.id == 1:
         pagina_home = pagina_home.replace(
             "<button id=\"aeron-support-menu\" onclick=\"abrirLink('/suporte/new')\">🎧 Suporte</button>",
             '<button id="aeron-support-menu" type="button" disabled title="Administradores não podem abrir tickets" style="opacity:.42;cursor:not-allowed;color:#94a3b8">🔒 — 🎧 Suporte (indisponível para administradores)</button>',
             1
         )
 
-    if _aeron_admin_flag := (getattr(user, "role", None) == "admin" or user.id == 1):
+    if _aeron_admin_flag := (user.id == 1):
         admin_shortcut = """
         <a href="/admin/dashboard" id="aeron-admin-shortcut"
            style="position:fixed;right:18px;bottom:112px;z-index:9999;
@@ -24638,8 +24693,8 @@ def _aeron_current_user():
     return user
 
 def _aeron_is_admin(user):
-    # Compatibilidade com o primeiro administrador legado e com a role admin.
-    return bool(user and (getattr(user, "role", None) == "admin" or user.id == 1))
+    # A conta nº 1 é a conta principal de administração. A conta nº 2 é reservada ao bot.
+    return bool(user and user.id == 1)
 
 def _aeron_public_badges(user):
     """Devolve cargos reais da conta para apresentar no feed e no perfil."""
@@ -25943,9 +25998,8 @@ def _aeron_pair_ids(a, b):
 
 def _aeron_json_user(user):
     is_dedicated_bot = (
-        str(getattr(user, "username", "")).lower() in ("aeron", "aeron_bot", "aeronbot")
-        or (os.environ.get("AERON_BOT_USER_ID", "").strip().isdigit()
-            and int(os.environ.get("AERON_BOT_USER_ID", "0")) == int(user.id))
+        int(getattr(user, "id", 0) or 0) == 2
+        or str(getattr(user, "username", "")).lower() in ("aeron", "aeron_bot", "aeronbot")
     )
     return {
         "id": user.id,
@@ -26835,29 +26889,19 @@ def aeron_api_club_poll_vote(poll_id):
     db.session.commit()
     return jsonify(status="ok")
 
-# Mensagens automáticas AERON: usam uma conta dedicada configurada em AERON_BOT_USER_ID.
+# Mensagens automáticas AERON: utilizam exclusivamente a conta nº 2.
 def _aeron_bot_user_id():
-    raw = os.environ.get("AERON_BOT_USER_ID", "").strip()
-    if raw.isdigit():
-        candidate = db.session.get(User, int(raw))
-        if candidate:
-            return candidate.id
-    bot = User.query.filter(func.lower(User.username).in_(["aeron", "aeron_bot", "aeronbot"])).first()
-    if bot:
-        return bot.id
-    # Compatibilidade inicial: a conta fundadora pode funcionar como emissor
-    # apenas se não houver uma conta dedicada. Recomenda-se configurar AERON_BOT_USER_ID.
-    return 1 if db.session.get(User, 1) else None
+    """A conta nº 2 é a única conta emissora oficial dos bots AERON."""
+    bot_user = db.session.get(User, 2)
+    return bot_user.id if bot_user else None
 
 def _aeron_send_bot_dm(recipient_id, text_value, kind="text", bot_type="welcome"):
     bot_id = _aeron_bot_user_id()
     if not bot_id or not db.session.get(User, int(recipient_id)):
         return None
     bot_user = db.session.get(User, bot_id)
-    # Só personaliza uma conta dedicada do bot; nunca altera a conta fundadora usada
-    # como fallback histórico quando AERON_BOT_USER_ID não está configurado.
-    if bot_user and (os.environ.get("AERON_BOT_USER_ID", "").strip().isdigit()
-                     or str(getattr(bot_user, "username", "")).lower() in ("aeron", "aeron_bot", "aeronbot")):
+    # A conta nº 2 é a identidade oficial do bot e recebe o nome/avatar configurados.
+    if bot_user and bot_id == 2:
         config = _aeron_bot_config(bot_type) if "_aeron_bot_config" in globals() else None
         if hasattr(bot_user, "nome"):
             bot_user.nome = config.bot_name if config else "AERON bot"
@@ -26933,9 +26977,14 @@ def _aeron_apply_birthday_post_reward(user):
 @app.route("/admin/bots", methods=["GET"])
 def aeron_admin_bots_page():
     admin = mobile_user_atual()
-    if not _aeron_is_admin(admin):
-        return redirect("/desktop" if not admin else "/desktop/home")
-    return render_template_string(r"""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Bots</title><style>body{margin:0;background:#080d18;color:#eef4ff;font:15px Arial;padding:22px}.wrap{max-width:950px;margin:auto}.card{background:#101d30;border:1px solid #354d6c;border-radius:16px;padding:20px;margin:14px 0}.muted{color:#a9bad1}input,textarea,select{box-sizing:border-box;width:100%;padding:11px;margin:6px 0 12px;border-radius:9px;border:1px solid #405776;background:#081322;color:white}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}.btn{padding:11px 15px;border:0;border-radius:9px;background:#d7b85f;color:#101827;font-weight:800;cursor:pointer}.secondary{background:#263d5b;color:white}label{display:block;color:#dbe5f3;font-weight:700}h1,h2{color:#e7c96d}small{color:#a9bad1}</style><main class="wrap"><a href="/admin/dashboard" style="color:#e7c96d">← Voltar ao painel</a><h1>🤖 Gestão de Bots AERON</h1><p class="muted">Configura o nome, avatar, selo verificado, estado e mensagens automáticas de cada bot.</p><div class="grid"><section class="card"><h2>👋 Bot de boas-vindas</h2><p class="muted">Envia automaticamente uma mensagem privada de boas-vindas a cada nova conta criada.</p><form data-type="welcome"><label>Nome do bot<input name="bot_name" value="AERON Boas-vindas"></label><label>Imagem/avatar (URL)<input name="avatar_url" value="/static/LOGO/AERON.png"></label><label>Ou carregar fotografia do bot<input type="file" name="avatar_file" accept="image/png,image/jpeg,image/webp,image/gif"></label><label><input type="checkbox" name="verified" checked> Cargo verificado</label><label><input type="checkbox" name="enabled" checked> Ativo</label><label>Título da mensagem privada<input name="title_template" maxlength="200" placeholder="Bem-vindo à AERON!"></label><label>Mensagem (usa {username} e {name})<textarea name="message_template" rows="5" placeholder="Bem-vindo à AERON, @{username}!">👋 Bem-vindo à AERON, @{username}! Estamos felizes por te receber na comunidade.</textarea></label><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn" type="submit">Guardar bot</button><button class="btn secondary" type="button" data-send-bot="welcome">Enviar mensagem aos utilizadores</button></div></form></section><section class="card"><h2>🎂 Bot de aniversários</h2><p class="muted">Envia uma mensagem privada ao aniversariante e aos seus amigos no dia do aniversário. O prémio de 1500 moedas continua associado à publicação no próprio dia.</p><form data-type="birthday"><label>Nome do bot<input name="bot_name" value="AERON Aniversários"></label><label>Imagem/avatar (URL)<input name="avatar_url" value="/static/LOGO/AERON.png"></label><label>Ou carregar fotografia do bot<input type="file" name="avatar_file" accept="image/png,image/jpeg,image/webp,image/gif"></label><label><input type="checkbox" name="verified" checked> Cargo verificado</label><label><input type="checkbox" name="enabled" checked> Ativo</label><label>Título da mensagem privada<input name="title_template" maxlength="200" placeholder="Feliz aniversário!"></label><label>Mensagem (usa {username})<textarea name="message_template" rows="5">🎂 Feliz aniversário, @{username}! Ao publicares hoje, recebes 1500 moedas e o cargo Aniversariante!</textarea></label><small>O sistema já envia parabéns aos amigos através da lista de amizades. O bónus é atribuído uma vez por ano quando publicas no dia do teu aniversário.</small><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn" type="submit">Guardar bot</button><button class="btn secondary" type="button" data-send-bot="birthday">Enviar mensagem aos utilizadores</button></div></form></section><section class="card"><h2>📢 Bot de avisos</h2><p class="muted">Publica novidades na página /avisos e envia uma mensagem privada aos utilizadores ativos.</p><form data-type="announcement"><label>Nome do bot<input name="bot_name" value="AERON Avisos"></label><label>Imagem/avatar (URL)<input name="avatar_url" value="/static/LOGO/AERON.png"></label><label>Ou carregar fotografia do bot<input type="file" name="avatar_file" accept="image/png,image/jpeg,image/webp,image/gif"></label><label><input type="checkbox" name="verified" checked> Cargo verificado</label><label><input type="checkbox" name="enabled" checked> Ativo</label><label>Título da mensagem privada<input name="title_template" maxlength="200" placeholder="Novidades AERON"></label><label>Mensagem padrão<textarea name="message_template" rows="4">📢 Novidade AERON: {message}</textarea></label><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn" type="submit">Guardar bot</button><button class="btn secondary" type="button" data-send-bot="announcement">Enviar mensagem aos utilizadores</button></div></form><hr style="border-color:#354d6c;margin:18px 0"><h3>Enviar aviso a todos</h3><p class="muted">Escreve o título e o texto. O aviso ficará disponível em /avisos e será enviado por mensagem privada pelo bot.</p><form id="broadcast-form"><label>Título<input name="title" required maxlength="160"></label><label>Mensagem<textarea name="message" required rows="4" maxlength="4000"></textarea></label><label><input type="checkbox" name="pinned" checked> Fixar aviso no site</label><button class="btn">Publicar e notificar todos</button></form></section></div><p id="status" class="muted" role="status"></p></main><script>const statusBox=document.getElementById('status');async function sendForm(form,url){const data=new FormData(form);if(form.querySelector('[name=verified]'))data.set('verified',form.querySelector('[name=verified]').checked?'true':'false');if(form.querySelector('[name=enabled]'))data.set('enabled',form.querySelector('[name=enabled]').checked?'true':'false');if(form.querySelector('[name=pinned]'))data.set('pinned',form.querySelector('[name=pinned]').checked?'true':'false');const r=await fetch(url,{method:'POST',credentials:'same-origin',body:data});const d=await r.json();if(!r.ok)throw Error(d.error||'Não foi possível guardar.');return d}document.querySelectorAll('form[data-type]').forEach(form=>{fetch('/admin/api/bots/'+form.dataset.type,{credentials:'same-origin'}).then(r=>r.json()).then(d=>{if(!d.config)return;for(const [k,v] of Object.entries(d.config)){const field=form.elements[k];if(field){if(field.type==='checkbox')field.checked=!!v;else if(field.type!=='file')field.value=v??''}}}).catch(()=>{});form.addEventListener('submit',async e=>{e.preventDefault();try{await sendForm(form,'/admin/api/bots/'+form.dataset.type);statusBox.textContent='Configuração guardada.'}catch(x){statusBox.textContent=x.message}})});document.querySelectorAll('[data-send-bot]').forEach(button=>button.addEventListener('click',async()=>{const form=button.closest('form[data-type]');if(!form)return;button.disabled=true;try{await sendForm(form,'/admin/api/bots/'+button.dataset.sendBot);const r=await fetch('/admin/api/bots/'+button.dataset.sendBot+'/send',{method:'POST',credentials:'same-origin'});const d=await r.json();if(!r.ok)throw Error(d.error||'Não foi possível enviar.');statusBox.textContent='Mensagem privada enviada a '+d.sent+' utilizador(es).'}catch(e){statusBox.textContent=e.message}finally{button.disabled=false}}));document.getElementById('broadcast-form').addEventListener('submit',async e=>{e.preventDefault();try{await sendForm(e.target,'/admin/api/bots/broadcast');e.target.reset();statusBox.textContent='Aviso publicado e enviado aos utilizadores.'}catch(x){statusBox.textContent=x.message}});</script></html>""")
+    if not admin:
+        return redirect("/desktop")
+    if admin.id != 2:
+        return "Esta área só pode ser utilizada pela conta oficial do bot AERON (conta nº 2).", 403
+    if getattr(admin, "role", None) != "bot":
+        admin.role = "bot"
+        db.session.commit()
+    return render_template_string(r"""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Bots</title><style>body{margin:0;background:#080d18;color:#eef4ff;font:15px Arial;padding:22px}.wrap{max-width:950px;margin:auto}.card{background:#101d30;border:1px solid #354d6c;border-radius:16px;padding:20px;margin:14px 0}.muted{color:#a9bad1}input,textarea,select{box-sizing:border-box;width:100%;padding:11px;margin:6px 0 12px;border-radius:9px;border:1px solid #405776;background:#081322;color:white}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}.btn{padding:11px 15px;border:0;border-radius:9px;background:#d7b85f;color:#101827;font-weight:800;cursor:pointer}.secondary{background:#263d5b;color:white}label{display:block;color:#dbe5f3;font-weight:700}h1,h2{color:#e7c96d}small{color:#a9bad1}</style><main class="wrap"><a href="/desktop/home" style="color:#e7c96d">← Voltar à AERON</a><h1>🤖 Gestão de Bots AERON</h1><p class="muted">Configura o nome, avatar, selo verificado, estado e mensagens automáticas de cada bot.</p><div class="grid"><section class="card"><h2>👋 Bot de boas-vindas</h2><p class="muted">Envia automaticamente uma mensagem privada de boas-vindas a cada nova conta criada.</p><form data-type="welcome"><label>Nome do bot<input name="bot_name" value="AERON Boas-vindas"></label><label>Imagem/avatar (URL)<input name="avatar_url" value="/static/LOGO/AERON.png"></label><label>Ou carregar fotografia do bot<input type="file" name="avatar_file" accept="image/png,image/jpeg,image/webp,image/gif"></label><label><input type="checkbox" name="verified" checked> Cargo verificado</label><label><input type="checkbox" name="enabled" checked> Ativo</label><label>Título da mensagem privada<input name="title_template" maxlength="200" placeholder="Bem-vindo à AERON!"></label><label>Mensagem (usa {username} e {name})<textarea name="message_template" rows="5" placeholder="Bem-vindo à AERON, @{username}!">👋 Bem-vindo à AERON, @{username}! Estamos felizes por te receber na comunidade.</textarea></label><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn" type="submit">Guardar bot</button><button class="btn secondary" type="button" data-send-bot="welcome">Enviar mensagem aos utilizadores</button></div></form></section><section class="card"><h2>🎂 Bot de aniversários</h2><p class="muted">Envia uma mensagem privada ao aniversariante e aos seus amigos no dia do aniversário. O prémio de 1500 moedas continua associado à publicação no próprio dia.</p><form data-type="birthday"><label>Nome do bot<input name="bot_name" value="AERON Aniversários"></label><label>Imagem/avatar (URL)<input name="avatar_url" value="/static/LOGO/AERON.png"></label><label>Ou carregar fotografia do bot<input type="file" name="avatar_file" accept="image/png,image/jpeg,image/webp,image/gif"></label><label><input type="checkbox" name="verified" checked> Cargo verificado</label><label><input type="checkbox" name="enabled" checked> Ativo</label><label>Título da mensagem privada<input name="title_template" maxlength="200" placeholder="Feliz aniversário!"></label><label>Mensagem (usa {username})<textarea name="message_template" rows="5">🎂 Feliz aniversário, @{username}! Ao publicares hoje, recebes 1500 moedas e o cargo Aniversariante!</textarea></label><small>O sistema já envia parabéns aos amigos através da lista de amizades. O bónus é atribuído uma vez por ano quando publicas no dia do teu aniversário.</small><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn" type="submit">Guardar bot</button><button class="btn secondary" type="button" data-send-bot="birthday">Enviar mensagem aos utilizadores</button></div></form></section><section class="card"><h2>📢 Bot de avisos</h2><p class="muted">Publica novidades na página /avisos e envia uma mensagem privada aos utilizadores ativos.</p><form data-type="announcement"><label>Nome do bot<input name="bot_name" value="AERON Avisos"></label><label>Imagem/avatar (URL)<input name="avatar_url" value="/static/LOGO/AERON.png"></label><label>Ou carregar fotografia do bot<input type="file" name="avatar_file" accept="image/png,image/jpeg,image/webp,image/gif"></label><label><input type="checkbox" name="verified" checked> Cargo verificado</label><label><input type="checkbox" name="enabled" checked> Ativo</label><label>Título da mensagem privada<input name="title_template" maxlength="200" placeholder="Novidades AERON"></label><label>Mensagem padrão<textarea name="message_template" rows="4">📢 Novidade AERON: {message}</textarea></label><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn" type="submit">Guardar bot</button><button class="btn secondary" type="button" data-send-bot="announcement">Enviar mensagem aos utilizadores</button></div></form><hr style="border-color:#354d6c;margin:18px 0"><h3>Enviar aviso a todos</h3><p class="muted">Escreve o título e o texto. O aviso ficará disponível em /avisos e será enviado por mensagem privada pelo bot.</p><form id="broadcast-form"><label>Título<input name="title" required maxlength="160"></label><label>Mensagem<textarea name="message" required rows="4" maxlength="4000"></textarea></label><label><input type="checkbox" name="pinned" checked> Fixar aviso no site</label><button class="btn">Publicar e notificar todos</button></form></section></div><p id="status" class="muted" role="status"></p></main><script>const statusBox=document.getElementById('status');async function sendForm(form,url){const data=new FormData(form);if(form.querySelector('[name=verified]'))data.set('verified',form.querySelector('[name=verified]').checked?'true':'false');if(form.querySelector('[name=enabled]'))data.set('enabled',form.querySelector('[name=enabled]').checked?'true':'false');if(form.querySelector('[name=pinned]'))data.set('pinned',form.querySelector('[name=pinned]').checked?'true':'false');const r=await fetch(url,{method:'POST',credentials:'same-origin',body:data});const d=await r.json();if(!r.ok)throw Error(d.error||'Não foi possível guardar.');return d}document.querySelectorAll('form[data-type]').forEach(form=>{fetch('/admin/api/bots/'+form.dataset.type,{credentials:'same-origin'}).then(r=>r.json()).then(d=>{if(!d.config)return;for(const [k,v] of Object.entries(d.config)){const field=form.elements[k];if(field){if(field.type==='checkbox')field.checked=!!v;else if(field.type!=='file')field.value=v??''}}}).catch(()=>{});form.addEventListener('submit',async e=>{e.preventDefault();try{await sendForm(form,'/admin/api/bots/'+form.dataset.type);statusBox.textContent='Configuração guardada.'}catch(x){statusBox.textContent=x.message}})});document.querySelectorAll('[data-send-bot]').forEach(button=>button.addEventListener('click',async()=>{const form=button.closest('form[data-type]');if(!form)return;button.disabled=true;try{await sendForm(form,'/admin/api/bots/'+button.dataset.sendBot);const r=await fetch('/admin/api/bots/'+button.dataset.sendBot+'/send',{method:'POST',credentials:'same-origin'});const d=await r.json();if(!r.ok)throw Error(d.error||'Não foi possível enviar.');statusBox.textContent='Mensagem privada enviada a '+d.sent+' utilizador(es).'}catch(e){statusBox.textContent=e.message}finally{button.disabled=false}}));document.getElementById('broadcast-form').addEventListener('submit',async e=>{e.preventDefault();try{await sendForm(e.target,'/admin/api/bots/broadcast');e.target.reset();statusBox.textContent='Aviso publicado e enviado aos utilizadores.'}catch(x){statusBox.textContent=x.message}});</script></html>""")
 
 @app.route("/uploads/aeron_bots/<path:filename>")
 def aeron_serve_bot_avatar(filename):
@@ -26945,7 +26994,7 @@ def aeron_serve_bot_avatar(filename):
 @app.route("/admin/api/bots/<bot_type>", methods=["GET", "POST"])
 def aeron_admin_bot_config(bot_type):
     admin = mobile_user_atual()
-    if not _aeron_is_admin(admin): return _aeron_auto_json_error("Acesso reservado à administração.", 403)
+    if not admin or admin.id != 2: return _aeron_auto_json_error("Apenas a conta oficial do bot AERON (nº 2) pode editar esta configuração.", 403)
     if bot_type not in ("welcome", "birthday", "announcement"):
         return _aeron_auto_json_error("Tipo de bot inválido.", 404)
     config = _aeron_bot_config(bot_type)
@@ -26977,7 +27026,7 @@ def aeron_admin_bot_config(bot_type):
     bot_id = _aeron_bot_user_id()
     if bot_id:
         bot_user = db.session.get(User, bot_id)
-        if bot_user and (os.environ.get("AERON_BOT_USER_ID", "").strip().isdigit() or str(bot_user.username).lower() in ("aeron", "aeron_bot", "aeronbot")):
+        if bot_user and bot_id == 2:
             if hasattr(bot_user, "nome"): bot_user.nome = config.bot_name
             if hasattr(bot_user, "avatar"): bot_user.avatar = config.avatar_url
             verified_row = AeronVerifiedBadge.query.filter_by(user_id=bot_id).first()
@@ -26990,7 +27039,7 @@ def aeron_admin_bot_config(bot_type):
 @app.route("/admin/api/bots/broadcast", methods=["POST"])
 def aeron_admin_bot_broadcast():
     admin = mobile_user_atual()
-    if not _aeron_is_admin(admin): return _aeron_auto_json_error("Acesso reservado à administração.", 403)
+    if not admin or admin.id != 2: return _aeron_auto_json_error("Apenas a conta oficial do bot AERON (nº 2) pode publicar avisos.", 403)
     config = _aeron_bot_config("announcement")
     if config and not config.enabled: return _aeron_auto_json_error("O bot de avisos está desativado.", 409)
     data = request.form if request.form else (request.get_json(silent=True) or {})
@@ -27013,8 +27062,8 @@ def aeron_admin_bot_broadcast():
 @app.route("/admin/api/bots/<bot_type>/send", methods=["POST"])
 def aeron_admin_bot_send_to_users(bot_type):
     admin = mobile_user_atual()
-    if not _aeron_is_admin(admin):
-        return _aeron_auto_json_error("Acesso reservado à administração.", 403)
+    if not admin or admin.id != 2:
+        return _aeron_auto_json_error("Apenas a conta oficial do bot AERON (nº 2) pode enviar estas mensagens.", 403)
     if bot_type not in ("welcome", "birthday"):
         return _aeron_auto_json_error("Este envio manual só está disponível para os bots de boas-vindas e aniversários.", 400)
     config = _aeron_bot_config(bot_type)
@@ -27067,7 +27116,7 @@ def _aeron_send_first_welcome(user):
         return False
     bot_id = _aeron_bot_user_id()
     if not bot_id or bot_id == user.id:
-        app.logger.warning("Bot AERON sem conta emissora válida; configura AERON_BOT_USER_ID.")
+        app.logger.warning("Bot AERON sem conta emissora válida: confirma que a conta nº 2 existe.")
         return False
     text_value = _aeron_bot_template("welcome",
         "👋 Bem-vindo à AERON, @{username}!\n\nEstamos felizes por te receber na nossa comunidade. Explora o feed, encontra amigos, partilha os teus momentos e descobre tudo o que a AERON tem para oferecer.\n\n🚀 Diverte-te!",
