@@ -16662,6 +16662,10 @@ def mobile_url_banner(valor):
     if valor.startswith(("http://", "https://", "/")):
         return valor
 
+    # Logótipos e outros ficheiros em /static não pertencem à pasta /static/banners.
+    if valor.startswith("static/"):
+        return "/" + valor
+
     if valor.startswith("static/banners/"):
         valor = valor.replace("static/banners/", "", 1)
 
@@ -20312,7 +20316,12 @@ def aeron_mobile_home():
                     !url.startsWith("https://") &&
                     !url.startsWith("/")
                 ) {
-                    url = "/banner/" + encodeURIComponent(url);
+                    // Ficheiros em static/ (ex.: o logótipo AERON) são servidos diretamente.
+                    if (url.startsWith("static/")) {
+                        url = "/" + url;
+                    } else {
+                        url = "/banner/" + encodeURIComponent(url);
+                    }
                 }
 
                 elemento.style.backgroundImage =
@@ -27156,15 +27165,20 @@ def _aeron_bot_user_id():
             bot_user.apagado = False
             bot_user.banido = False
             bot_user.bloqueado = False
-            conta_principal = db.session.get(User, 1)
+
+        # A conta principal e o bot usam o logótipo como banner.
+        # Esta atribuição fica fora do else para funcionar também quando o bot é criado agora.
+        conta_principal = db.session.get(User, 1)
         if conta_principal:
             conta_principal.banner = AERON_BOT_AVATAR
+
         db.session.flush()
         return int(bot_user.id)
     except Exception:
         db.session.rollback()
         app.logger.exception("Não foi possível obter/criar a conta oficial AERON BOT.")
         return None
+
 
 _aeron_branding_bootstrap_done = False
 
