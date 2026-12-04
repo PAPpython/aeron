@@ -1942,17 +1942,20 @@ class UserProfileExtra(db.Model):
 with app.app_context():
     db.create_all()
 
-    # Recuperação administrativa solicitada: a conta existente com ID 9
-    # recebe o cargo de administrador. Não cria nem altera outras contas.
+    # O ID 9 deixou de ter privilégios administrativos reservados.
+    # Se ainda estiver marcado como administrador, regressa a utilizador normal.
     try:
-        conta_admin_id9 = db.session.get(User, 9)
-        if conta_admin_id9 is not None:
-            conta_admin_id9.role = "admin"
+        conta_id9 = db.session.get(User, 9)
+        if conta_id9 is not None and str(getattr(conta_id9, "role", "")).lower() in ("admin", "administrator"):
+            conta_id9.role = "user"
+            extra_id9 = UserProfileExtra.query.filter_by(user_id=9).first() if "UserProfileExtra" in globals() else None
+            if extra_id9 and str(getattr(extra_id9, "public_role", "")).lower() in ("admin", "administrador"):
+                extra_id9.public_role = None
             db.session.commit()
-            app.logger.warning("AERON: conta ID 9 definida como administradora.")
+            app.logger.warning("AERON: privilégios administrativos removidos da conta ID 9.")
     except Exception:
         db.session.rollback()
-        app.logger.exception("Não foi possível promover automaticamente a conta ID 9.")
+        app.logger.exception("Não foi possível remover os privilégios administrativos da conta ID 9.")
 
 # Migração compatível: acrescenta apenas a coluna de data da avaliação,
 # preservando todos os tickets e avaliações já existentes.
@@ -2273,7 +2276,7 @@ def is_admin(user_id):
     if not user:
         return False
 
-    return user.id in (1, 9) or str(getattr(user, "role", "")).lower() == "admin"
+    return user.id == 1 or str(getattr(user, "role", "")).lower() == "admin"
 
 def admin_required(user_id):
     user = User.query.get(user_id)
@@ -6819,7 +6822,7 @@ def is_admin(user_id=None):
 
     # A primeira conta criada (ID 1) é a administradora inicial.
     # Não existe qualquer ID reservado para uma conta de bot.
-    return user.id in (1, 9) or str(getattr(user, "role", "")).lower() == "admin"
+    return user.id == 1 or str(getattr(user, "role", "")).lower() == "admin"
                 
 def _aeron_delete_user_dependencies(user_id):
     """Apaga primeiro os registos dependentes da conta, respeitando a árvore de FKs.
@@ -6891,7 +6894,7 @@ def admin_delete_user(user_id):
         return jsonify(error="Sem permissão"), 403
 
     # As contas principais de administração ficam protegidas contra eliminação.
-    if user_id in (1, 9):
+    if user_id == 1:
         return jsonify(error="A conta principal de administração está protegida."), 403
 
     user = db.session.get(User, user_id)
@@ -8307,8 +8310,6 @@ Promover Admin</button></div>
 Remover Admin</button></div>
 <div class="card"><button onclick="acao('delete-user')">🗑
 Apagar Conta</button></div>
-<div class="card" style="border:1px solid #a33b4b"><button style="background:#8f2638;color:white" onclick="eliminarTodasContas()">⚠️
-ELIMINAR TODAS AS CONTAS</button><small style="display:block;color:#fecaca;margin-top:8px">A reinicialização total agora é feita por um procedimento temporário protegido por chave no Render.</small></div>
 <div class="card"><button onclick="location.href='/admin/tickets'">🎫
 Tickets</button></div>
 <div class="card"><button onclick="location.href='/admin/tickets?section=reports'">🚨
@@ -8351,17 +8352,6 @@ async function acao(tipo){{
  }}catch(e){{n.textContent='Não foi possível concluir: '+e.message;}}
 }}
 const coinsForm=document.getElementById('admin-coins-form');if(coinsForm)coinsForm.addEventListener('submit',async e=>{{e.preventDefault();const f=new FormData(e.target);const out=document.getElementById('admin-coins-result');try{{const d=await enviar('/admin/add-moedas','POST',{{user_id:Number(f.get('user_id')),moedas:Number(f.get('moedas'))}});out.textContent='Moedas adicionadas. Novo saldo: '+d.moedas;e.target.reset()}}catch(x){{out.textContent=x.message}}}});
-async function eliminarTodasContas(){{
- const n=document.getElementById('notice');
- if(!confirm('ATENÇÃO: esta ação elimina permanentemente todos os utilizadores e respetivos dados. Queres continuar?'))return;
- const password=prompt('Por segurança, introduz a palavra-passe ATUAL da conta administradora ID 1:');
- if(password===null)return;
- if(!password){{n.textContent='A palavra-passe é obrigatória.';return;}}
- const confirmacao=prompt('Escreve ELIMINAR TODAS para confirmar:');
- if(confirmacao!=='ELIMINAR TODAS'){{n.textContent='Operação cancelada: a confirmação não corresponde.';return;}}
- try{{const d=await enviar('/admin/delete-all-users','POST',{{password}});n.textContent=d.message||'Contas eliminadas.';}}
- catch(e){{n.textContent='Não foi possível eliminar as contas: '+e.message;}}
-}}
 async function perfilAdmin(tipo){{const out=document.getElementById('admin-profile-result');let id=prompt('ID do utilizador:');if(!id||!/^[0-9]+$/.test(id))return;try{{if(tipo==='verified'){{const valor=confirm('OK = atribuir selo verificado; Cancelar = remover selo.');const d=await enviar('/admin/verified/'+id,'POST',{{verified:valor}});out.textContent=d.message;}}else{{const cargo=prompt('Cargo: user, moderator, admin, verificado ou patrocinador','user');if(!cargo)return;const d=await enviar('/admin/profile-role','POST',{{user_id:Number(id),role:cargo.toLowerCase()}});out.textContent=d.message;}}}}catch(e){{out.textContent=e.message}}}}
 </script></body></html>'''
 
@@ -8410,7 +8400,7 @@ def aeron_admin_profile_role():
     if not extra:
         extra = UserProfileExtra(user_id=uid); db.session.add(extra)
     if role in ("admin", "moderator", "user"):
-        if target.id in (1, 9) and role != "admin": return jsonify(error="Não podes retirar o cargo de uma conta principal de administração."), 403
+        if target.id == 1 and role != "admin": return jsonify(error="Não podes retirar o cargo de uma conta principal de administração."), 403
         target.role = role
         extra.public_role = valid[role]
     else:
@@ -10216,7 +10206,7 @@ def admin_stats_data():
         labels = [str(day) for day in range(1, days_in_month + 1)]
 
         admins_query = User.query.filter(
-            db.or_(User.role == "admin", User.id.in_([1, 9]))
+            db.or_(User.role == "admin", User.id == 1)
         ).order_by(User.id.asc())
         admins = admins_query.all()
         if selected_admin_id is not None:
@@ -19532,7 +19522,8 @@ def aeron_mobile_home():
 
             <section id="feed-section">
 
-                <!-- CANDIDATURAS: visíveis exclusivamente quando o Feed está aberto -->
+                <!-- CANDIDATURAS: apenas para contas que não são administradoras -->
+                {% if not user_is_admin %}
                 <section id="aeron-application-shortcuts" style="margin:18px 0 24px;padding:18px;border:1px solid #d6ad42;border-radius:16px;background:linear-gradient(135deg,#101d30,#172943);box-shadow:0 12px 30px #0003">
                     <div style="margin-bottom:13px">
                         <h2 style="margin:0 0 6px;color:#e7c96d;font-size:20px">🏅 Faz parte da identidade AERON</h2>
@@ -19543,6 +19534,7 @@ def aeron_mobile_home():
                         <a href="/candidatura/criador" style="display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:13px 18px;border-radius:10px;background:linear-gradient(100deg,#2868ad,#438bd1);color:white;text-decoration:none;font-weight:900;box-shadow:0 5px 16px #0003">★ Concorrer a criador de conteúdo</a>
                     </div>
                 </section>
+                {% endif %}
 
                 <div class="section-heading">
 
@@ -22995,7 +22987,7 @@ def aeron_mobile_home():
     </html>
     """
 
-    pagina_home = render_template_string(html_home)
+    pagina_home = render_template_string(html_home, user_is_admin=_aeron_is_admin(user))
 
     if _aeron_is_admin(user):
         pagina_home = pagina_home.replace(
@@ -24845,7 +24837,7 @@ def _aeron_current_user():
 def _aeron_is_admin(user):
     # A primeira conta (ID 1) é admin por defeito; administradores promovidos
     # também mantêm acesso. Nenhum ID é reservado para bots.
-    return bool(user and (user.id in (1, 9) or str(getattr(user, "role", "")).lower() == "admin"))
+    return bool(user and (user.id == 1 or str(getattr(user, "role", "")).lower() == "admin"))
 
 def _aeron_public_badges(user):
     """Devolve cargos reais da conta para apresentar no feed e no perfil."""
@@ -24859,7 +24851,7 @@ def _aeron_public_badges(user):
         db.session.rollback()
     public_role = str(getattr(extra, "public_role", "") or "").strip().lower()
     badges = []
-    if role in ("admin", "administrator") or user.id in (1, 9):
+    if role in ("admin", "administrator") or user.id == 1:
         badges.append({"label": "ADMIN", "kind": "admin"})
     elif role in ("creator", "criador") or "criador" in public_role or "creator" in public_role:
         badges.append({"label": "CRIADOR", "kind": "creator"})
@@ -25314,7 +25306,7 @@ def aeron_desktop_public_profile(user_id):
 
     template = r"""<!doctype html><html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Perfil AERON</title><style>
     *{box-sizing:border-box}body{margin:0;background:#080d18;color:#edf4ff;font-family:Arial;padding:22px}.wrap{max-width:900px;margin:auto}.topbar{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px}.back{display:inline-flex;padding:10px 14px;background:#d7b85f;color:#101827;border-radius:10px;text-decoration:none;font-weight:800}.profile{background:#101d30;padding:20px;border-radius:16px;margin-top:14px;border:1px solid #263d5b}.profile-head{display:flex;align-items:flex-start;gap:15px;position:relative;padding-right:52px}.identity{min-width:0}.avatar{width:82px;height:82px;border-radius:50%;object-fit:cover;flex-shrink:0}.menu{position:absolute;right:0;top:0}.menu summary{cursor:pointer;list-style:none;padding:9px 13px;border:1px solid #36547a;border-radius:10px;color:#e7c96d;font-size:22px;line-height:20px}.menu summary::-webkit-details-marker{display:none}.menu-pop{position:absolute;right:0;top:44px;z-index:30;width:220px;background:#0b1728;border:1px solid #36547a;border-radius:12px;padding:8px;box-shadow:0 12px 30px #0008}.menu-pop button,.menu-pop a{display:block;width:100%;text-align:left;background:none;border:0;color:#edf4ff;padding:10px;border-radius:8px;text-decoration:none;cursor:pointer;font-size:14px}.menu-pop button:hover,.menu-pop a:hover{background:#172a43}.more-info{padding:9px 10px;color:#e7c96d}.more-info summary{font-size:14px;border:0;padding:8px 0}.more-info p{color:#aabbd2;font-size:13px;margin:7px 0}.section{margin-top:22px}.section h2{font-size:20px}.vehicle-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}.muted{color:#9eafc7}.social-stats{display:flex;gap:18px;flex-wrap:wrap;margin-top:16px;padding:12px 0;border-top:1px solid #263d5b;border-bottom:1px solid #263d5b}.social-stats span{color:#aabbd2}.social-stats strong{color:#f3d77e;font-size:19px;margin-right:5px}.social-lists{display:flex;gap:12px;flex-wrap:wrap;margin-top:12px}.social-lists details,.blocked-menu{flex:1;min-width:190px;background:#0b1728;border:1px solid #29415f;border-radius:10px;padding:10px}.social-lists summary,.blocked-menu summary{cursor:pointer;color:#e7c96d;font-weight:700}.social-lists details div{margin-top:8px}.profile-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}.action-btn{display:inline-flex;align-items:center;justify-content:center;padding:11px 16px;border-radius:10px;text-decoration:none;font-weight:700;border:0;cursor:pointer}.action-btn.primary{background:#d7b85f;color:#101827}.action-btn.secondary{background:#263d5b;color:#edf4ff}.blocked-users-list{margin-top:10px}.blocked-person{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;border-top:1px solid #263d5b}.blocked-person a{color:#e7c96d;text-decoration:none}.blocked-person button{background:#263d5b;color:white;border:0;border-radius:8px;padding:7px 10px;cursor:pointer}.menu-pop{max-height:70vh;overflow:auto}@media(max-width:600px){body{padding:12px}.profile{padding:14px}.avatar{width:64px;height:64px}.profile-head{gap:10px;padding-right:46px}}
-    </style></head><body><main class="wrap"><div class="topbar"><a class="back" href="/desktop/home">← Voltar para AERON</a><span class="muted">AERON · Perfil</span></div>{{ banner_html|safe }}<section class="profile"><div class="profile-head"><img class="avatar" src="/avatar/{{ avatar }}" alt="Avatar"><div class="identity"><h1 style="margin:0 0 6px">{{ name }} {{ badge_html|safe }}</h1><p class="muted" style="margin:0 0 6px">@{{ username }} · ID: {{ target_id }}</p><small style="color:#e7c96d">{{ role_label }}</small>{{ profession_html|safe }}</div><details class="menu"><summary aria-label="Mais opções">⋯</summary><div class="menu-pop">{{ menu_actions_html|safe }}<details class="more-info"><summary>Mais informações</summary><p>Grupos: {{ group_count }}</p><p>Conta criada em: {{ created_label }}</p></details></div></details></div>{{ bio_html|safe }}{{ about_html|safe }}{{ social_stats_html|safe }}{{ profile_actions_html|safe }}<div style="margin-top:12px">{{ links_html|safe }}</div></section><section class="section" style="background:linear-gradient(135deg,#101d30,#172943);border:1px solid #d6ad42;border-radius:15px;padding:16px;margin-top:18px"><h2 style="margin:0 0 7px;color:#e7c96d">🏅 Faz parte da identidade AERON</h2><p style="color:#cbd5e1;margin:0 0 12px">Podes candidatar-te ao selo de verificado ou ao cargo de criador de conteúdo. As candidaturas são analisadas pela administração.</p><div style="display:flex;gap:10px;flex-wrap:wrap"><a class="action-btn primary" href="/candidatura/verificado">Candidatar para verificado</a><a class="action-btn secondary" href="/candidatura/criador">Candidatar para criador de conteúdo</a></div></section><section class="section"><h2>Publicações</h2>{{ cards|safe }}</section><section class="section"><h2>🚘 A minha garagem</h2><p class="muted">Os automóveis que {{ owner_word }} mostrar no perfil.</p><div class="vehicle-grid">{{ garage_html|safe }}</div></section><section class="section"><h2>☆ Lista de desejos</h2><p class="muted">Os automóveis que {{ owner_word }} gostaria de ter.</p><div class="vehicle-grid">{{ wishlist_html|safe }}</div></section></main><script>
+    </style></head><body><main class="wrap"><div class="topbar"><a class="back" href="/desktop/home">← Voltar para AERON</a><span class="muted">AERON · Perfil</span></div>{{ banner_html|safe }}<section class="profile"><div class="profile-head"><img class="avatar" src="/avatar/{{ avatar }}" alt="Avatar"><div class="identity"><h1 style="margin:0 0 6px">{{ name }} {{ badge_html|safe }}</h1><p class="muted" style="margin:0 0 6px">@{{ username }} · ID: {{ target_id }}</p><small style="color:#e7c96d">{{ role_label }}</small>{{ profession_html|safe }}</div><details class="menu"><summary aria-label="Mais opções">⋯</summary><div class="menu-pop">{{ menu_actions_html|safe }}<details class="more-info"><summary>Mais informações</summary><p>Grupos: {{ group_count }}</p><p>Conta criada em: {{ created_label }}</p></details></div></details></div>{{ bio_html|safe }}{{ about_html|safe }}{{ social_stats_html|safe }}{{ profile_actions_html|safe }}<div style="margin-top:12px">{{ links_html|safe }}</div></section>{% if not viewer_is_admin %}<section class="section" style="background:linear-gradient(135deg,#101d30,#172943);border:1px solid #d6ad42;border-radius:15px;padding:16px;margin-top:18px"><h2 style="margin:0 0 7px;color:#e7c96d">🏅 Faz parte da identidade AERON</h2><p style="color:#cbd5e1;margin:0 0 12px">Podes candidatar-te ao selo de verificado ou ao cargo de criador de conteúdo. As candidaturas são analisadas pela administração.</p><div style="display:flex;gap:10px;flex-wrap:wrap"><a class="action-btn primary" href="/candidatura/verificado">Candidatar para verificado</a><a class="action-btn secondary" href="/candidatura/criador">Candidatar para criador de conteúdo</a></div></section>{% endif %}<section class="section"><h2>Publicações</h2>{{ cards|safe }}</section><section class="section"><h2>🚘 A minha garagem</h2><p class="muted">Os automóveis que {{ owner_word }} mostrar no perfil.</p><div class="vehicle-grid">{{ garage_html|safe }}</div></section><section class="section"><h2>☆ Lista de desejos</h2><p class="muted">Os automóveis que {{ owner_word }} gostaria de ter.</p><div class="vehicle-grid">{{ wishlist_html|safe }}</div></section></main><script>
 const AERON_VIEWER_ID={{ viewer_id|tojson }};
 const AERON_TARGET_ID={{ target_id|tojson }};
 const AERON_OWN_PROFILE={{ own_profile|tojson }};
@@ -25325,7 +25317,7 @@ async function aeronBlockProfile(){if(!confirm('Queres bloquear este utilizador?
 
 </script></body></html>"""
     owner_word = "escolheste" if own_profile else "escolheu"
-    return render_template_string(template, banner_html=banner_html, avatar=avatar, name=target.nome or target.username, username=target.username, target_id=target.id, viewer_id=viewer.id, own_profile=own_profile, bio_html=bio_html, social_stats_html=social_stats_html, profile_actions_html=profile_actions_html, menu_actions_html=menu_actions_html, cards="".join(cards) or "<p class='muted'>Ainda não existem publicações.</p>", badge_html=badge_html, role_label=role_label, profession_html=profession_html, links_html=links_html, group_count=group_count, created_label=created_label, garage_html=garage_html, wishlist_html=wishlist_html, owner_word=owner_word, about_html=about_html)
+    return render_template_string(template, banner_html=banner_html, avatar=avatar, name=target.nome or target.username, username=target.username, target_id=target.id, viewer_id=viewer.id, own_profile=own_profile, bio_html=bio_html, social_stats_html=social_stats_html, profile_actions_html=profile_actions_html, menu_actions_html=menu_actions_html, cards="".join(cards) or "<p class='muted'>Ainda não existem publicações.</p>", badge_html=badge_html, role_label=role_label, profession_html=profession_html, links_html=links_html, group_count=group_count, created_label=created_label, garage_html=garage_html, wishlist_html=wishlist_html, owner_word=owner_word, about_html=about_html, viewer_is_admin=_aeron_is_admin(viewer))
 
 @app.route("/api/auto/upload-image", methods=["POST"])
 def aeron_auto_upload_image():
@@ -26488,7 +26480,7 @@ def aeron_api_admin_adjust_coins(user_id):
     return jsonify(status="ok", balance=target.moedas)
 
 def _aeron_can_create_promo(user):
-    return bool(user and (user.id in (1, 9) or user.role in ("admin", "verified", "creator")))
+    return bool(user and (user.id == 1 or user.role in ("admin", "verified", "creator")))
 
 @app.route("/api/aeron/promos", methods=["POST"])
 def aeron_api_create_promo():
@@ -28421,7 +28413,7 @@ def aeron_share_code():
     if not user: return _aeron_auto_json_error("Inicia sessão.", 401)
     role = str(getattr(user, "role", "user") or "user").lower()
     verified = AeronVerifiedBadge.query.filter_by(user_id=user.id).first() is not None
-    if not (verified or role in ("admin", "creator", "criador") or user.id in (1, 9)):
+    if not (verified or role in ("admin", "creator", "criador") or user.id == 1):
         # Qualquer pessoa pode partilhar o endereço público; o código de recompensa
         # continua reservado a contas verificadas, criadores e administradores.
         return jsonify(status="ok", code=None, eligible=False)
@@ -28752,6 +28744,8 @@ def aeron_role_application_page(kind):
         return redirect("/login")
     if kind not in ("verificado", "criador"):
         return "Formulário não encontrado.", 404
+    if _aeron_is_admin(user):
+        return "As candidaturas a verificado e criador não estão disponíveis para contas de administração.", 403
     app_type = "verified" if kind == "verificado" else "creator"
     existing = AeronRoleApplication.query.filter_by(user_id=user.id, application_type=app_type).order_by(AeronRoleApplication.created_at.desc()).first()
     if request.method == "POST":
