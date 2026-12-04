@@ -21842,8 +21842,8 @@ def aeron_mobile_home():
                                 text.style.cssText="white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6";
                                 if(m.tipo === "aeron_bot"){
                                     // Converte **negrito** em <strong> sem interpretar HTML enviado pelo utilizador.
-                                    const normalized=String(m.texto).replace(/\\r\\n/g,"\n").replace(/\\n/g,"\n").replace(/\\r/g,"\n");
-                                    const lines=normalized.split("\n");
+                                    const normalized=String(m.texto).replace(/\\r\\n/g,"\\n").replace(/\\\\n/g,"\\n").replace(/\\r/g,"\\n");
+                                    const lines=normalized.split("\\n");
                                     lines.forEach((line,index)=>{
                                         if(index)text.appendChild(document.createElement("br"));
                                         const autoBold=/^(🛡️\\s*INFORMAÇÃO DA EQUIPA AERON|Assunto:|Administração AERON|AERON — MASTERING PERFORMANCE)/i.test(line.trim());
