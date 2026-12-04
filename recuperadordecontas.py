@@ -6008,12 +6008,33 @@ def adicionar_moedas():
 
 @app.route('/banner/<path:filename>')
 def servir_banner(filename):
-    """Serve banners quer a BD guarde o nome com extensão quer sem ela."""
-    pasta = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static', 'banners')
-    filename = os.path.basename(filename.replace('\\', '/'))
+    """Serve banners e mantém compatibilidade com URLs antigas de ficheiros static."""
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    pasta = os.path.join(base_dir, 'static', 'banners')
+
+    filename = str(filename or '').replace(chr(92), '/').lstrip('/')
     print("A SERVIR BANNER:", filename)
 
-    candidatos = [filename] if os.path.splitext(filename)[1] else [filename + ext for ext in ('.png', '.jpg', '.jpeg', '.webp')]
+    # Alguns perfis antigos guardaram o logótipo como "static/...".
+    # Nesse caso, o ficheiro pertence a /static e não a /static/banners.
+    if filename.startswith('static/'):
+        return redirect('/' + filename, code=302)
+
+    # Aceitar também caminhos antigos que incluam "banners/".
+    if filename.startswith('banners/'):
+        filename = filename[len('banners/'):]
+
+    # Impedir que o nome saia da pasta de banners.
+    filename = os.path.basename(filename)
+    if not filename:
+        return "Banner não encontrado", 404
+
+    candidatos = (
+        [filename]
+        if os.path.splitext(filename)[1]
+        else [filename + ext for ext in ('.png', '.jpg', '.jpeg', '.webp')]
+    )
+
     for nome in candidatos:
         caminho = os.path.join(pasta, nome)
         if os.path.isfile(caminho):
@@ -16659,10 +16680,19 @@ def mobile_url_banner(valor):
     if not valor:
         return ""
 
+    # Corrigir caminhos antigos que ficaram guardados como /banner/static/...
+    # ou /banner/banners/..., sem os encaminhar para a pasta errada.
+    if valor.startswith("/banner/static/"):
+        return "/" + valor[len("/banner/"):]
+
+    if valor.startswith("/banner/banners/"):
+        valor = valor[len("/banner/banners/"):]
+        return "/banner/" + quote(valor)
+
     if valor.startswith(("http://", "https://", "/")):
         return valor
 
-    # Logótipos e outros ficheiros em /static não pertencem à pasta /static/banners.
+    # Logótipos e outros ficheiros em /static são servidos diretamente.
     if valor.startswith("static/"):
         return "/" + valor
 
@@ -16672,11 +16702,7 @@ def mobile_url_banner(valor):
     elif valor.startswith("banners/"):
         valor = valor.replace("banners/", "", 1)
 
-    elif valor.startswith("static/"):
-        valor = valor.replace("static/", "", 1)
-
     return "/banner/" + quote(valor)
-
 
 def mobile_privacidade(user):
 
@@ -20311,7 +20337,12 @@ def aeron_mobile_home():
 
                 let url = valor;
 
-                if (
+                // Corrigir valores antigos guardados como /banner/static/LOGO/...
+                if (url.startsWith("/banner/static/")) {
+                    url = url.substring("/banner".length);
+                } else if (url.startsWith("banner/static/")) {
+                    url = "/" + url.substring("banner/".length);
+                } else if (
                     !url.startsWith("http://") &&
                     !url.startsWith("https://") &&
                     !url.startsWith("/")
