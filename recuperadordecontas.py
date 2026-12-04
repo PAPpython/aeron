@@ -2591,7 +2591,7 @@ def register():
         banner="bannerdefault",
         avatares_comprados=json.dumps([]),
         banners_comprados=json.dumps([]),
-        role="user",  
+        role=("admin" if User.query.count() == 0 else "user"),
         moedas=0,
         ativo=False,                        # Começa desativado até verificar
         reactivation_code=token_inicial     # 🔥 SALVA O TOKEN AQUI DESDE O INÍCIO!
@@ -6805,12 +6805,9 @@ def is_admin(user_id=None):
     if not user:
         return False
 
-    # 👑 OWNER FIXO POR ID
-    if user.id == 1:
-        return True
-
-    # A conta nº 2 é reservada ao bot oficial e nunca deve obter permissões de administrador.
-    return user.id != 2 and user.role == "admin"
+    # A primeira conta criada (ID 1) é a administradora inicial.
+    # Não existe qualquer ID reservado para uma conta de bot.
+    return user.id == 1 or str(getattr(user, "role", "")).lower() == "admin"
                 
 def _aeron_delete_user_dependencies(user_id):
     """Apaga primeiro os registos dependentes da conta, respeitando a árvore de FKs.
@@ -6881,9 +6878,9 @@ def admin_delete_user(user_id):
     if not is_admin(admin_id):
         return jsonify(error="Sem permissão"), 403
 
-    # As duas primeiras contas são reservadas: nº 1 = administrador; nº 2 = bot AERON.
-    if user_id in (1, 2):
-        return jsonify(error="As contas nº 1 (administrador) e nº 2 (bot oficial AERON) estão protegidas e não podem ser apagadas."), 403
+    # A conta ID 1 é protegida para evitar perder a administração por engano.
+    if user_id == 1:
+        return jsonify(error="A conta principal de administração (ID 1) está protegida."), 403
 
     user = db.session.get(User, user_id)
     if not user:
@@ -6938,6 +6935,117 @@ def admin_delete_user(user_id):
         app.logger.exception("A conta foi apagada, mas não foi possível registar a ação administrativa.")
 
     return jsonify(status="ok", deleted_user_id=user_id, username=username_apagado)
+
+@app.route("/setup/full-reset", methods=["GET", "POST"])
+def aeron_setup_full_reset():
+    """Reinicialização total da base de dados, protegida por chave temporária."""
+    import os
+    import hmac
+
+    reset_key = os.environ.get("AERON_FULL_RESET_KEY", "")
+    if not reset_key:
+        return "Reinicialização desativada. Define temporariamente AERON_FULL_RESET_KEY nas variáveis do Render.", 503
+
+    if request.method == "GET":
+        html = (
+            '<!doctype html><html lang="pt"><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width,initial-scale=1">'
+            '<title>Reinicialização AERON</title>'
+            '<body style="background:#080d18;color:#eee;font-family:Arial;display:grid;place-items:center;min-height:100vh">'
+            '<form method="post" style="max-width:520px;padding:28px;background:#111b2d;border:1px solid #9b3030;border-radius:16px">'
+            '<h1 style="color:#ff7777">Reiniciar AERON</h1>'
+            '<p>Esta operação apaga permanentemente TODAS as contas e TODOS os dados: publicações, comentários, mensagens, grupos, notificações, candidaturas, moedas, configurações e restantes registos. O esquema das tabelas é mantido.</p>'
+            '<label>Chave temporária de reinicialização</label>'
+            '<input name="reset_key" type="password" required style="display:block;width:100%;padding:12px;margin:10px 0;box-sizing:border-box">'
+            '<label>Escreve APAGAR TUDO</label>'
+            '<input name="confirmation" required style="display:block;width:100%;padding:12px;margin:10px 0;box-sizing:border-box">'
+            '<button style="padding:13px 20px;background:#a52c3b;color:white;border:0;border-radius:8px;font-weight:bold">APAGAR TODA A BASE DE DADOS</button>'
+            '</form></body></html>'
+        )
+        return html
+
+    data = request.form if request.form else (request.get_json(silent=True) or {})
+    supplied_key = data.get("reset_key") or data.get("key") or ""
+    confirmation = data.get("confirmation") or ""
+    if not hmac.compare_digest(str(supplied_key), str(reset_key)):
+        return "Chave de reinicialização incorreta.", 403
+    if confirmation != "APAGAR TUDO":
+        return "Confirmação incorreta. Escreve exatamente APAGAR TUDO.", 400
+
+    try:
+        dialect = db.session.get_bind().dialect.name
+        tables = list(db.metadata.sorted_tables)
+        if not tables:
+            return "Não foram encontradas tabelas da aplicação.", 500
+
+        if dialect == "postgresql":
+            preparer = db.session.get_bind().dialect.identifier_preparer
+            names = []
+            for table in tables:
+                if table.schema:
+                    names.append(preparer.quote_schema(table.schema) + "." + preparer.quote(table.name))
+                else:
+                    names.append(preparer.quote(table.name))
+            db.session.execute(text("TRUNCATE TABLE " + ", ".join(names) + " RESTART IDENTITY CASCADE"))
+            db.session.commit()
+        elif dialect == "sqlite":
+            db.session.rollback()
+            engine = db.engine
+            with engine.connect() as conn:
+                conn.exec_driver_sql("PRAGMA foreign_keys=OFF")
+                conn.commit()
+                trans = conn.begin()
+                try:
+                    preparer = engine.dialect.identifier_preparer
+                    for table in reversed(tables):
+                        conn.exec_driver_sql("DELETE FROM " + preparer.quote(table.name))
+                    conn.exec_driver_sql("DELETE FROM sqlite_sequence")
+                    trans.commit()
+                except Exception:
+                    trans.rollback()
+                    raise
+                finally:
+                    conn.exec_driver_sql("PRAGMA foreign_keys=ON")
+        else:
+            raise RuntimeError("A reinicialização total só está preparada para PostgreSQL ou SQLite.")
+
+        # Apagar também os ficheiros enviados pelos utilizadores (fotos, anexos,
+        # mensagens, publicações, carros e imagens de bots), mantendo a pasta raiz.
+        import shutil
+        upload_root = app.config.get("UPLOAD_FOLDER", UPLOAD_FOLDER)
+        if os.path.isdir(upload_root):
+            try:
+                for entry in os.listdir(upload_root):
+                    full_path = os.path.join(upload_root, entry)
+                    try:
+                        if os.path.isdir(full_path) and not os.path.islink(full_path):
+                            shutil.rmtree(full_path)
+                        else:
+                            os.remove(full_path)
+                    except FileNotFoundError:
+                        pass
+                for folder_name in ("fotos", "aeron_auto", "messages", "posts"):
+                    os.makedirs(os.path.join(upload_root, folder_name), exist_ok=True)
+            except Exception:
+                app.logger.exception("A base de dados foi reiniciada, mas alguns ficheiros enviados não puderam ser removidos.")
+
+        session.clear()
+        return (
+            "<h1>Base de dados AERON reiniciada.</h1>"
+            "<p>Todas as contas e todos os dados foram apagados. O próximo registo será ID 1 e receberá automaticamente permissões de administrador.</p>"
+            "<p>Remove agora AERON_FULL_RESET_KEY das variáveis de ambiente do Render antes de voltares a abrir o registo.</p>", 200
+        )
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Falha na reinicialização total da base de dados AERON.")
+        return "A reinicialização falhou e a transação foi revertida. Consulta os logs do Render.", 500
+
+
+@app.route("/admin/delete-all-users", methods=["POST"])
+def admin_delete_all_users():
+    return jsonify(error="A eliminação total já não é feita pelo painel. Usa o procedimento temporário /setup/full-reset com AERON_FULL_RESET_KEY no Render."), 410
+
+
 
 @app.route("/admin/avisar-user", methods=["POST"])
 def avisar_user():
@@ -7220,10 +7328,8 @@ def google_complete():
         elif User.query.filter_by(email=email).first():
             error = "Já existe uma conta com este email. Tenta iniciar sessão."
         else:
-            user = User(username=username, email=email, password=hash_password(password), provider="google", google_name=session.get("google_pending_name"), google_picture=session.get("google_pending_picture"), avatar="default", banner="bannerdefault", avatares_comprados=json.dumps([]), banners_comprados=json.dumps([]), moedas=0, role="user")
+            user = User(username=username, email=email, password=hash_password(password), provider="google", google_name=session.get("google_pending_name"), google_picture=session.get("google_pending_picture"), avatar="default", banner="bannerdefault", avatares_comprados=json.dumps([]), banners_comprados=json.dumps([]), moedas=0, role=("admin" if User.query.count() == 0 else "user"))
             db.session.add(user); db.session.commit()
-            if user.id == 1:
-                user.role = "admin"; db.session.commit()
             next_url = session.get("google_next", "/desktop/home")
             session.clear(); session["user_id"] = user.id; session["security_user"] = user.id; session.permanent = True
             return redirect(next_url if next_url in ("/desktop/home", "/mobile/home") else "/desktop/home")
@@ -7291,16 +7397,11 @@ def register_google():
         banners_comprados=json.dumps([]),
 
         moedas=0,
-        role="user"
+        role=("admin" if User.query.count() == 0 else "user")
     )
 
     db.session.add(user)
     db.session.commit()
-
-    # 🔥 Se for o primeiro utilizador, torna-o admin
-    if user.id == 1:
-        user.role = "admin"
-        db.session.commit()
 
     google_login_state["exists"] = True
     google_login_state["id"] = user.id
@@ -8194,6 +8295,8 @@ Promover Admin</button></div>
 Remover Admin</button></div>
 <div class="card"><button onclick="acao('delete-user')">🗑
 Apagar Conta</button></div>
+<div class="card" style="border:1px solid #a33b4b"><button style="background:#8f2638;color:white" onclick="eliminarTodasContas()">⚠️
+ELIMINAR TODAS AS CONTAS</button><small style="display:block;color:#fecaca;margin-top:8px">A reinicialização total agora é feita por um procedimento temporário protegido por chave no Render.</small></div>
 <div class="card"><button onclick="location.href='/admin/tickets'">🎫
 Tickets</button></div>
 <div class="card"><button onclick="location.href='/admin/tickets?section=reports'">🚨
@@ -8229,13 +8332,24 @@ async function acao(tipo){{
   else if(tipo==='ban-ia')await enviar('/admin/ban-ia/'+id,'POST',{{}});
   else if(tipo==='promote')await enviar('/admin/promote','POST',{{admin_id:{user.id},user_id:id}});
   else if(tipo==='demote')await enviar('/admin/demote','POST',{{admin_id:{user.id},user_id:id}});
-  else if(tipo==='delete-user'){{if(id==='1'||id==='2')throw new Error('As contas 1 (administrador) e 2 (bot AERON) estão protegidas.');if(!confirm('ATENÇÃO: vais apagar permanentemente a conta ID '+id+' e os respetivos dados associados. Continuar?'))return;await enviar('/admin/delete-user/'+id,'DELETE',{{}})}}
+  else if(tipo==='delete-user'){{if(id==='1')throw new Error('A conta 1 (administrador) está protegida.');if(!confirm('ATENÇÃO: vais apagar permanentemente a conta ID '+id+' e os respetivos dados associados. Continuar?'))return;await enviar('/admin/delete-user/'+id,'DELETE',{{}})}}
   else if(tipo==='delete-post'){{id=prompt('ID do post a apagar:');if(!id)return;await enviar('/admin/posts/'+encodeURIComponent(id),'DELETE',{{admin_id:{user.id}}})}}
   else if(tipo==='delete-comment'){{id=prompt('ID do comentário a apagar:');if(!id)return;await enviar('/admin/comments/'+encodeURIComponent(id),'DELETE',{{admin_id:{user.id}}})}}
   n.textContent='Operação concluída com sucesso.';
  }}catch(e){{n.textContent='Não foi possível concluir: '+e.message;}}
 }}
 const coinsForm=document.getElementById('admin-coins-form');if(coinsForm)coinsForm.addEventListener('submit',async e=>{{e.preventDefault();const f=new FormData(e.target);const out=document.getElementById('admin-coins-result');try{{const d=await enviar('/admin/add-moedas','POST',{{user_id:Number(f.get('user_id')),moedas:Number(f.get('moedas'))}});out.textContent='Moedas adicionadas. Novo saldo: '+d.moedas;e.target.reset()}}catch(x){{out.textContent=x.message}}}});
+async function eliminarTodasContas(){{
+ const n=document.getElementById('notice');
+ if(!confirm('ATENÇÃO: esta ação elimina permanentemente todos os utilizadores e respetivos dados. Queres continuar?'))return;
+ const password=prompt('Por segurança, introduz a palavra-passe ATUAL da conta administradora ID 1:');
+ if(password===null)return;
+ if(!password){{n.textContent='A palavra-passe é obrigatória.';return;}}
+ const confirmacao=prompt('Escreve ELIMINAR TODAS para confirmar:');
+ if(confirmacao!=='ELIMINAR TODAS'){{n.textContent='Operação cancelada: a confirmação não corresponde.';return;}}
+ try{{const d=await enviar('/admin/delete-all-users','POST',{{password}});n.textContent=d.message||'Contas eliminadas.';}}
+ catch(e){{n.textContent='Não foi possível eliminar as contas: '+e.message;}}
+}}
 async function perfilAdmin(tipo){{const out=document.getElementById('admin-profile-result');let id=prompt('ID do utilizador:');if(!id||!/^[0-9]+$/.test(id))return;try{{if(tipo==='verified'){{const valor=confirm('OK = atribuir selo verificado; Cancelar = remover selo.');const d=await enviar('/admin/verified/'+id,'POST',{{verified:valor}});out.textContent=d.message;}}else{{const cargo=prompt('Cargo: user, moderator, admin, verificado ou patrocinador','user');if(!cargo)return;const d=await enviar('/admin/profile-role','POST',{{user_id:Number(id),role:cargo.toLowerCase()}});out.textContent=d.message;}}}}catch(e){{out.textContent=e.message}}}}
 </script></body></html>'''
 
@@ -14718,7 +14832,7 @@ def mobile_register():
             avatares_comprados=json.dumps([]),
             banners_comprados=json.dumps([]),
 
-            role="user",
+            role=("admin" if User.query.count() == 0 else "user"),
             moedas=0,
 
             ativo=True,
@@ -19402,21 +19516,21 @@ def aeron_mobile_home():
             </div>
 
 
-            <!-- CANDIDATURAS: aparecem no início, antes das publicações -->
-            <section id="aeron-application-shortcuts" style="margin:18px 0 24px;padding:18px;border:1px solid #d6ad42;border-radius:16px;background:linear-gradient(135deg,#101d30,#172943);box-shadow:0 12px 30px #0003">
-                <div style="margin-bottom:13px">
-                    <h2 style="margin:0 0 6px;color:#e7c96d;font-size:20px">🏅 Faz parte da identidade AERON</h2>
-                    <p style="margin:0;color:#cbd5e1;font-size:13px">Queres obter o selo de verificado ou tornar-te criador de conteúdo? Envia a tua candidatura à equipa AERON.</p>
-                </div>
-                <div style="display:flex;gap:12px;flex-wrap:wrap">
-                    <a href="/candidatura/verificado" style="display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:13px 18px;border-radius:10px;background:linear-gradient(100deg,#d9bd68,#f0d98f);color:#101827;text-decoration:none;font-weight:900;box-shadow:0 5px 16px #0003">✓ Concorrer a verificado</a>
-                    <a href="/candidatura/criador" style="display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:13px 18px;border-radius:10px;background:linear-gradient(100deg,#2868ad,#438bd1);color:white;text-decoration:none;font-weight:900;box-shadow:0 5px 16px #0003">★ Concorrer a criador de conteúdo</a>
-                </div>
-            </section>
-
             <!-- FEED -->
 
             <section id="feed-section">
+
+                <!-- CANDIDATURAS: visíveis exclusivamente quando o Feed está aberto -->
+                <section id="aeron-application-shortcuts" style="margin:18px 0 24px;padding:18px;border:1px solid #d6ad42;border-radius:16px;background:linear-gradient(135deg,#101d30,#172943);box-shadow:0 12px 30px #0003">
+                    <div style="margin-bottom:13px">
+                        <h2 style="margin:0 0 6px;color:#e7c96d;font-size:20px">🏅 Faz parte da identidade AERON</h2>
+                        <p style="margin:0;color:#cbd5e1;font-size:13px">Queres obter o selo de verificado ou tornar-te criador de conteúdo? Envia a tua candidatura à equipa AERON.</p>
+                    </div>
+                    <div style="display:flex;gap:12px;flex-wrap:wrap">
+                        <a href="/candidatura/verificado" style="display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:13px 18px;border-radius:10px;background:linear-gradient(100deg,#d9bd68,#f0d98f);color:#101827;text-decoration:none;font-weight:900;box-shadow:0 5px 16px #0003">✓ Concorrer a verificado</a>
+                        <a href="/candidatura/criador" style="display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:13px 18px;border-radius:10px;background:linear-gradient(100deg,#2868ad,#438bd1);color:white;text-decoration:none;font-weight:900;box-shadow:0 5px 16px #0003">★ Concorrer a criador de conteúdo</a>
+                    </div>
+                </section>
 
                 <div class="section-heading">
 
@@ -22871,7 +22985,7 @@ def aeron_mobile_home():
 
     pagina_home = render_template_string(html_home)
 
-    if user.id == 2:
+    if _aeron_is_admin(user):
         pagina_home = pagina_home.replace(
             """<button id="aeron-support-menu" onclick="abrirLink('/suporte/new')">🎧 Suporte</button>""",
             """<button type="button" onclick="abrirLink('/admin/bots')">🤖 Editar bots AERON</button><button id="aeron-support-menu" onclick="abrirLink('/suporte/new')">🎧 Suporte</button>""",
@@ -24717,8 +24831,9 @@ def _aeron_current_user():
     return user
 
 def _aeron_is_admin(user):
-    # A conta nº 1 é a conta principal de administração. A conta nº 2 é reservada ao bot.
-    return bool(user and user.id == 1)
+    # A primeira conta (ID 1) é admin por defeito; administradores promovidos
+    # também mantêm acesso. Nenhum ID é reservado para bots.
+    return bool(user and (user.id == 1 or str(getattr(user, "role", "")).lower() == "admin"))
 
 def _aeron_public_badges(user):
     """Devolve cargos reais da conta para apresentar no feed e no perfil."""
@@ -26505,8 +26620,18 @@ def aeron_api_announcements():
         item = AeronAnnouncement(admin_id=admin.id, title=title, message=message,
                                  pinned=bool(data.get("pinned", True)), expires_at=expires)
         db.session.add(item)
+        db.session.flush()
+        # Os avisos oficiais passam a chegar ao centro de notificações de cada conta.
+        # Não são apresentados como banners globais no Feed nem no ecrã de entrada.
+        recipients = User.query.filter(User.ativo.is_(True), User.id != admin.id).all()
+        for recipient in recipients:
+            db.session.add(Notification(
+                id=str(uuid.uuid4()), user_id=recipient.id, tipo="announcement",
+                origem_id=2 if db.session.get(User, 2) else admin.id,
+                mensagem=(title + ": " + message)[:500]
+            ))
         db.session.commit()
-        return jsonify(status="ok", id=item.id), 201
+        return jsonify(status="ok", id=item.id, notifications_sent=len(recipients)), 201
     now = datetime.utcnow()
     rows = AeronAnnouncement.query.filter_by(active=True).filter(
         or_(AeronAnnouncement.expires_at.is_(None), AeronAnnouncement.expires_at > now)
@@ -26913,24 +27038,17 @@ def aeron_api_club_poll_vote(poll_id):
     db.session.commit()
     return jsonify(status="ok")
 
-# Mensagens automáticas AERON: utilizam exclusivamente a conta nº 2.
+# Mensagens automáticas AERON: usam a conta administradora como remetente
+# técnico, sem reservar ou transformar a conta ID 2 num bot.
 def _aeron_bot_user_id():
-    """A conta nº 2 é a única conta emissora oficial dos bots AERON."""
-    bot_user = db.session.get(User, 2)
-    return bot_user.id if bot_user else None
+    admin_user = db.session.get(User, 1)
+    return admin_user.id if admin_user and _aeron_is_admin(admin_user) else None
 
 def _aeron_send_bot_dm(recipient_id, text_value, kind="text", bot_type="welcome"):
     bot_id = _aeron_bot_user_id()
     if not bot_id or not db.session.get(User, int(recipient_id)):
         return None
     bot_user = db.session.get(User, bot_id)
-    # A conta nº 2 é a identidade oficial do bot e recebe o nome/avatar configurados.
-    if bot_user and bot_id == 2:
-        config = _aeron_bot_config(bot_type) if "_aeron_bot_config" in globals() else None
-        if hasattr(bot_user, "nome"):
-            bot_user.nome = config.bot_name if config else "AERON bot"
-        if hasattr(bot_user, "avatar"):
-            bot_user.avatar = config.avatar_url if config else "/static/LOGO/AERON.png"
     message = Message(id=str(uuid.uuid4()), from_user_id=bot_id, to_user_id=int(recipient_id),
                       texto=str(text_value)[:5000], tipo=kind, lida=False, data=datetime.utcnow())
     db.session.add(message)
@@ -27003,11 +27121,8 @@ def aeron_admin_bots_page():
     admin = mobile_user_atual()
     if not admin:
         return redirect("/desktop")
-    if admin.id != 2:
-        return "Esta área só pode ser utilizada pela conta oficial do bot AERON (conta nº 2).", 403
-    if getattr(admin, "role", None) != "bot":
-        admin.role = "bot"
-        db.session.commit()
+    if not _aeron_is_admin(admin):
+        return "Esta área só pode ser utilizada pela administração AERON.", 403
     return render_template_string(r"""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Bots</title><style>body{margin:0;background:#080d18;color:#eef4ff;font:15px Arial;padding:22px}.wrap{max-width:950px;margin:auto}.card{background:#101d30;border:1px solid #354d6c;border-radius:16px;padding:20px;margin:14px 0}.muted{color:#a9bad1}input,textarea,select{box-sizing:border-box;width:100%;padding:11px;margin:6px 0 12px;border-radius:9px;border:1px solid #405776;background:#081322;color:white}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}.btn{padding:11px 15px;border:0;border-radius:9px;background:#d7b85f;color:#101827;font-weight:800;cursor:pointer}.secondary{background:#263d5b;color:white}label{display:block;color:#dbe5f3;font-weight:700}h1,h2{color:#e7c96d}small{color:#a9bad1}</style><main class="wrap"><a href="/desktop/home" style="color:#e7c96d">← Voltar à AERON</a><h1>🤖 Gestão de Bots AERON</h1><p class="muted">Configura o nome, avatar, selo verificado, estado e mensagens automáticas de cada bot.</p><div class="grid"><section class="card"><h2>👋 Bot de boas-vindas</h2><p class="muted">Envia automaticamente uma mensagem privada de boas-vindas a cada nova conta criada.</p><form data-type="welcome"><label>Nome do bot<input name="bot_name" value="AERON Boas-vindas"></label><label>Imagem/avatar (URL)<input name="avatar_url" value="/static/LOGO/AERON.png"></label><label>Ou carregar fotografia do bot<input type="file" name="avatar_file" accept="image/png,image/jpeg,image/webp,image/gif"></label><label><input type="checkbox" name="verified" checked> Cargo verificado</label><label><input type="checkbox" name="enabled" checked> Ativo</label><label>Título da mensagem privada<input name="title_template" maxlength="200" placeholder="Bem-vindo à AERON!"></label><label>Mensagem (usa {username} e {name})<textarea name="message_template" rows="5" placeholder="Bem-vindo à AERON, @{username}!">👋 Bem-vindo à AERON, @{username}! Estamos felizes por te receber na comunidade.</textarea></label><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn" type="submit">Guardar bot</button><button class="btn secondary" type="button" data-send-bot="welcome">Enviar mensagem aos utilizadores</button></div></form></section><section class="card"><h2>🎂 Bot de aniversários</h2><p class="muted">Envia uma mensagem privada ao aniversariante e aos seus amigos no dia do aniversário. O prémio de 1500 moedas continua associado à publicação no próprio dia.</p><form data-type="birthday"><label>Nome do bot<input name="bot_name" value="AERON Aniversários"></label><label>Imagem/avatar (URL)<input name="avatar_url" value="/static/LOGO/AERON.png"></label><label>Ou carregar fotografia do bot<input type="file" name="avatar_file" accept="image/png,image/jpeg,image/webp,image/gif"></label><label><input type="checkbox" name="verified" checked> Cargo verificado</label><label><input type="checkbox" name="enabled" checked> Ativo</label><label>Título da mensagem privada<input name="title_template" maxlength="200" placeholder="Feliz aniversário!"></label><label>Mensagem (usa {username})<textarea name="message_template" rows="5">🎂 Feliz aniversário, @{username}! Ao publicares hoje, recebes 1500 moedas e o cargo Aniversariante!</textarea></label><small>O sistema já envia parabéns aos amigos através da lista de amizades. O bónus é atribuído uma vez por ano quando publicas no dia do teu aniversário.</small><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn" type="submit">Guardar bot</button><button class="btn secondary" type="button" data-send-bot="birthday">Enviar mensagem aos utilizadores</button></div></form></section><section class="card"><h2>📢 Bot de avisos</h2><p class="muted">Publica novidades na página /avisos e envia uma mensagem privada aos utilizadores ativos.</p><form data-type="announcement"><label>Nome do bot<input name="bot_name" value="AERON Avisos"></label><label>Imagem/avatar (URL)<input name="avatar_url" value="/static/LOGO/AERON.png"></label><label>Ou carregar fotografia do bot<input type="file" name="avatar_file" accept="image/png,image/jpeg,image/webp,image/gif"></label><label><input type="checkbox" name="verified" checked> Cargo verificado</label><label><input type="checkbox" name="enabled" checked> Ativo</label><label>Título da mensagem privada<input name="title_template" maxlength="200" placeholder="Novidades AERON"></label><label>Mensagem padrão<textarea name="message_template" rows="4">📢 Novidade AERON: {message}</textarea></label><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn" type="submit">Guardar bot</button><button class="btn secondary" type="button" data-send-bot="announcement">Enviar mensagem aos utilizadores</button></div></form><hr style="border-color:#354d6c;margin:18px 0"><h3>Enviar aviso a todos</h3><p class="muted">Escreve o título e o texto. O aviso ficará disponível em /avisos e será enviado por mensagem privada pelo bot.</p><form id="broadcast-form"><label>Título<input name="title" required maxlength="160"></label><label>Mensagem<textarea name="message" required rows="4" maxlength="4000"></textarea></label><label><input type="checkbox" name="pinned" checked> Fixar aviso no site</label><button class="btn">Publicar e notificar todos</button></form></section></div><p id="status" class="muted" role="status"></p></main><script>const statusBox=document.getElementById('status');async function sendForm(form,url){const data=new FormData(form);if(form.querySelector('[name=verified]'))data.set('verified',form.querySelector('[name=verified]').checked?'true':'false');if(form.querySelector('[name=enabled]'))data.set('enabled',form.querySelector('[name=enabled]').checked?'true':'false');if(form.querySelector('[name=pinned]'))data.set('pinned',form.querySelector('[name=pinned]').checked?'true':'false');const r=await fetch(url,{method:'POST',credentials:'same-origin',body:data});const d=await r.json();if(!r.ok)throw Error(d.error||'Não foi possível guardar.');return d}document.querySelectorAll('form[data-type]').forEach(form=>{fetch('/admin/api/bots/'+form.dataset.type,{credentials:'same-origin'}).then(r=>r.json()).then(d=>{if(!d.config)return;for(const [k,v] of Object.entries(d.config)){const field=form.elements[k];if(field){if(field.type==='checkbox')field.checked=!!v;else if(field.type!=='file')field.value=v??''}}}).catch(()=>{});form.addEventListener('submit',async e=>{e.preventDefault();try{await sendForm(form,'/admin/api/bots/'+form.dataset.type);statusBox.textContent='Configuração guardada.'}catch(x){statusBox.textContent=x.message}})});document.querySelectorAll('[data-send-bot]').forEach(button=>button.addEventListener('click',async()=>{const form=button.closest('form[data-type]');if(!form)return;button.disabled=true;try{await sendForm(form,'/admin/api/bots/'+button.dataset.sendBot);const r=await fetch('/admin/api/bots/'+button.dataset.sendBot+'/send',{method:'POST',credentials:'same-origin'});const d=await r.json();if(!r.ok)throw Error(d.error||'Não foi possível enviar.');statusBox.textContent='Mensagem privada enviada a '+d.sent+' utilizador(es).'}catch(e){statusBox.textContent=e.message}finally{button.disabled=false}}));document.getElementById('broadcast-form').addEventListener('submit',async e=>{e.preventDefault();try{await sendForm(e.target,'/admin/api/bots/broadcast');e.target.reset();statusBox.textContent='Aviso publicado e enviado aos utilizadores.'}catch(x){statusBox.textContent=x.message}});</script></html>""")
 
 @app.route("/uploads/aeron_bots/<path:filename>")
@@ -27018,7 +27133,7 @@ def aeron_serve_bot_avatar(filename):
 @app.route("/admin/api/bots/<bot_type>", methods=["GET", "POST"])
 def aeron_admin_bot_config(bot_type):
     admin = mobile_user_atual()
-    if not admin or admin.id != 2: return _aeron_auto_json_error("Apenas a conta oficial do bot AERON (nº 2) pode editar esta configuração.", 403)
+    if not admin or not _aeron_is_admin(admin): return _aeron_auto_json_error("Apenas a administração AERON pode editar esta configuração.", 403)
     if bot_type not in ("welcome", "birthday", "announcement"):
         return _aeron_auto_json_error("Tipo de bot inválido.", 404)
     config = _aeron_bot_config(bot_type)
@@ -27047,23 +27162,12 @@ def aeron_admin_bot_config(bot_type):
     config.message_template = str(data.get("message_template") or "").strip()[:5000]
     config.title_template = str(data.get("title_template") or "").strip()[:200]
     db.session.commit()
-    bot_id = _aeron_bot_user_id()
-    if bot_id:
-        bot_user = db.session.get(User, bot_id)
-        if bot_user and bot_id == 2:
-            if hasattr(bot_user, "nome"): bot_user.nome = config.bot_name
-            if hasattr(bot_user, "avatar"): bot_user.avatar = config.avatar_url
-            verified_row = AeronVerifiedBadge.query.filter_by(user_id=bot_id).first()
-            any_verified_bot = AeronBotConfig.query.filter_by(verified=True, enabled=True).first() is not None
-            if any_verified_bot and not verified_row: db.session.add(AeronVerifiedBadge(user_id=bot_id, reason="Bot oficial AERON"))
-            if not any_verified_bot and verified_row: db.session.delete(verified_row)
-            db.session.commit()
     return jsonify(status="ok", saved=True)
 
 @app.route("/admin/api/bots/broadcast", methods=["POST"])
 def aeron_admin_bot_broadcast():
     admin = mobile_user_atual()
-    if not admin or admin.id != 2: return _aeron_auto_json_error("Apenas a conta oficial do bot AERON (nº 2) pode publicar avisos.", 403)
+    if not admin or not _aeron_is_admin(admin): return _aeron_auto_json_error("Apenas a administração AERON pode publicar avisos.", 403)
     config = _aeron_bot_config("announcement")
     if config and not config.enabled: return _aeron_auto_json_error("O bot de avisos está desativado.", 409)
     data = request.form if request.form else (request.get_json(silent=True) or {})
@@ -27086,8 +27190,8 @@ def aeron_admin_bot_broadcast():
 @app.route("/admin/api/bots/<bot_type>/send", methods=["POST"])
 def aeron_admin_bot_send_to_users(bot_type):
     admin = mobile_user_atual()
-    if not admin or admin.id != 2:
-        return _aeron_auto_json_error("Apenas a conta oficial do bot AERON (nº 2) pode enviar estas mensagens.", 403)
+    if not admin or not _aeron_is_admin(admin):
+        return _aeron_auto_json_error("Apenas a administração AERON pode enviar estas mensagens.", 403)
     if bot_type not in ("welcome", "birthday"):
         return _aeron_auto_json_error("Este envio manual só está disponível para os bots de boas-vindas e aniversários.", 400)
     config = _aeron_bot_config(bot_type)
@@ -27140,7 +27244,7 @@ def _aeron_send_first_welcome(user):
         return False
     bot_id = _aeron_bot_user_id()
     if not bot_id or bot_id == user.id:
-        app.logger.warning("Bot AERON sem conta emissora válida: confirma que a conta nº 2 existe.")
+        app.logger.warning("Bot AERON sem conta administradora emissora válida.")
         return False
     text_value = _aeron_bot_template("welcome",
         "👋 Bem-vindo à AERON, @{username}!\n\nEstamos felizes por te receber na nossa comunidade. Explora o feed, encontra amigos, partilha os teus momentos e descobre tudo o que a AERON tem para oferecer.\n\n🚀 Diverte-te!",
@@ -27864,11 +27968,7 @@ def aeron_user_warnings_api():
     if not user:
         return jsonify(status="error", error="Inicia sessão."), 401
     rows = AeronUserWarning.query.filter_by(user_id=user.id).order_by(AeronUserWarning.created_at.desc()).limit(100).all()
-    announcements = AeronAnnouncement.query.filter_by(active=True).filter(
-        or_(AeronAnnouncement.expires_at.is_(None), AeronAnnouncement.expires_at > datetime.utcnow())
-    ).order_by(AeronAnnouncement.pinned.desc(), AeronAnnouncement.created_at.desc()).limit(50).all()
     items = [{"id":w.id,"kind":"warning","title":w.title,"reason":w.reason,"created_at":w.created_at.isoformat(),"read":bool(w.read_at)} for w in rows]
-    items.extend({"id":a.id,"kind":"announcement","title":a.title,"reason":a.message,"created_at":a.created_at.isoformat(),"read":True,"pinned":bool(a.pinned)} for a in announcements)
     items.sort(key=lambda x: x.get("created_at") or "", reverse=True)
     return jsonify(status="ok", items=items[:100])
 
@@ -27910,9 +28010,7 @@ def aeron_user_warnings_page():
     user = mobile_user_atual()
     if not user: return redirect("/mobile")
     rows = AeronUserWarning.query.filter_by(user_id=user.id).order_by(AeronUserWarning.created_at.desc()).limit(100).all()
-    announcements = AeronAnnouncement.query.filter_by(active=True).filter(or_(AeronAnnouncement.expires_at.is_(None), AeronAnnouncement.expires_at > datetime.utcnow())).order_by(AeronAnnouncement.pinned.desc(), AeronAnnouncement.created_at.desc()).limit(50).all()
     card_items = [f'<article style="background:#111c2d;border:1px solid #334155;border-radius:12px;padding:16px;margin:12px 0"><b>⚠️ {escape(w.title)}</b><p style="white-space:pre-wrap">{escape(w.reason)}</p><small>{w.created_at.strftime("%d/%m/%Y %H:%M UTC")}</small></article>' for w in rows]
-    card_items += [f'<article style="background:#111c2d;border:1px solid #d6ad42;border-radius:12px;padding:16px;margin:12px 0"><b>📢 {escape(a.title)}</b><p style="white-space:pre-wrap">{escape(a.message)}</p><small>{a.created_at.strftime("%d/%m/%Y %H:%M UTC")}</small></article>' for a in announcements]
     cards = "".join(card_items) or '<p>Não tens avisos.</p>'
     return f'<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Avisos — AERON</title><body style="margin:0;background:#080d18;color:#edf4ff;font-family:Arial;padding:24px"><main style="max-width:850px;margin:auto"><a href="/desktop" style="color:#e7c96d">← Voltar à AERON</a><h1>🔔 Avisos</h1>{cards}</main></body></html>'
 
@@ -28550,7 +28648,7 @@ def aeron_inject_global_notice_and_update(response):
             html = response.get_data(as_text=True)
             if "</body>" in html and "aeron-global-update-check" not in html:
                 current = str(os.environ.get("AERON_APP_VERSION", "1.0.0"))
-                script = r'''<style>#aeron-pinned-notice{margin:14px auto;max-width:900px;padding:16px 20px;border:1px solid #c9a84f;border-left:5px solid #e4c46a;border-radius:14px;background:linear-gradient(120deg,#17263b,#101827);color:#f5edcf;box-shadow:0 8px 25px #0005}#aeron-pinned-notice small{color:#cbbd91}#aeron-update-modal{position:fixed;inset:0;z-index:999999;background:#030712d9;display:none;place-items:center;padding:20px}#aeron-update-modal>div{max-width:520px;width:100%;background:#101d30;border:1px solid #c9a84f;border-radius:18px;padding:24px;color:#eef4ff;font:15px Arial}#aeron-update-modal button{padding:12px 16px;border:0;border-radius:9px;background:#e4c46a;font-weight:bold;cursor:pointer}</style><div id="aeron-update-modal"><div><h2>🚀 Nova atualização AERON</h2><p id="aeron-update-version"></p><pre id="aeron-update-changes" style="white-space:pre-wrap;color:#b9c8dc"></pre><button id="aeron-update-now">Atualizar e reiniciar</button><button id="aeron-update-later" style="background:#2b405e;color:white;margin-left:8px">Mais tarde</button></div></div><script id="aeron-global-update-check">(function(){const version=localStorage.getItem('aeron_client_version')||__AERON_VERSION__;fetch('/api/aeron/onboarding/status',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).then(d=>{if(d&&d.required&&location.pathname!='/onboarding/referral')location.replace('/onboarding/referral')}).catch(()=>{});fetch('/mobile/me',{credentials:'same-origin'}).then(r=>{if(!r.ok||document.getElementById('aeron-quick-menu'))return;if(!['/desktop/home','/mobile/home'].includes(location.pathname))return;const originalMenu=document.querySelector('.menu-button');if(originalMenu)originalMenu.style.display='none';const wrap=document.createElement('div');wrap.id='aeron-quick-menu';wrap.style.cssText='position:fixed;top:14px;right:14px;z-index:99990;display:flex;flex-direction:row-reverse;align-items:center;gap:7px;font:14px Arial';const b=document.createElement('button');b.textContent='⋯';b.title='Mais opções';b.style.cssText='width:42px;height:42px;box-sizing:border-box;border-radius:12px;border:1px solid #b99a4e;background:#101d30;color:#e7c96d;font-size:27px;line-height:1;cursor:pointer;display:grid;place-items:center';const hamburger=document.createElement('button');hamburger.type='button';hamburger.title='Abrir navegação';hamburger.setAttribute('aria-label','Abrir navegação');hamburger.innerHTML='<span style="display:grid;gap:5px;width:19px"><i style="height:2px;background:#e7c96d;border-radius:2px"></i><i style="height:2px;background:#e7c96d;border-radius:2px"></i><i style="height:2px;background:#e7c96d;border-radius:2px"></i></span>';hamburger.style.cssText='width:42px;height:42px;box-sizing:border-box;border-radius:12px;border:1px solid #b99a4e;background:#101d30;color:#e7c96d;cursor:pointer;display:grid;place-items:center;padding:0';const m=document.createElement('div');m.style.cssText='display:none;position:absolute;right:0;top:49px;min-width:190px;background:#101d30;border:1px solid #405776;border-radius:12px;padding:8px;box-shadow:0 12px 30px #0008';[['Partilhar site AERON','/share-aeron'],['Salas de voz','/voice-rooms'],['Convites de grupos','/group-invites']].forEach(x=>{const a=document.createElement('a');a.href=x[1];a.textContent=x[0];a.style.cssText='display:block;padding:10px;color:#eef4ff;text-decoration:none;border-radius:8px';m.append(a)});b.onclick=()=>m.style.display=m.style.display==='block'?'none':'block';hamburger.onclick=()=>{if(typeof window.toggleMenu==='function'){window.toggleMenu();return}const menu=document.getElementById('menu')||document.querySelector('details.menu');if(menu){if(menu.tagName==='DETAILS')menu.open=!menu.open;else menu.style.display=menu.style.display==='block'?'none':'block'}};wrap.append(b, hamburger, m);document.body.append(wrap)}).catch(()=>{});async function check(){try{const r=await fetch('/api/aeron/announcements',{credentials:'same-origin'});if(r.ok){const d=await r.json();const a=(d.announcements||[]).find(x=>x.pinned);if(a&&!document.getElementById('aeron-pinned-notice')){const box=document.createElement('section');box.id='aeron-pinned-notice';const h=document.createElement('strong');h.textContent='📢 '+a.title;const p=document.createElement('p');p.textContent=a.message;const sm=document.createElement('small');sm.textContent='Aviso oficial AERON';box.append(h,p,sm);const main=document.querySelector('main')||document.body;main.prepend(box)}}const u=await fetch('/api/aeron/update-check?platform=desktop&current='+encodeURIComponent(version),{credentials:'same-origin'});if(u.ok){const d=await u.json();if(d.has_update){document.getElementById('aeron-update-version').textContent='Versão '+d.version+' disponível.';document.getElementById('aeron-update-changes').textContent=d.changes||'Melhorias e correções.';document.getElementById('aeron-update-modal').style.display='grid';document.getElementById('aeron-update-now').onclick=()=>{localStorage.setItem('aeron_client_version',d.version);location.reload()};document.getElementById('aeron-update-later').onclick=()=>document.getElementById('aeron-update-modal').style.display='none'}}}catch(e){}}check();setInterval(check,120000)})();</script>'''.replace('__AERON_VERSION__', json.dumps(current))
+                script = r'''<style>#aeron-update-modal{position:fixed;inset:0;z-index:999999;background:#030712d9;display:none;place-items:center;padding:20px}#aeron-update-modal>div{max-width:520px;width:100%;background:#101d30;border:1px solid #c9a84f;border-radius:18px;padding:24px;color:#eef4ff;font:15px Arial}#aeron-update-modal button{padding:12px 16px;border:0;border-radius:9px;background:#e4c46a;font-weight:bold;cursor:pointer}</style><div id="aeron-update-modal"><div><h2>🚀 Nova atualização AERON</h2><p id="aeron-update-version"></p><pre id="aeron-update-changes" style="white-space:pre-wrap;color:#b9c8dc"></pre><button id="aeron-update-now">Atualizar e reiniciar</button><button id="aeron-update-later" style="background:#2b405e;color:white;margin-left:8px">Mais tarde</button></div></div><script id="aeron-global-update-check">(function(){const version=localStorage.getItem('aeron_client_version')||__AERON_VERSION__;fetch('/api/aeron/onboarding/status',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).then(d=>{if(d&&d.required&&location.pathname!='/onboarding/referral')location.replace('/onboarding/referral')}).catch(()=>{});fetch('/mobile/me',{credentials:'same-origin'}).then(r=>{if(!r.ok||document.getElementById('aeron-quick-menu'))return;if(!['/desktop/home','/mobile/home'].includes(location.pathname))return;const originalMenu=document.querySelector('.menu-button');if(originalMenu)originalMenu.style.display='none';const wrap=document.createElement('div');wrap.id='aeron-quick-menu';wrap.style.cssText='position:fixed;top:14px;right:14px;z-index:99990;display:flex;flex-direction:row-reverse;align-items:center;gap:7px;font:14px Arial';const b=document.createElement('button');b.textContent='⋯';b.title='Mais opções';b.style.cssText='width:42px;height:42px;box-sizing:border-box;border-radius:12px;border:1px solid #b99a4e;background:#101d30;color:#e7c96d;font-size:27px;line-height:1;cursor:pointer;display:grid;place-items:center';const hamburger=document.createElement('button');hamburger.type='button';hamburger.title='Abrir navegação';hamburger.setAttribute('aria-label','Abrir navegação');hamburger.innerHTML='<span style="display:grid;gap:5px;width:19px"><i style="height:2px;background:#e7c96d;border-radius:2px"></i><i style="height:2px;background:#e7c96d;border-radius:2px"></i><i style="height:2px;background:#e7c96d;border-radius:2px"></i></span>';hamburger.style.cssText='width:42px;height:42px;box-sizing:border-box;border-radius:12px;border:1px solid #b99a4e;background:#101d30;color:#e7c96d;cursor:pointer;display:grid;place-items:center;padding:0';const m=document.createElement('div');m.style.cssText='display:none;position:absolute;right:0;top:49px;min-width:190px;background:#101d30;border:1px solid #405776;border-radius:12px;padding:8px;box-shadow:0 12px 30px #0008';[['Partilhar site AERON','/share-aeron'],['Salas de voz','/voice-rooms'],['Convites de grupos','/group-invites']].forEach(x=>{const a=document.createElement('a');a.href=x[1];a.textContent=x[0];a.style.cssText='display:block;padding:10px;color:#eef4ff;text-decoration:none;border-radius:8px';m.append(a)});b.onclick=()=>m.style.display=m.style.display==='block'?'none':'block';hamburger.onclick=()=>{if(typeof window.toggleMenu==='function'){window.toggleMenu();return}const menu=document.getElementById('menu')||document.querySelector('details.menu');if(menu){if(menu.tagName==='DETAILS')menu.open=!menu.open;else menu.style.display=menu.style.display==='block'?'none':'block'}};wrap.append(b, hamburger, m);document.body.append(wrap)}).catch(()=>{});async function check(){try{const u=await fetch('/api/aeron/update-check?platform=desktop&current='+encodeURIComponent(version),{credentials:'same-origin'});if(u.ok){const d=await u.json();if(d.has_update){document.getElementById('aeron-update-version').textContent='Versão '+d.version+' disponível.';document.getElementById('aeron-update-changes').textContent=d.changes||'Melhorias e correções.';document.getElementById('aeron-update-modal').style.display='grid';document.getElementById('aeron-update-now').onclick=()=>{localStorage.setItem('aeron_client_version',d.version);location.reload()};document.getElementById('aeron-update-later').onclick=()=>document.getElementById('aeron-update-modal').style.display='none'}}}catch(e){}}check();setInterval(check,120000)})();</script>'''.replace('__AERON_VERSION__', json.dumps(current))
                 html = html.replace("</body>", script + "</body>")
                 response.set_data(html)
                 response.headers["Content-Length"] = str(len(response.get_data()))
