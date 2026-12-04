@@ -6890,15 +6890,39 @@ def admin_delete_user(user_id):
         return jsonify(error=f"A conta com o ID {user_id} não existe."), 404
 
     username_apagado = user.username or f"utilizador #{user.id}"
+    email_principal_apagado = (user.email or "").strip().lower()
+    email_recuperacao_apagado = (user.email_recuperacao or "").strip().lower()
+    email_pendente_apagado = (getattr(user, "pending_recovery_email", None) or "").strip().lower()
     try:
+        # Libertar explicitamente os endereços antes de remover a conta. Isto evita
+        # que um fluxo de eliminação parcial/dependências deixe o email preso.
+        # Os campos são nullable no modelo User; a conta será removida na mesma transação.
+        user.email = None
+        user.email_recuperacao = None
+        if hasattr(user, "pending_recovery_email"):
+            user.pending_recovery_email = None
+        if hasattr(user, "pending_recovery_token"):
+            user.pending_recovery_token = None
+        if hasattr(user, "recovery_token"):
+            user.recovery_token = None
+        db.session.flush()
+
         if not _aeron_delete_user_dependencies(user_id):
             db.session.rollback()
             return jsonify(error="Não foi possível localizar a conta para apagar."), 404
+
+        # Confirmar que a conta foi realmente removida antes de confirmar a transação.
+        conta_ainda_existe = db.session.execute(
+            db.select(User.id).where(User.id == user_id)
+        ).first()
+        if conta_ainda_existe:
+            raise RuntimeError("A conta continua presente na tabela users após a eliminação.")
+
         db.session.commit()
     except Exception as exc:
         db.session.rollback()
-        app.logger.exception("Falha ao apagar a conta AERON %s", user_id)
-        return jsonify(error="A conta não foi apagada porque ainda existem dados relacionados. Consulta os logs do servidor."), 500
+        app.logger.exception("Falha ao apagar a conta AERON %s (email principal/recuperação libertados apenas dentro da transação, sem confirmação)", user_id)
+        return jsonify(error="A conta não foi apagada. A operação foi revertida para proteger os dados; consulta os logs do Render."), 500
 
     try:
         registar_acao_admin(
