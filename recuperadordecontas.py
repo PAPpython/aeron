@@ -3800,6 +3800,10 @@ def criar_post():
             user.ultima_recompensa_post = agora
             recompensa_atribuida = True
 
+        # O bot de aniversários atribui cargo e 1500 moedas uma vez por ano
+        # quando o utilizador publica no próprio dia de aniversário.
+        birthday_rewarded = _aeron_apply_birthday_post_reward(user) if "_aeron_apply_birthday_post_reward" in globals() else False
+
         # Guardar a publicação, a missão e as moedas
         db.session.commit()
 
@@ -3836,6 +3840,7 @@ def criar_post():
         "formatacao": post.formatacao,
         "moedas": user.moedas,
         "recompensa_atribuida": recompensa_atribuida,
+        "birthday_rewarded": bool(locals().get("birthday_rewarded", False)),
         "sponsored": sponsored_requested,
         "autor": {
             "id": user.id,
@@ -8136,8 +8141,10 @@ Denúncias</button></div>
 Admins</button></div>
 <div class="card"><button onclick="location.href='/admin/stats'">📊
 Estatísticas Admin</button></div>
-<div class="card"><button onclick="location.href='/admin/form-responses'">📝
+<div class="card"><button onclick="location.href='/admin/aeron/referrals'">📝
 Respostas de formulário</button></div>
+<div class="card"><button onclick="location.href='/admin/bots'">🤖
+Bots AERON</button></div>
 </div><div id="notice" class="notice" role="status"></div></main>
 <script>
 async function enviar(url, method, dados){{
@@ -8177,7 +8184,7 @@ def aeron_admin_form_responses():
     admin = mobile_user_atual()
     if not admin or not _aeron_is_admin(admin):
         return redirect("/desktop" if not admin else "/desktop/home")
-    return render_template_string(r"""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Respostas de formulário</title><style>body{margin:0;padding:24px;background:#0b1220;color:#eef4ff;font:15px Arial}.wrap{max-width:1000px;margin:auto}.panel{margin-top:20px;padding:22px;border:1px solid #3b506b;border-radius:16px;background:#111d30}.muted{color:#aab8ca}.stat{display:inline-block;padding:16px 22px;margin:8px 8px 8px 0;background:#172941;border:1px solid #526985;border-radius:12px;font-size:22px;font-weight:bold;color:#e7c96d}a{color:#e7c96d;text-decoration:none}</style><main class="wrap"><a href="/admin/dashboard">← Voltar ao painel</a><h1>📝 Respostas de formulário</h1><p class="muted">Área de gestão das candidaturas ao cargo de verificado.</p><section class="panel"><div class="stat">0 respostas</div><h2>O formulário ainda não está publicado</h2><p class="muted">Quando o formulário for criado e começar a receber respostas, esta página poderá apresentar o total de participantes, as respostas por opção e a origem indicada por cada pessoa.</p><p class="muted">Ainda não existem dados para apresentar.</p></section></main></html>""")
+    return redirect("/admin/aeron/referrals")
 
 
 @app.route("/admin/verified/<int:user_id>", methods=["POST"])
@@ -14688,6 +14695,13 @@ def mobile_register():
         session["user_id"] = user.id
         session["session_token"] = token_onboarding
         session.permanent = True
+        try:
+            if "_aeron_send_first_welcome" in globals():
+                _aeron_send_first_welcome(user)
+                db.session.commit()
+        except Exception:
+            db.session.rollback()
+            app.logger.exception("Não foi possível enviar a mensagem automática de boas-vindas após o registo.")
         return jsonify(
             status="ok",
             msg="A tua conta AERON foi criada com sucesso!",
@@ -24656,6 +24670,12 @@ def _aeron_public_badges(user):
             badges.append({"label": "VERIFICADO", "kind": "verified", "icon_url": "https://cdn-icons-png.flaticon.com/512/7641/7641727.png"})
     except Exception:
         db.session.rollback()
+    try:
+        birthday_model = globals().get("AeronBirthdayBadge")
+        if birthday_model and birthday_model.query.filter_by(user_id=user.id, birthday_year=datetime.utcnow().year).first():
+            badges.append({"label": "ANIVERSARIANTE", "kind": "birthday"})
+    except Exception:
+        db.session.rollback()
     return badges
 
 
@@ -24851,6 +24871,14 @@ loadGarage();
 
 
 
+@app.route("/desktop/profile/", methods=["GET"])
+def aeron_desktop_my_profile():
+    viewer = _aeron_auto_user()
+    if not viewer:
+        return redirect("/desktop")
+    return redirect(f"/desktop/profile/{viewer.id}")
+
+
 @app.route("/desktop/profile/<int:user_id>", methods=["GET"])
 def aeron_desktop_public_profile(user_id):
     viewer = _aeron_auto_user()
@@ -24910,7 +24938,42 @@ def aeron_desktop_public_profile(user_id):
             app.logger.exception("Erro ao verificar patrocínio da publicação %s", post.id)
         sponsor_style = "border:2px solid #d6ad42;box-shadow:0 0 0 1px #d6ad4233,0 8px 26px #d6ad4222" if active_sponsor else "border:1px solid #263d5b"
         sponsor_label = '<div style="display:inline-flex;margin-bottom:10px;padding:6px 10px;border-radius:8px;background:#60430b;color:#ffe08a;border:1px solid #d6ad42;font-size:10px;font-weight:900;letter-spacing:.5px">⭐ PUBLICAÇÃO PATROCINADA · 24H</div>' if active_sponsor else ""
-        cards.append(f'<article style="background:#101d30;{sponsor_style};border-radius:14px;padding:15px;margin:12px 0">{sponsor_label}<div style="white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55">{body}</div>{images_html}<small style="color:#9eafc7">{escape(stamp)}</small></article>')
+        # Votações associadas à publicação: o perfil tem renderização própria, separada do feed.
+        poll_html = ""
+        try:
+            poll = AeronPostPoll.query.filter_by(post_id=(post.original_post_id or post.id)).first() if "AeronPostPoll" in globals() else None
+            if poll:
+                options = AeronPollOption.query.filter_by(poll_id=poll.id).all()
+                my_votes = [v.option_id for v in AeronPollVote.query.filter_by(poll_id=poll.id, user_id=viewer.id).all()]
+                total_votes = sum(AeronPollVote.query.filter_by(poll_id=poll.id, option_id=o.id).count() for o in options)
+                options_html = "".join(
+                    f'<label style="display:flex;align-items:center;gap:9px;padding:9px;border:1px solid #304762;border-radius:9px;margin:7px 0"><input type="{"checkbox" if poll.multiple_choice else "radio"}" name="profile-poll-{poll.id}" value="{o.id}" {"checked" if o.id in my_votes else ""} style="accent-color:#e7c96d"><span style="flex:1">{escape(o.label)}</span><small style="color:#9eafc7">{AeronPollVote.query.filter_by(poll_id=poll.id, option_id=o.id).count()} votos</small></label>'
+                    for o in options
+                )
+                poll_closed = bool(poll.expires_at and poll.expires_at <= datetime.utcnow())
+                vote_label = "Alterar voto" if my_votes else "Votar"
+                poll_html = f'<section class="aeron-profile-poll" style="margin-top:14px;padding:13px;border:1px solid #3c5270;border-radius:12px;background:#0b1728" data-poll-id="{poll.id}"><strong>📊 {escape(poll.question)}</strong><div style="margin-top:8px">{options_html}</div><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><small style="color:#9eafc7">{total_votes} votos{(" · termina " + poll.expires_at.strftime("%d/%m/%Y %H:%M")) if poll.expires_at else ""}</small><button type="button" class="aeron-profile-vote" onclick="aeronVoteProfilePoll({poll.id})" {"disabled" if poll_closed else ""} style="background:#d7b85f;color:#101827;border:0;border-radius:8px;padding:8px 13px;font-weight:800;cursor:pointer">{vote_label}</button></div><small class="aeron-poll-feedback" style="display:block;color:#9eafc7;margin-top:6px"></small></section>'
+        except Exception:
+            app.logger.exception("Erro ao renderizar votação no perfil para o post %s", post.id)
+        # Comentários existentes são apresentados no perfil, com autor e data.
+        comments_html = ""
+        try:
+            comment_rows = Comment.query.filter_by(post_id=post.id).order_by(Comment.data.asc()).all()
+            comment_parts = []
+            for comment in comment_rows:
+                comment_author = db.session.get(User, comment.autor_id)
+                if not comment_author:
+                    continue
+                if existe_bloqueio(viewer.id, comment.autor_id):
+                    continue
+                comment_parts.append(
+                    f'<div style="display:flex;gap:9px;padding:9px 0;border-top:1px solid #263d5b"><img src="/avatar/{escape(str(getattr(comment_author, "avatar", None) or "default.png"))}" alt="Avatar" style="width:32px;height:32px;border-radius:50%;object-fit:cover"><div style="min-width:0"><strong style="color:#e7c96d">{escape(comment_author.nome or comment_author.username)}</strong><small style="display:block;color:#8fa4bf">{escape(comment.data.strftime("%d/%m/%Y %H:%M") if comment.data else "")}</small><div style="white-space:pre-wrap;overflow-wrap:anywhere">{escape(comment.texto or "")}</div></div></div>'
+                )
+            comments_content = "".join(comment_parts) if comment_parts else '<p style="color:#9eafc7;margin:8px 0">Ainda não existem comentários.</p>'
+            comments_html = f'<section style="margin-top:13px;padding:10px 12px;border-top:1px solid #263d5b"><strong>💬 Comentários ({len(comment_parts)})</strong>{comments_content}</section>'
+        except Exception:
+            app.logger.exception("Erro ao carregar comentários do post %s", post.id)
+        cards.append(f'<article data-post-id="{escape(str(post.id))}" style="background:#101d30;{sponsor_style};border-radius:14px;padding:15px;margin:12px 0">{sponsor_label}<div style="white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55">{body}</div>{images_html}{poll_html}<small style="display:block;color:#9eafc7;margin-top:8px">{escape(stamp)}</small>{comments_html}</article>')
 
     # No perfil próprio, o utilizador vê as suas duas coleções completas.
     # Nos perfis de terceiros, só são apresentados veículos marcados como públicos.
@@ -24955,7 +25018,7 @@ def aeron_desktop_public_profile(user_id):
     except Exception: links=[]
     links_html="".join(f'<a href="{escape(x.get("url",""))}" target="_blank" rel="noopener noreferrer" style="display:inline-flex;gap:7px;margin:5px;padding:9px 12px;border:1px solid #36547a;border-radius:9px;color:#e7c96d;text-decoration:none">{("📸" if "instagram" in x.get("url","").lower() else "▶️" if "youtube" in x.get("url","").lower() else "🔗")} {escape(x.get("label","Link"))}</a>' for x in links if isinstance(x,dict) and x.get("url"))
     role_badges = _aeron_public_badges(target)
-    badge_palette = {"admin": ("ADMIN", "background:#6b4b12;color:#ffe08a;border:1px solid #d6a83f"), "creator": ("CRIADOR", "background:#482a72;color:#ead7ff;border:1px solid #a77be8"), "moderator": ("MOD", "background:#153e68;color:#c7e5ff;border:1px solid #4d9ce0"), "verified": ("✓", "background:#123d68;color:#79c5ff;border:1px solid #2995ef"), "sponsor": ("PATROCINADOR", "background:#60430b;color:#ffe08a;border:1px solid #e8b83f")}
+    badge_palette = {"admin": ("ADMIN", "background:#6b4b12;color:#ffe08a;border:1px solid #d6a83f"), "creator": ("CRIADOR", "background:#482a72;color:#ead7ff;border:1px solid #a77be8"), "moderator": ("MOD", "background:#153e68;color:#c7e5ff;border:1px solid #4d9ce0"), "verified": ("✓", "background:#123d68;color:#79c5ff;border:1px solid #2995ef"), "sponsor": ("PATROCINADOR", "background:#60430b;color:#ffe08a;border:1px solid #e8b83f"), "birthday": ("ANIVERSARIANTE", "background:#663b75;color:#f5d8ff;border:1px solid #c084fc")}
     badge_html = "".join(
         (f'<span title="Conta verificada · Ícone Anggara/Flaticon" style="display:inline-flex;align-items:center;vertical-align:middle;margin-left:5px"><img src="https://cdn-icons-png.flaticon.com/512/7641/7641727.png" alt="Verificado" width="22" height="22" style="object-fit:contain"></span>' if item["kind"] == "verified" else f'<span title="{escape(item["label"])}" style="display:inline-flex;align-items:center;vertical-align:middle;margin-left:5px;padding:3px 7px;border-radius:6px;font-size:10px;font-weight:900;letter-spacing:.35px;{badge_palette.get(item["kind"], ("", "background:#263449;color:#fff"))[1]}">{escape(item["label"])}</span>')
         for item in role_badges
@@ -25042,6 +25105,7 @@ def aeron_desktop_public_profile(user_id):
 const AERON_VIEWER_ID={{ viewer_id|tojson }};
 const AERON_TARGET_ID={{ target_id|tojson }};
 const AERON_OWN_PROFILE={{ own_profile|tojson }};
+async function aeronVoteProfilePoll(pollId){const box=document.querySelector('.aeron-profile-poll[data-poll-id="'+pollId+'"]');if(!box)return;const chosen=[...box.querySelectorAll('input:checked')].map(x=>Number(x.value));const feedback=box.querySelector('.aeron-poll-feedback');if(!chosen.length){feedback.textContent='Seleciona uma opção.';return}const button=box.querySelector('.aeron-profile-vote');button.disabled=true;try{const r=await fetch('/api/aeron/polls/'+pollId+'/vote',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({option_ids:chosen})});const result=await r.json();if(!r.ok)throw new Error(result.error||result.msg||'Não foi possível guardar o voto.');feedback.textContent=result.changed?'Resposta alterada com sucesso.':'Voto guardado com sucesso.';setTimeout(()=>location.reload(),450)}catch(e){feedback.textContent=e.message;button.disabled=false}}
 async function aeronToggleFollow(){const b=document.getElementById('profile-follow-btn');if(!b)return;const antes=b.textContent;b.disabled=true;try{const r=await fetch('/users/'+AERON_TARGET_ID+'/follow',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:AERON_VIEWER_ID})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível atualizar o seguimento.');if(d.pending){b.textContent='Pedido enviado · Cancelar';b.classList.remove('primary');b.classList.add('secondary')}else if(d.cancelled){b.textContent='Seguir';b.classList.remove('secondary');b.classList.add('primary')}else{b.textContent=d.following?'A seguir':'Seguir';b.classList.toggle('secondary',!!d.following);b.classList.toggle('primary',!d.following);const count=document.getElementById('profile-followers-count');if(count){const n=Number(count.textContent)||0;count.textContent=String(Math.max(0,n+(d.following?1:-1)))}}}catch(e){b.textContent=antes;alert(e.message)}finally{b.disabled=false}}
 async function aeronReportProfile(){const motivo=prompt('Motivo da denúncia:');if(!motivo)return;try{const r=await fetch('/users/'+AERON_TARGET_ID+'/report',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:AERON_VIEWER_ID,motivo})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível enviar a denúncia.');alert(d.message||d.msg||'Denúncia enviada.')}catch(e){alert(e.message)}}
 async function aeronBlockProfile(){if(!confirm('Queres bloquear este utilizador?'))return;try{const r=await fetch('/users/'+AERON_TARGET_ID+'/block',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:AERON_VIEWER_ID})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível bloquear.');alert('Utilizador bloqueado.');window.location.href='/desktop/home'}catch(e){alert(e.message)}}
@@ -25247,11 +25311,21 @@ def aeron_api_auto_club_detail(slug):
     if not member and not _aeron_is_admin(user):
         return _aeron_auto_json_error("Tens de pertencer ao clube para ver as conversas.", 403)
     posts = AutoClubPost.query.filter_by(club_id=club.id).order_by(AutoClubPost.created_at.desc()).limit(50).all()
+    def _club_post_payload(p):
+        author = db.session.get(User, p.user_id)
+        author_member = _aeron_club_member(club.id, p.user_id)
+        author_role = "owner" if p.user_id == club.owner_id else (author_member.role if author_member else "member")
+        return {"id": p.id, "user_id": p.user_id,
+                "username": author.username if author else "utilizador",
+                "name": (getattr(author, "nome", None) or author.username) if author else "Utilizador",
+                "avatar": normalizar_avatar_aeron(getattr(author, "avatar", None)) if author else "/avatar/default.png",
+                "role": author_role if author_role in ("owner", "moderator") else "member",
+                "body": p.body, "image_url": p.image_url, "created_at": p.created_at.isoformat(),
+                "can_delete": bool(p.user_id == user.id or _aeron_club_can_moderate(club.id, user))}
     return jsonify(status="ok", club={"id": club.id, "slug": club.slug, "name": club.name,
         "description": club.description, "visibility": club.visibility, "member_count": AutoClubMember.query.filter_by(club_id=club.id).count(),
         "joined": bool(member), "role": member.role if member else None},
-        posts=[{"id": p.id, "user_id": p.user_id, "username": (db.session.get(User, p.user_id).username if db.session.get(User, p.user_id) else "utilizador"),
-                "body": p.body, "image_url": p.image_url, "created_at": p.created_at.isoformat(), "can_delete": bool(p.user_id==user.id or club.owner_id==user.id or _aeron_is_admin(user))} for p in posts])
+        posts=[_club_post_payload(p) for p in posts])
 
 
 @app.route("/api/auto/clubs/<slug>/join", methods=["POST"])
@@ -25319,7 +25393,8 @@ def aeron_api_auto_club_post_delete(slug, post_id):
     club=AutoClub.query.filter_by(slug=slug).first()
     post=db.session.get(AutoClubPost,post_id)
     if not club or not post or post.club_id!=club.id:return _aeron_auto_json_error("Publicação não encontrada.",404)
-    if post.user_id!=user.id and club.owner_id!=user.id and not _aeron_is_admin(user):return _aeron_auto_json_error("Não tens permissão para apagar esta publicação.",403)
+    if post.user_id != user.id and not _aeron_club_can_moderate(club.id, user):
+        return _aeron_auto_json_error("Só o autor da publicação, o proprietário ou um moderador do clube pode apagar esta mensagem/fotografia.", 403)
     db.session.delete(post);db.session.commit();return jsonify(status="ok")
 
 @app.route("/api/auto/clubs/<slug>/events", methods=["POST"])
@@ -26128,28 +26203,44 @@ def aeron_api_vote_poll(poll_id):
     if not poll or (poll.expires_at and poll.expires_at <= datetime.utcnow()):
         return _aeron_auto_json_error("Votação indisponível.", 404)
     data = request.get_json(silent=True) or {}
+    raw_ids = data.get("option_ids")
+    if raw_ids is None:
+        raw_ids = [data.get("option_id")]
+    if not isinstance(raw_ids, list) or not raw_ids:
+        return _aeron_auto_json_error("Seleciona pelo menos uma opção.")
     try:
-        option_id = int(data.get("option_id"))
+        option_ids = list(dict.fromkeys(int(value) for value in raw_ids))
     except (TypeError, ValueError):
         return _aeron_auto_json_error("Opção inválida.")
-    option = db.session.get(AeronPollOption, option_id)
-    if not option or option.poll_id != poll.id:
-        return _aeron_auto_json_error("Opção inválida.")
+    if not poll.multiple_choice and len(option_ids) != 1:
+        return _aeron_auto_json_error("Esta votação permite apenas uma resposta.")
+    if len(option_ids) > 8:
+        return _aeron_auto_json_error("Selecionaste demasiadas opções.")
+    options = AeronPollOption.query.filter(AeronPollOption.poll_id == poll.id,
+                                           AeronPollOption.id.in_(option_ids)).all()
+    if len(options) != len(option_ids):
+        return _aeron_auto_json_error("Uma das opções selecionadas não pertence a esta votação.")
     existing_votes = AeronPollVote.query.filter_by(poll_id=poll.id, user_id=user.id).all()
-    if any(v.option_id == option.id for v in existing_votes):
-        return _aeron_auto_json_error("Já votaste nesta opção.")
-    if existing_votes and not poll.multiple_choice:
-        if not bool(getattr(poll, "allow_change_vote", False)):
-            return _aeron_auto_json_error("Já votaste nesta votação.")
-        for previous_vote in existing_votes:
-            db.session.delete(previous_vote)
-    db.session.add(AeronPollVote(poll_id=poll.id, option_id=option.id, user_id=user.id))
+    existing_ids = {vote.option_id for vote in existing_votes}
+    selected_ids = set(option_ids)
+    if existing_ids == selected_ids:
+        all_options = AeronPollOption.query.filter_by(poll_id=poll.id).all()
+        return jsonify(status="ok", changed=False, results=[
+            {"option_id": o.id, "label": o.label,
+             "votes": AeronPollVote.query.filter_by(poll_id=poll.id, option_id=o.id).count()}
+            for o in all_options
+        ])
+    # A AERON permite alterar a resposta: substitui a seleção anterior pela nova.
+    for previous_vote in existing_votes:
+        db.session.delete(previous_vote)
+    for option in options:
+        db.session.add(AeronPollVote(poll_id=poll.id, option_id=option.id, user_id=user.id))
     db.session.commit()
-    options = AeronPollOption.query.filter_by(poll_id=poll.id).all()
-    return jsonify(status="ok", results=[
+    all_options = AeronPollOption.query.filter_by(poll_id=poll.id).all()
+    return jsonify(status="ok", changed=bool(existing_votes), results=[
         {"option_id": o.id, "label": o.label,
          "votes": AeronPollVote.query.filter_by(poll_id=poll.id, option_id=o.id).count()}
-        for o in options
+        for o in all_options
     ])
 
 @app.route("/api/aeron/coins/transactions", methods=["GET"])
@@ -26608,6 +26699,34 @@ def aeron_api_voice_room_leave(room_id):
     return jsonify(status="ok")
 
 
+class AeronBotConfig(db.Model):
+    __tablename__ = "aeron_bot_configs"
+    id = db.Column(db.Integer, primary_key=True)
+    bot_type = db.Column(db.String(30), nullable=False, unique=True, index=True)
+    bot_name = db.Column(db.String(100), nullable=False, default="AERON Bot")
+    avatar_url = db.Column(db.String(1000), nullable=False, default="/static/LOGO/AERON.png")
+    verified = db.Column(db.Boolean, nullable=False, default=True)
+    enabled = db.Column(db.Boolean, nullable=False, default=True)
+    message_template = db.Column(db.Text, nullable=False, default="")
+    updated_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+class AeronBirthdayBadge(db.Model):
+    __tablename__ = "aeron_birthday_badges"
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    birthday_year = db.Column(db.Integer, nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    __table_args__ = (db.UniqueConstraint("user_id", "birthday_year", name="uq_aeron_birthday_badge_year"),)
+
+class AeronBirthdayReward(db.Model):
+    __tablename__ = "aeron_birthday_rewards"
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    birthday_year = db.Column(db.Integer, nullable=False)
+    coins = db.Column(db.Integer, nullable=False, default=1500)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    __table_args__ = (db.UniqueConstraint("user_id", "birthday_year", name="uq_aeron_birthday_reward_year"),)
+
 class AeronBirthdayDispatch(db.Model):
     __tablename__ = "aeron_birthday_dispatches"
     id = db.Column(db.Integer, primary_key=True)
@@ -26722,7 +26841,7 @@ def _aeron_bot_user_id():
     # apenas se não houver uma conta dedicada. Recomenda-se configurar AERON_BOT_USER_ID.
     return 1 if db.session.get(User, 1) else None
 
-def _aeron_send_bot_dm(recipient_id, text_value, kind="text"):
+def _aeron_send_bot_dm(recipient_id, text_value, kind="text", bot_type="welcome"):
     bot_id = _aeron_bot_user_id()
     if not bot_id or not db.session.get(User, int(recipient_id)):
         return None
@@ -26731,16 +26850,146 @@ def _aeron_send_bot_dm(recipient_id, text_value, kind="text"):
     # como fallback histórico quando AERON_BOT_USER_ID não está configurado.
     if bot_user and (os.environ.get("AERON_BOT_USER_ID", "").strip().isdigit()
                      or str(getattr(bot_user, "username", "")).lower() in ("aeron", "aeron_bot", "aeronbot")):
+        config = _aeron_bot_config(bot_type) if "_aeron_bot_config" in globals() else None
         if hasattr(bot_user, "nome"):
-            bot_user.nome = "AERON bot"
+            bot_user.nome = config.bot_name if config else "AERON bot"
         if hasattr(bot_user, "avatar"):
-            bot_user.avatar = "/static/LOGO/AERON.png"
+            bot_user.avatar = config.avatar_url if config else "/static/LOGO/AERON.png"
     message = Message(id=str(uuid.uuid4()), from_user_id=bot_id, to_user_id=int(recipient_id),
                       texto=str(text_value)[:5000], tipo=kind, lida=False, data=datetime.utcnow())
     db.session.add(message)
     return message
 
+def _aeron_bot_config(bot_type):
+    try:
+        return AeronBotConfig.query.filter_by(bot_type=bot_type).first()
+    except Exception:
+        db.session.rollback()
+        return None
+
+def _aeron_bot_template(bot_type, default_text, **values):
+    config = _aeron_bot_config(bot_type)
+    if config and not config.enabled:
+        return None
+    template = (config.message_template or "").strip() if config else ""
+    if not template:
+        template = default_text
+    safe_values = {k: str(v or "") for k, v in values.items()}
+    try:
+        return template.format(**safe_values)[:5000]
+    except Exception:
+        app.logger.exception("Template inválido no bot %s", bot_type)
+        return default_text.format(**safe_values)[:5000]
+
+def _aeron_apply_birthday_post_reward(user):
+    """Atribui cargo e 1500 moedas uma única vez no ano, quando publica no aniversário."""
+    try:
+        config = _aeron_bot_config("birthday")
+        if config and not config.enabled:
+            return False
+        profile = UserProfileExtra.query.filter_by(user_id=user.id).first()
+        today = datetime.utcnow().date()
+        if not profile or not profile.birthday or (profile.birthday.month, profile.birthday.day) != (today.month, today.day):
+            return False
+        if AeronBirthdayReward.query.filter_by(user_id=user.id, birthday_year=today.year).first():
+            return False
+        reward = AeronBirthdayReward(user_id=user.id, birthday_year=today.year, coins=1500)
+        badge = AeronBirthdayBadge(user_id=user.id, birthday_year=today.year)
+        db.session.add(reward)
+        db.session.add(badge)
+        user.moedas = int(user.moedas or 0) + 1500
+        db.session.add(AeronCoinTransaction(user_id=user.id, admin_id=None, amount=1500,
+            balance_after=user.moedas, reason="Bónus de aniversário AERON", source="birthday_bot"))
+        bot_text = _aeron_bot_template("birthday", "🎂 Parabéns, @{username}! Publicaste no teu aniversário e recebeste 1500 moedas AERON!", username=user.username)
+        if bot_text:
+            _aeron_send_bot_dm(user.id, bot_text)
+        return True
+    except Exception:
+        app.logger.exception("Não foi possível atribuir o bónus de aniversário ao utilizador %s", user.id)
+        return False
+
+@app.route("/admin/bots", methods=["GET"])
+def aeron_admin_bots_page():
+    admin = mobile_user_atual()
+    if not _aeron_is_admin(admin):
+        return redirect("/desktop" if not admin else "/desktop/home")
+    return render_template_string(r"""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Bots</title><style>body{margin:0;background:#080d18;color:#eef4ff;font:15px Arial;padding:22px}.wrap{max-width:950px;margin:auto}.card{background:#101d30;border:1px solid #354d6c;border-radius:16px;padding:20px;margin:14px 0}.muted{color:#a9bad1}input,textarea,select{box-sizing:border-box;width:100%;padding:11px;margin:6px 0 12px;border-radius:9px;border:1px solid #405776;background:#081322;color:white}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}.btn{padding:11px 15px;border:0;border-radius:9px;background:#d7b85f;color:#101827;font-weight:800;cursor:pointer}.secondary{background:#263d5b;color:white}label{display:block;color:#dbe5f3;font-weight:700}h1,h2{color:#e7c96d}small{color:#a9bad1}</style><main class="wrap"><a href="/admin/dashboard" style="color:#e7c96d">← Voltar ao painel</a><h1>🤖 Gestão de Bots AERON</h1><p class="muted">Configura o nome, avatar, selo verificado, estado e mensagens automáticas de cada bot.</p><div class="grid"><section class="card"><h2>👋 Bot de boas-vindas</h2><form data-type="welcome"><label>Nome do bot<input name="bot_name" value="AERON Boas-vindas"></label><label>Imagem/avatar (URL)<input name="avatar_url" value="/static/LOGO/AERON.png"></label><label>Ou carregar fotografia do bot<input type="file" name="avatar_file" accept="image/png,image/jpeg,image/webp,image/gif"></label><label><input type="checkbox" name="verified" checked> Cargo verificado</label><label><input type="checkbox" name="enabled" checked> Ativo</label><label>Mensagem (usa {username} e {name})<textarea name="message_template" rows="5" placeholder="Bem-vindo à AERON, @{username}!">👋 Bem-vindo à AERON, @{username}! Estamos felizes por te receber na comunidade.</textarea></label><button class="btn">Guardar bot</button></form></section><section class="card"><h2>🎂 Bot de aniversários</h2><form data-type="birthday"><label>Nome do bot<input name="bot_name" value="AERON Aniversários"></label><label>Imagem/avatar (URL)<input name="avatar_url" value="/static/LOGO/AERON.png"></label><label>Ou carregar fotografia do bot<input type="file" name="avatar_file" accept="image/png,image/jpeg,image/webp,image/gif"></label><label><input type="checkbox" name="verified" checked> Cargo verificado</label><label><input type="checkbox" name="enabled" checked> Ativo</label><label>Mensagem (usa {username})<textarea name="message_template" rows="5">🎂 Feliz aniversário, @{username}! Ao publicares hoje, recebes 1500 moedas e o cargo Aniversariante!</textarea></label><small>O sistema já envia parabéns aos amigos através da lista de amizades. O bónus é atribuído uma vez por ano quando publicas no dia do teu aniversário.</small><button class="btn">Guardar bot</button></form></section><section class="card"><h2>📢 Bot de avisos</h2><form data-type="announcement"><label>Nome do bot<input name="bot_name" value="AERON Avisos"></label><label>Imagem/avatar (URL)<input name="avatar_url" value="/static/LOGO/AERON.png"></label><label>Ou carregar fotografia do bot<input type="file" name="avatar_file" accept="image/png,image/jpeg,image/webp,image/gif"></label><label><input type="checkbox" name="verified" checked> Cargo verificado</label><label><input type="checkbox" name="enabled" checked> Ativo</label><label>Mensagem padrão<textarea name="message_template" rows="4">📢 Novidade AERON: {message}</textarea></label><button class="btn">Guardar bot</button></form><hr style="border-color:#354d6c;margin:18px 0"><h3>Enviar aviso a todos</h3><form id="broadcast-form"><label>Título<input name="title" required maxlength="160"></label><label>Mensagem<textarea name="message" required rows="4" maxlength="4000"></textarea></label><label><input type="checkbox" name="pinned" checked> Fixar aviso no site</label><button class="btn">Publicar e notificar todos</button></form></section></div><p id="status" class="muted" role="status"></p></main><script>const statusBox=document.getElementById('status');async function sendForm(form,url){const data=new FormData(form);if(form.querySelector('[name=verified]'))data.set('verified',form.querySelector('[name=verified]').checked?'true':'false');if(form.querySelector('[name=enabled]'))data.set('enabled',form.querySelector('[name=enabled]').checked?'true':'false');if(form.querySelector('[name=pinned]'))data.set('pinned',form.querySelector('[name=pinned]').checked?'true':'false');const r=await fetch(url,{method:'POST',credentials:'same-origin',body:data});const d=await r.json();if(!r.ok)throw Error(d.error||'Não foi possível guardar.');return d}document.querySelectorAll('form[data-type]').forEach(form=>{fetch('/admin/api/bots/'+form.dataset.type,{credentials:'same-origin'}).then(r=>r.json()).then(d=>{if(!d.config)return;for(const [k,v] of Object.entries(d.config)){const field=form.elements[k];if(field){if(field.type==='checkbox')field.checked=!!v;else if(field.type!=='file')field.value=v??''}}}).catch(()=>{});form.addEventListener('submit',async e=>{e.preventDefault();try{await sendForm(form,'/admin/api/bots/'+form.dataset.type);statusBox.textContent='Configuração guardada.'}catch(x){statusBox.textContent=x.message}})});document.getElementById('broadcast-form').addEventListener('submit',async e=>{e.preventDefault();try{await sendForm(e.target,'/admin/api/bots/broadcast');e.target.reset();statusBox.textContent='Aviso publicado e enviado aos utilizadores.'}catch(x){statusBox.textContent=x.message}});</script></html>""")
+
+@app.route("/uploads/aeron_bots/<path:filename>")
+def aeron_serve_bot_avatar(filename):
+    folder = os.path.join(app.config.get("UPLOAD_FOLDER", UPLOAD_FOLDER), "aeron_bots")
+    return send_from_directory(folder, filename)
+
+@app.route("/admin/api/bots/<bot_type>", methods=["GET", "POST"])
+def aeron_admin_bot_config(bot_type):
+    admin = mobile_user_atual()
+    if not _aeron_is_admin(admin): return _aeron_auto_json_error("Acesso reservado à administração.", 403)
+    if bot_type not in ("welcome", "birthday", "announcement"):
+        return _aeron_auto_json_error("Tipo de bot inválido.", 404)
+    config = _aeron_bot_config(bot_type)
+    if request.method == "GET":
+        if not config: return jsonify(status="ok", config=None)
+        return jsonify(status="ok", config={"bot_type":config.bot_type,"bot_name":config.bot_name,"avatar_url":config.avatar_url,"verified":config.verified,"enabled":config.enabled,"message_template":config.message_template})
+    data = request.form if request.form else (request.get_json(silent=True) or {})
+    if not config:
+        config = AeronBotConfig(bot_type=bot_type)
+        db.session.add(config)
+    config.bot_name = str(data.get("bot_name") or "AERON Bot").strip()[:100]
+    avatar_url = str(data.get("avatar_url") or "/static/LOGO/AERON.png").strip()[:1000]
+    avatar_file = request.files.get("avatar_file")
+    if avatar_file and avatar_file.filename:
+        ext = os.path.splitext(os.path.basename(avatar_file.filename))[1].lower()
+        if ext not in (".png", ".jpg", ".jpeg", ".webp", ".gif"):
+            return _aeron_auto_json_error("Formato de imagem do bot não permitido.")
+        avatar_folder = os.path.join(app.config.get("UPLOAD_FOLDER", UPLOAD_FOLDER), "aeron_bots")
+        os.makedirs(avatar_folder, exist_ok=True)
+        filename = secrets.token_hex(18) + ext
+        avatar_file.save(os.path.join(avatar_folder, filename))
+        avatar_url = "/uploads/aeron_bots/" + filename
+    config.avatar_url = avatar_url
+    config.verified = str(data.get("verified", "true")).lower() in ("true", "1", "yes", "on")
+    config.enabled = str(data.get("enabled", "true")).lower() in ("true", "1", "yes", "on")
+    config.message_template = str(data.get("message_template") or "").strip()[:5000]
+    db.session.commit()
+    bot_id = _aeron_bot_user_id()
+    if bot_id:
+        bot_user = db.session.get(User, bot_id)
+        if bot_user and (os.environ.get("AERON_BOT_USER_ID", "").strip().isdigit() or str(bot_user.username).lower() in ("aeron", "aeron_bot", "aeronbot")):
+            if hasattr(bot_user, "nome"): bot_user.nome = config.bot_name
+            if hasattr(bot_user, "avatar"): bot_user.avatar = config.avatar_url
+            verified_row = AeronVerifiedBadge.query.filter_by(user_id=bot_id).first()
+            any_verified_bot = AeronBotConfig.query.filter_by(verified=True, enabled=True).first() is not None
+            if any_verified_bot and not verified_row: db.session.add(AeronVerifiedBadge(user_id=bot_id, reason="Bot oficial AERON"))
+            if not any_verified_bot and verified_row: db.session.delete(verified_row)
+            db.session.commit()
+    return jsonify(status="ok", saved=True)
+
+@app.route("/admin/api/bots/broadcast", methods=["POST"])
+def aeron_admin_bot_broadcast():
+    admin = mobile_user_atual()
+    if not _aeron_is_admin(admin): return _aeron_auto_json_error("Acesso reservado à administração.", 403)
+    config = _aeron_bot_config("announcement")
+    if config and not config.enabled: return _aeron_auto_json_error("O bot de avisos está desativado.", 409)
+    data = request.get_json(silent=True) or {}
+    title = str(data.get("title") or "").strip()[:160]
+    message = str(data.get("message") or "").strip()[:4000]
+    if not title or not message: return _aeron_auto_json_error("Indica um título e uma mensagem.")
+    announcement = AeronAnnouncement(admin_id=admin.id, title=title, message=message, pinned=bool(data.get("pinned", True)), active=True)
+    db.session.add(announcement)
+    users = User.query.filter_by(ativo=True, apagado=False).all()
+    bot_text = _aeron_bot_template("announcement", "📢 {title}\n\n{message}", title=title, message=message) or (title + "\n\n" + message)
+    for recipient in users:
+        if recipient.id == admin.id: continue
+        db.session.add(Notification(id=str(uuid.uuid4()), user_id=recipient.id, tipo="announcement", origem_id=admin.id, mensagem=(title + ": " + message)[:500]))
+        if len(users) <= 500:
+            _aeron_send_bot_dm(recipient.id, bot_text, bot_type="announcement")
+    db.session.commit()
+    return jsonify(status="ok", sent=len(users)-1, announcement_id=announcement.id)
+
 def _aeron_generate_birthday_text(username):
+    configured = _aeron_bot_template("birthday", "", username=username)
+    if configured:
+        return configured
     prompt = ("Escreve uma mensagem curta, simpática e original em português europeu para desejar feliz aniversário a "
               + str(username) + ". Máximo 55 palavras, tom caloroso da comunidade AERON, sem afirmar factos pessoais.")
     api_key = os.environ.get("OPENAI_API_KEY", "").strip()
@@ -26767,9 +27016,12 @@ def _aeron_send_first_welcome(user):
     if not bot_id or bot_id == user.id:
         app.logger.warning("Bot AERON sem conta emissora válida; configura AERON_BOT_USER_ID.")
         return False
-    text_value = (f"👋 Bem-vindo à AERON, @{user.username}!\n\n"
-                  "Estamos felizes por te receber na nossa comunidade. Explora o feed, encontra amigos, partilha os teus momentos e descobre tudo o que a AERON tem para oferecer.\n\n🚀 Diverte-te!")
-    message = _aeron_send_bot_dm(user.id, text_value)
+    text_value = _aeron_bot_template("welcome",
+        "👋 Bem-vindo à AERON, @{username}!\n\nEstamos felizes por te receber na nossa comunidade. Explora o feed, encontra amigos, partilha os teus momentos e descobre tudo o que a AERON tem para oferecer.\n\n🚀 Diverte-te!",
+        username=user.username, name=getattr(user, "nome", None) or user.username)
+    if not text_value:
+        return False
+    message = _aeron_send_bot_dm(user.id, text_value, bot_type="welcome")
     db.session.flush()
     db.session.add(AeronWelcomeDispatch(user_id=user.id, message_id=message.id if message else None))
     return True
@@ -26782,6 +27034,9 @@ def aeron_api_daily_birthdays():
     supplied = request.headers.get("X-AERON-CRON", "")
     if not expected or not hmac.compare_digest(expected, supplied):
         return _aeron_auto_json_error("Não autorizado.", 401)
+    birthday_config = _aeron_bot_config("birthday") if "_aeron_bot_config" in globals() else None
+    if birthday_config and not birthday_config.enabled:
+        return jsonify(status="ok", disabled=True, notifications_created=0, private_messages_created=0)
     today = datetime.utcnow().date()
     birthday_profiles = UserProfileExtra.query.filter(UserProfileExtra.birthday.isnot(None)).all()
     created = 0
@@ -26799,7 +27054,7 @@ def aeron_api_daily_birthdays():
         ).first()
         if not self_dispatch:
             birthday_text = _aeron_generate_birthday_text(birthday_user.username)
-            if _aeron_send_bot_dm(birthday_user.id, birthday_text):
+            if _aeron_send_bot_dm(birthday_user.id, birthday_text, bot_type="birthday"):
                 db.session.add(AeronBirthdayDispatch(birthday_user_id=birthday_user.id,
                     friend_user_id=birthday_user.id, birthday_year=today.year))
                 birthday_messages += 1
@@ -26820,8 +27075,12 @@ def aeron_api_daily_birthdays():
                 mensagem=f"Hoje é o aniversário de {birthday_user.username}!"
             )
             db.session.add(notification)
-            friend_text = f"🎉 Hoje é o aniversário de @{birthday_user.username}! Envia-lhe uma mensagem especial para celebrar este dia."
-            if _aeron_send_bot_dm(friend_id, friend_text):
+            friend_text = _aeron_bot_template(
+                "birthday",
+                "🎉 Hoje é o aniversário de @{username}! Envia-lhe uma mensagem especial para celebrar este dia.",
+                username=birthday_user.username
+            ) or f"🎉 Hoje é o aniversário de @{birthday_user.username}! Envia-lhe uma mensagem especial para celebrar este dia."
+            if _aeron_send_bot_dm(friend_id, friend_text, bot_type="birthday"):
                 birthday_messages += 1
             db.session.add(AeronBirthdayDispatch(
                 birthday_user_id=birthday_user.id, friend_user_id=friend_id, birthday_year=today.year
@@ -27801,7 +28060,8 @@ def aeron_onboarding_page():
 </main><script>
 const $=id=>document.getElementById(id);$('other-check').addEventListener('change',e=>$('other-text').style.display=e.target.checked?'block':'none');
 $('next').onclick=async()=>{const sources=[...document.querySelectorAll('#step1 input[type=checkbox]:checked')].map(x=>x.value);if(!sources.length){$('err1').textContent='Seleciona pelo menos uma opção.';return}if(sources.includes('Outro')&&!$('other-text').value.trim()){$('err1').textContent='Escreve como encontraste a AERON.';return}try{const r=await fetch('/api/aeron/onboarding/source',{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify({sources,other_text:$('other-text').value})});const d=await r.json();if(!r.ok)throw Error(d.error||'Não foi possível guardar.');$('step1').classList.remove('active');$('step2').classList.add('active');$('progress').style.width='100%'}catch(e){$('err1').textContent=e.message}};
-$('confirm').onclick=async()=>{const code=$('promo').value.trim();if(!code){$('err2').textContent='Introduz um código ou escolhe Saltar.';return}try{const r=await fetch('/api/aeron/onboarding/promo',{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify({code})});const d=await r.json();if(!r.ok)throw Error(d.error||'Código inválido.');alert('Código aceite! Tu e o criador receberam 500 moedas.');location.href='/desktop/home'}catch(e){$('err2').textContent=e.message}};
+function aeronShowPromoSuccess(){const overlay=document.createElement('div');overlay.style.cssText='position:fixed;inset:0;z-index:999999;background:#020617dd;display:grid;place-items:center;padding:20px';const card=document.createElement('section');card.style.cssText='width:min(440px,100%);background:#101d30;border:1px solid #d7b85f;border-radius:20px;padding:28px;text-align:center;color:#eef4ff;box-shadow:0 20px 70px #0009';const icon=document.createElement('div');icon.textContent='🎉';icon.style.cssText='font-size:52px;margin-bottom:8px';const title=document.createElement('h2');title.textContent='Parabéns!';title.style.color='#e7c96d';const message=document.createElement('p');message.textContent='Código promocional aceite! Ganhaste 500 moedas e o dono do código também!';message.style.cssText='line-height:1.6;color:#dbe5f3';const button=document.createElement('button');button.textContent='Continuar';button.style.cssText='margin-top:12px;padding:12px 22px;border:0;border-radius:10px;background:#d7b85f;color:#101827;font-weight:900;cursor:pointer';button.onclick=()=>location.href='/desktop/home';card.append(icon,title,message,button);overlay.append(card);document.body.append(overlay)}
+$('confirm').onclick=async()=>{const code=$('promo').value.trim();if(!code){$('err2').textContent='Introduz um código ou escolhe Saltar.';return}try{const r=await fetch('/api/aeron/onboarding/promo',{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify({code})});const d=await r.json();if(!r.ok)throw Error(d.error||'Código inválido.');$('step2').classList.remove('active');aeronShowPromoSuccess()}catch(e){$('err2').textContent=e.message}};
 $('skip').onclick=async()=>{try{const r=await fetch('/api/aeron/onboarding/skip',{method:'POST',credentials:'same-origin'});const d=await r.json();if(!r.ok)throw Error(d.error||'Não foi possível concluir.');location.href='/desktop/home'}catch(e){$('err2').textContent=e.message}};
 </script></html>''')
 
@@ -28144,7 +28404,7 @@ def aeron_inject_global_notice_and_update(response):
             html = response.get_data(as_text=True)
             if "</body>" in html and "aeron-global-update-check" not in html:
                 current = str(os.environ.get("AERON_APP_VERSION", "1.0.0"))
-                script = r'''<style>#aeron-pinned-notice{margin:14px auto;max-width:900px;padding:16px 20px;border:1px solid #c9a84f;border-left:5px solid #e4c46a;border-radius:14px;background:linear-gradient(120deg,#17263b,#101827);color:#f5edcf;box-shadow:0 8px 25px #0005}#aeron-pinned-notice small{color:#cbbd91}#aeron-update-modal{position:fixed;inset:0;z-index:999999;background:#030712d9;display:none;place-items:center;padding:20px}#aeron-update-modal>div{max-width:520px;width:100%;background:#101d30;border:1px solid #c9a84f;border-radius:18px;padding:24px;color:#eef4ff;font:15px Arial}#aeron-update-modal button{padding:12px 16px;border:0;border-radius:9px;background:#e4c46a;font-weight:bold;cursor:pointer}</style><div id="aeron-update-modal"><div><h2>🚀 Nova atualização AERON</h2><p id="aeron-update-version"></p><pre id="aeron-update-changes" style="white-space:pre-wrap;color:#b9c8dc"></pre><button id="aeron-update-now">Atualizar e reiniciar</button><button id="aeron-update-later" style="background:#2b405e;color:white;margin-left:8px">Mais tarde</button></div></div><script id="aeron-global-update-check">(function(){const version=localStorage.getItem('aeron_client_version')||__AERON_VERSION__;fetch('/api/aeron/onboarding/status',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).then(d=>{if(d&&d.required&&location.pathname!='/onboarding/referral')location.replace('/onboarding/referral')}).catch(()=>{});fetch('/mobile/me',{credentials:'same-origin'}).then(r=>{if(!r.ok||document.getElementById('aeron-quick-menu'))return;if(!['/desktop/home','/mobile/home'].includes(location.pathname))return;const wrap=document.createElement('div');wrap.id='aeron-quick-menu';wrap.style.cssText='position:fixed;top:134px;right:154px;z-index:99990;font:14px Arial';const b=document.createElement('button');b.textContent='⋯';b.title='Menu AERON';b.style.cssText='width:42px;height:42px;border-radius:12px;border:1px solid #b99a4e;background:#101d30;color:#e7c96d;font-size:27px;line-height:1;cursor:pointer';const m=document.createElement('div');m.style.cssText='display:none;position:absolute;right:0;top:48px;min-width:190px;background:#101d30;border:1px solid #405776;border-radius:12px;padding:8px;box-shadow:0 12px 30px #0008';[['Partilhar site AERON','/share-aeron'],['Salas de voz','/voice-rooms'],['Convites de grupos','/group-invites']].forEach(x=>{const a=document.createElement('a');a.href=x[1];a.textContent=x[0];a.style.cssText='display:block;padding:10px;color:#eef4ff;text-decoration:none;border-radius:8px';m.append(a)});b.onclick=()=>m.style.display=m.style.display==='block'?'none':'block';wrap.append(b,m);document.body.append(wrap)}).catch(()=>{});async function check(){try{const r=await fetch('/api/aeron/announcements',{credentials:'same-origin'});if(r.ok){const d=await r.json();const a=(d.announcements||[]).find(x=>x.pinned);if(a&&!document.getElementById('aeron-pinned-notice')){const box=document.createElement('section');box.id='aeron-pinned-notice';const h=document.createElement('strong');h.textContent='📢 '+a.title;const p=document.createElement('p');p.textContent=a.message;const sm=document.createElement('small');sm.textContent='Aviso oficial AERON';box.append(h,p,sm);const main=document.querySelector('main')||document.body;main.prepend(box)}}const u=await fetch('/api/aeron/update-check?platform=desktop&current='+encodeURIComponent(version),{credentials:'same-origin'});if(u.ok){const d=await u.json();if(d.has_update){document.getElementById('aeron-update-version').textContent='Versão '+d.version+' disponível.';document.getElementById('aeron-update-changes').textContent=d.changes||'Melhorias e correções.';document.getElementById('aeron-update-modal').style.display='grid';document.getElementById('aeron-update-now').onclick=()=>{localStorage.setItem('aeron_client_version',d.version);location.reload()};document.getElementById('aeron-update-later').onclick=()=>document.getElementById('aeron-update-modal').style.display='none'}}}catch(e){}}check();setInterval(check,120000)})();</script>'''.replace('__AERON_VERSION__', json.dumps(current))
+                script = r'''<style>#aeron-pinned-notice{margin:14px auto;max-width:900px;padding:16px 20px;border:1px solid #c9a84f;border-left:5px solid #e4c46a;border-radius:14px;background:linear-gradient(120deg,#17263b,#101827);color:#f5edcf;box-shadow:0 8px 25px #0005}#aeron-pinned-notice small{color:#cbbd91}#aeron-update-modal{position:fixed;inset:0;z-index:999999;background:#030712d9;display:none;place-items:center;padding:20px}#aeron-update-modal>div{max-width:520px;width:100%;background:#101d30;border:1px solid #c9a84f;border-radius:18px;padding:24px;color:#eef4ff;font:15px Arial}#aeron-update-modal button{padding:12px 16px;border:0;border-radius:9px;background:#e4c46a;font-weight:bold;cursor:pointer}</style><div id="aeron-update-modal"><div><h2>🚀 Nova atualização AERON</h2><p id="aeron-update-version"></p><pre id="aeron-update-changes" style="white-space:pre-wrap;color:#b9c8dc"></pre><button id="aeron-update-now">Atualizar e reiniciar</button><button id="aeron-update-later" style="background:#2b405e;color:white;margin-left:8px">Mais tarde</button></div></div><script id="aeron-global-update-check">(function(){const version=localStorage.getItem('aeron_client_version')||__AERON_VERSION__;fetch('/api/aeron/onboarding/status',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).then(d=>{if(d&&d.required&&location.pathname!='/onboarding/referral')location.replace('/onboarding/referral')}).catch(()=>{});fetch('/mobile/me',{credentials:'same-origin'}).then(r=>{if(!r.ok||document.getElementById('aeron-quick-menu'))return;if(!['/desktop/home','/mobile/home'].includes(location.pathname))return;const originalMenu=document.querySelector('.menu-button');if(originalMenu)originalMenu.style.display='none';const wrap=document.createElement('div');wrap.id='aeron-quick-menu';wrap.style.cssText='position:fixed;top:14px;right:14px;z-index:99990;display:flex;flex-direction:row-reverse;align-items:center;gap:7px;font:14px Arial';const b=document.createElement('button');b.textContent='⋯';b.title='Mais opções';b.style.cssText='width:42px;height:42px;box-sizing:border-box;border-radius:12px;border:1px solid #b99a4e;background:#101d30;color:#e7c96d;font-size:27px;line-height:1;cursor:pointer;display:grid;place-items:center';const hamburger=document.createElement('button');hamburger.type='button';hamburger.title='Abrir navegação';hamburger.setAttribute('aria-label','Abrir navegação');hamburger.innerHTML='<span style="display:grid;gap:5px;width:19px"><i style="height:2px;background:#e7c96d;border-radius:2px"></i><i style="height:2px;background:#e7c96d;border-radius:2px"></i><i style="height:2px;background:#e7c96d;border-radius:2px"></i></span>';hamburger.style.cssText='width:42px;height:42px;box-sizing:border-box;border-radius:12px;border:1px solid #b99a4e;background:#101d30;color:#e7c96d;cursor:pointer;display:grid;place-items:center;padding:0';const m=document.createElement('div');m.style.cssText='display:none;position:absolute;right:0;top:49px;min-width:190px;background:#101d30;border:1px solid #405776;border-radius:12px;padding:8px;box-shadow:0 12px 30px #0008';[['Partilhar site AERON','/share-aeron'],['Salas de voz','/voice-rooms'],['Convites de grupos','/group-invites']].forEach(x=>{const a=document.createElement('a');a.href=x[1];a.textContent=x[0];a.style.cssText='display:block;padding:10px;color:#eef4ff;text-decoration:none;border-radius:8px';m.append(a)});b.onclick=()=>m.style.display=m.style.display==='block'?'none':'block';hamburger.onclick=()=>{if(typeof window.toggleMenu==='function'){window.toggleMenu();return}const menu=document.getElementById('menu')||document.querySelector('details.menu');if(menu){if(menu.tagName==='DETAILS')menu.open=!menu.open;else menu.style.display=menu.style.display==='block'?'none':'block'}};wrap.append(b, hamburger, m);document.body.append(wrap)}).catch(()=>{});async function check(){try{const r=await fetch('/api/aeron/announcements',{credentials:'same-origin'});if(r.ok){const d=await r.json();const a=(d.announcements||[]).find(x=>x.pinned);if(a&&!document.getElementById('aeron-pinned-notice')){const box=document.createElement('section');box.id='aeron-pinned-notice';const h=document.createElement('strong');h.textContent='📢 '+a.title;const p=document.createElement('p');p.textContent=a.message;const sm=document.createElement('small');sm.textContent='Aviso oficial AERON';box.append(h,p,sm);const main=document.querySelector('main')||document.body;main.prepend(box)}}const u=await fetch('/api/aeron/update-check?platform=desktop&current='+encodeURIComponent(version),{credentials:'same-origin'});if(u.ok){const d=await u.json();if(d.has_update){document.getElementById('aeron-update-version').textContent='Versão '+d.version+' disponível.';document.getElementById('aeron-update-changes').textContent=d.changes||'Melhorias e correções.';document.getElementById('aeron-update-modal').style.display='grid';document.getElementById('aeron-update-now').onclick=()=>{localStorage.setItem('aeron_client_version',d.version);location.reload()};document.getElementById('aeron-update-later').onclick=()=>document.getElementById('aeron-update-modal').style.display='none'}}}catch(e){}}check();setInterval(check,120000)})();</script>'''.replace('__AERON_VERSION__', json.dumps(current))
                 html = html.replace("</body>", script + "</body>")
                 response.set_data(html)
                 response.headers["Content-Length"] = str(len(response.get_data()))
