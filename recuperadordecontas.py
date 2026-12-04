@@ -16804,7 +16804,7 @@ def aeron_mobile():
                 .logo h1 { font-size: 42px; }
             }
 
-        .legal-start-links{position:fixed;top:12px;left:12px;right:12px;display:flex;justify-content:center;gap:12px;flex-wrap:wrap;z-index:10}.legal-start-links a{font-size:11px;color:#8fc5ff;text-decoration:none;padding:7px 9px;border:1px solid #29496b;border-radius:8px;background:#081629}.password-field{position:relative;display:flex;align-items:center}.password-field input{width:100%;padding-right:48px!important}.password-eye{position:absolute;right:9px;top:50%;transform:translateY(-50%);border:0;background:transparent;color:#9fcaff;cursor:pointer;font-size:18px;padding:8px}.register-doc-links{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0;font-size:12px}.register-doc-links a{color:#8fc5ff;text-decoration:underline}.google-login{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;margin-top:12px;padding:13px;border:1px solid #8da7c7;border-radius:10px;background:#f8fafc;color:#172033;text-decoration:none;font-size:14px;font-weight:700}.google-g{font-size:19px;font-weight:900;color:#4285f4}.google-logo{flex:0 0 21px;display:block}.guest-entry{display:block;text-align:center;margin-top:12px;padding:11px;border:1px solid #334155;border-radius:10px;background:#070b12;color:#94a3b8;text-decoration:none;font-size:12px;font-weight:800}.guest-entry:hover{border-color:#64748b;color:#e2e8f0}.aeron-quick-tour{margin-top:14px;border:1px solid #293d59;border-radius:12px;background:#0a1424;color:#dce7f7;font-size:12px}.aeron-quick-tour summary{padding:12px;cursor:pointer;color:#e5ca78;font-weight:800}.tour-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;padding:0 12px 10px}.tour-grid div{padding:10px;border:1px solid #263852;border-radius:9px;background:#101d30}.tour-grid b,.tour-grid span{display:block}.tour-grid b{color:#f0d889;margin-bottom:5px}.tour-grid span{color:#aab9ce;line-height:1.45}.tour-foot{margin:0;padding:0 12px 12px;color:#93a5bd;font-size:11px}@media(max-width:520px){.tour-grid{grid-template-columns:1fr}}</style>
+        .legal-start-links{position:fixed;top:12px;left:12px;right:12px;display:flex;justify-content:center;gap:12px;flex-wrap:wrap;z-index:10}.legal-start-links a{font-size:11px;color:#8fc5ff;text-decoration:none;padding:7px 9px;border:1px solid #29496b;border-radius:8px;background:#081629}.password-field{position:relative!important;display:flex!important;align-items:center!important;width:100%!important}.password-field input{display:block!important;box-sizing:border-box!important;width:100%!important;padding-right:52px!important}.password-field .password-eye{position:absolute!important;right:8px!important;left:auto!important;top:50%!important;transform:translateY(-50%)!important;width:38px!important;min-width:38px!important;height:38px!important;margin:0!important;padding:6px!important;border:0!important;background:transparent!important;color:#9fcaff!important;cursor:pointer!important;font-size:18px!important;z-index:5!important}.register-doc-links{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0;font-size:12px}.register-doc-links a{color:#8fc5ff;text-decoration:underline}.google-login{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;margin-top:12px;padding:13px;border:1px solid #8da7c7;border-radius:10px;background:#f8fafc;color:#172033;text-decoration:none;font-size:14px;font-weight:700}.google-g{font-size:19px;font-weight:900;color:#4285f4}.google-logo{flex:0 0 21px;display:block}.guest-entry{display:block;text-align:center;margin-top:12px;padding:11px;border:1px solid #334155;border-radius:10px;background:#070b12;color:#94a3b8;text-decoration:none;font-size:12px;font-weight:800}.guest-entry:hover{border-color:#64748b;color:#e2e8f0}.aeron-quick-tour{margin-top:14px;border:1px solid #293d59;border-radius:12px;background:#0a1424;color:#dce7f7;font-size:12px}.aeron-quick-tour summary{padding:12px;cursor:pointer;color:#e5ca78;font-weight:800}.tour-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;padding:0 12px 10px}.tour-grid div{padding:10px;border:1px solid #263852;border-radius:9px;background:#101d30}.tour-grid b,.tour-grid span{display:block}.tour-grid b{color:#f0d889;margin-bottom:5px}.tour-grid span{color:#aab9ce;line-height:1.45}.tour-foot{margin:0;padding:0 12px 12px;color:#93a5bd;font-size:11px}@media(max-width:520px){.tour-grid{grid-template-columns:1fr}}</style>
 
     </head>
 
@@ -16858,19 +16858,6 @@ def aeron_mobile():
                 </form>
                 <a class="google-login" href="/login/google?next=/mobile/home" rel="noopener noreferrer"><svg class="google-logo" viewBox="0 0 48 48" aria-label="Google" role="img" width="21" height="21"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.72 7.18l7.62 5.91c4.45-4.11 7.14-10.16 7.14-17.56z"/><path fill="#FBBC05" d="M10.53 28.59a14.4 14.4 0 0 1 0-9.18l-7.98-6.19a24 24 0 0 0 0 21.56l7.98-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.91-5.89l-7.62-5.91c-2.12 1.42-4.84 2.26-8.29 2.26-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg><span>Continuar com Google</span></a>
                 <a href="/guest" class="guest-entry">👁️ ENTRAR COMO CONVIDADO</a>
-                <details class="aeron-quick-tour">
-                  <summary>ℹ️ Conhecer a AERON — guia rápido</summary>
-                  <div class="tour-grid">
-                    <div><b>🏠 Feed</b><span>Descobre publicações, novidades e conteúdos da comunidade.</span></div>
-                    <div><b>🔔 Notificações</b><span>Acompanha gostos, reações, seguidores e convites.</span></div>
-                    <div><b>✉️ Mensagens</b><span>Conversa em privado e acompanha os teus contactos.</span></div>
-                    <div><b>＋ Criar</b><span>Partilha publicações, fotografias e votações.</span></div>
-                    <div><b>👥 Amigos</b><span>Encontra amigos, vê a presença e gere relações.</span></div>
-                    <div><b>🚗 Auto</b><span>Explora a área automóvel e a tua garagem.</span></div>
-                    <div><b>👤 Perfil</b><span>Personaliza a tua conta e consulta as tuas publicações.</span></div>
-                  </div>
-                  <p class="tour-foot">Algumas funcionalidades exigem uma conta e sessão iniciada.</p>
-                </details>
                 <p id="message" class="message"></p>
                 <p id="recovery-link" style="text-align:center;margin-top:16px;font-size:13px">
                     <a href="/recuperacao" style="color:#d6b65b;text-decoration:none">Esqueceste-te do username ou da palavra-passe?</a>
@@ -21666,7 +21653,7 @@ def aeron_mobile_home():
                         follow.textContent = p.pending_request || p.pedido_enviado ? "Pedido enviado" : (p.seguindo_este_user ? "Deixar de Seguir" : (p.is_private ? "Pedir para seguir" : "Seguir"));
                         follow.disabled = !!(p.pending_request || p.pedido_enviado);
                         follow.onclick = () => seguirPessoa(p);
-                        const perfil = document.createElement("button"); perfil.className = "publish-button"; perfil.style.background = "#334155"; perfil.style.color = "white"; perfil.textContent = "Ver perfil"; perfil.onclick = () => abrirPerfilPublico(p.id);
+                        const perfil = document.createElement("button"); perfil.className = "publish-button"; perfil.style.background = "#334155"; perfil.style.color = "white"; perfil.textContent = "Ver perfil"; perfil.onclick = () => { window.location.href = "https://recuperar-conta-app-uza0.onrender.com/desktop/profile/" + encodeURIComponent(p.id); };
                         row.append(img,name,follow,perfil); card.appendChild(row); box.appendChild(card);
                     });
                     if (!box.children.length) box.innerHTML = '<div class="empty">Não foram encontrados utilizadores.</div>';
@@ -25867,19 +25854,35 @@ def aeron_api_friends():
         or_(AeronFriendship.user_low_id == user.id, AeronFriendship.user_high_id == user.id),
         AeronFriendship.status == "accepted"
     ).all()
-    result = []
-    now = datetime.utcnow()
+
+    # A lista de amigos inclui também relações recíprocas de seguimento:
+    # se A segue B e B segue A, passam a aparecer automaticamente como amigos.
+    outgoing_ids = {int(r.followed_id) for r in Follow.query.filter_by(follower_id=user.id).all()}
+    incoming_ids = {int(r.follower_id) for r in Follow.query.filter_by(followed_id=user.id).all()}
+    mutual_follow_ids = outgoing_ids.intersection(incoming_ids)
+
+    friend_ids = set()
+    friendship_by_id = {}
     for row in rows:
         other_id = row.user_high_id if row.user_low_id == user.id else row.user_low_id
+        friend_ids.add(int(other_id))
+        friendship_by_id[int(other_id)] = row
+    friend_ids.update(mutual_follow_ids)
+
+    result = []
+    now = datetime.utcnow()
+    for other_id in sorted(friend_ids):
         other = db.session.get(User, other_id)
-        if not other:
+        if not other or existe_bloqueio(user.id, other.id):
             continue
+        row = friendship_by_id.get(other_id)
         visible = bool(getattr(other, "mostrar_publicamente", True) and getattr(other, "mostrar_jpublicamente", True))
         presence = db.session.get(AeronPresence, other.id) if visible else None
-        online = bool(presence and presence.is_online and presence.last_seen >= now - timedelta(seconds=90))
+        online = bool(presence and presence.is_online and presence.last_seen and presence.last_seen >= now - timedelta(seconds=90))
         result.append({"user": _aeron_json_user(other), "status": "accepted",
-                       "requested_by": row.requested_by_id,
-                       "since": row.accepted_at.isoformat() if row.accepted_at else None,
+                       "relationship": "mutual_follow" if other_id in mutual_follow_ids and not row else "friendship",
+                       "requested_by": row.requested_by_id if row else None,
+                       "since": (row.accepted_at.isoformat() if row and row.accepted_at else None),
                        "presence_visible": visible,
                        "online": online if visible else None,
                        "last_seen": presence.last_seen.isoformat() if visible and presence else None})
@@ -25893,10 +25896,14 @@ def aeron_api_friend_remove(other_id):
     if other_id == user.id:
         return _aeron_auto_json_error("Não podes remover a tua própria conta da lista.")
     relation = _aeron_friendship_for(user.id, other_id)
-    if not relation or relation.status != "accepted":
+    outgoing = Follow.query.filter_by(follower_id=user.id, followed_id=other_id).first()
+    incoming = Follow.query.filter_by(follower_id=other_id, followed_id=user.id).first()
+    is_mutual_follow = bool(outgoing and incoming)
+    if (not relation or relation.status != "accepted") and not is_mutual_follow:
         return _aeron_auto_json_error("Esta amizade já não existe.", 404)
-    db.session.delete(relation)
-    # A amizade é bilateral: remover também os dois follows existentes.
+    if relation and relation.status == "accepted":
+        db.session.delete(relation)
+    # Remover a amizade também termina os dois follows que a originaram.
     Follow.query.filter(or_(
         and_(Follow.follower_id == user.id, Follow.followed_id == other_id),
         and_(Follow.follower_id == other_id, Follow.followed_id == user.id)
@@ -27915,7 +27922,10 @@ def aeron_private_call_signals(call_id):
     if not user: return _aeron_auto_json_error("Inicia sessão.", 401)
     call = db.session.get(AeronPrivateCall, call_id)
     if not call or user.id not in (call.caller_id, call.callee_id): return _aeron_auto_json_error("Chamada não encontrada.", 404)
-    if call.status not in ("ringing", "active"): return _aeron_auto_json_error("A chamada terminou.", 410)
+    # GET continua disponível após o fim para que o outro participante
+    # consiga receber o estado "ended" e sair da página da chamada.
+    if request.method == "POST" and call.status not in ("ringing", "active"):
+        return _aeron_auto_json_error("A chamada terminou.", 410)
     peer_id = call.callee_id if user.id == call.caller_id else call.caller_id
     if request.method == "POST":
         data=request.get_json(silent=True) or {}; typ=str(data.get("type") or "")
@@ -27948,7 +27958,7 @@ def aeron_private_call_page(call_id):
     peer_id=call.callee_id if user.id==call.caller_id else call.caller_id
     peer=db.session.get(User,peer_id)
     return render_template_string(r'''<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Chamada AERON</title><style>body{margin:0;background:#080d18;color:#eef4ff;font:15px Arial;display:grid;min-height:100vh;place-items:center}.card{width:min(720px,92vw);background:#101d30;border:1px solid #c9a84f;border-radius:20px;padding:24px;text-align:center}.video{width:min(320px,100%);background:#020617;border-radius:14px;max-height:250px}.btn{border:0;border-radius:50px;padding:13px 18px;margin:6px;cursor:pointer;background:#30445f;color:white}.red{background:#bd3434}.gold{background:#e4c46a;color:#111827}</style><main class="card"><h1 id="heading">📞 Chamada AERON</h1><p id="status">A preparar ligação com '''+str(escape(peer.username))+'''…</p><video id="local" class="video" autoplay playsinline muted></video><video id="remote" class="video" autoplay playsinline></video><p><button id="mute" class="btn">🎙️ Mutar</button><button id="camera" class="btn">📷 Câmara</button><button id="end" class="btn red">☎️ Desligar</button></p></main><script>
-const CALL_ID='''+json.dumps(call.id)+''',MODE='''+json.dumps(call.mode)+''',IS_CALLER='''+json.dumps(user.id==call.caller_id)+''';let pc=null,stream=null,timer=null,muted=false,cam=false,endedLocally=false,tonePlayed=false;const $=id=>document.getElementById(id);function playHangupTone(){if(tonePlayed)return;tonePlayed=true;try{const C=window.AudioContext||window.webkitAudioContext;if(!C)return;const c=new C(),o=c.createOscillator(),g=c.createGain();o.type='sine';o.frequency.value=425;g.gain.setValueAtTime(.0001,c.currentTime);g.gain.exponentialRampToValueAtTime(.12,c.currentTime+.03);g.gain.setValueAtTime(.12,c.currentTime+.22);g.gain.exponentialRampToValueAtTime(.0001,c.currentTime+.42);o.connect(g);g.connect(c.destination);o.start();o.stop(c.currentTime+.44);o.onended=()=>c.close()}catch(e){}}async function api(url,opts={}){const r=await fetch(url,{credentials:'same-origin',...opts,headers:{'Content-Type':'application/json',...(opts.headers||{})}});const d=await r.json();if(!r.ok)throw Error(d.error||'Erro');return d}async function send(type,payload){return api('/api/aeron/private-calls/'+CALL_ID+'/signals',{method:'POST',body:JSON.stringify({type,payload})})}async function setup(){try{stream=await navigator.mediaDevices.getUserMedia({audio:true,video:MODE==='video'});$('local').srcObject=stream;pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});stream.getTracks().forEach(t=>pc.addTrack(t,stream));pc.onicecandidate=e=>{if(e.candidate)send('ice',e.candidate.toJSON()).catch(()=>{})};pc.ontrack=e=>$('remote').srcObject=e.streams[0];if(IS_CALLER){const o=await pc.createOffer();await pc.setLocalDescription(o);await send('offer',o)}$('status').textContent='Ligado · '+(MODE==='video'?'vídeo':'voz');timer=setInterval(poll,650)}catch(e){$('status').textContent='Não foi possível iniciar: '+e.message}}async function poll(){try{const d=await api('/api/aeron/private-calls/'+CALL_ID+'/signals');if(d.status_call==='ended'||d.status_call==='declined'){if(!endedLocally){playHangupTone();$('status').textContent='O outro participante desligou a chamada.'}await cleanup(false);return}for(const s of d.signals){if(s.type==='offer'){await pc.setRemoteDescription(s.payload);const a=await pc.createAnswer();await pc.setLocalDescription(a);await send('answer',a)}else if(s.type==='answer'){await pc.setRemoteDescription(s.payload)}else if(s.type==='ice'){try{await pc.addIceCandidate(s.payload)}catch(e){}}}}catch(e){}}$('mute').onclick=()=>{muted=!muted;stream.getAudioTracks().forEach(t=>t.enabled=!muted);$('mute').textContent=muted?'🔊 Ativar microfone':'🎙️ Mutar'};$('camera').onclick=async()=>{try{if(!cam){const v=await navigator.mediaDevices.getUserMedia({video:true});v.getVideoTracks().forEach(t=>pc.addTrack(t,stream));$('local').srcObject=new MediaStream([...stream.getTracks(),...v.getTracks()]);cam=true}else{const sender=pc.getSenders().find(x=>x.track&&x.track.kind==='video');if(sender)await sender.replaceTrack(null);cam=false}$('camera').textContent=cam?'📷 Desligar câmara':'📷 Ligar câmara'}catch(e){alert(e.message)}};async function cleanup(callEnd=true){if(timer)clearInterval(timer);if(callEnd){endedLocally=true;await api('/api/aeron/private-calls/'+CALL_ID+'/end',{method:'POST',body:'{}'}).catch(()=>{});playHangupTone()}if(pc)pc.close();if(stream)stream.getTracks().forEach(t=>t.stop());$('local').srcObject=null;$('remote').srcObject=null}$('end').onclick=()=>cleanup(true).then(()=>{ $('status').textContent='Chamada desligada';setTimeout(()=>location.href='/desktop/home',650)});window.addEventListener('beforeunload',()=>{if(pc)pc.close();if(stream)stream.getTracks().forEach(t=>t.stop())});setup();</script></html>''')
+const CALL_ID='''+json.dumps(call.id)+''',MODE='''+json.dumps(call.mode)+''',IS_CALLER='''+json.dumps(user.id==call.caller_id)+''';let pc=null,stream=null,timer=null,muted=false,cam=false,endedLocally=false,tonePlayed=false;const $=id=>document.getElementById(id);function playHangupTone(){if(tonePlayed)return;tonePlayed=true;try{const C=window.AudioContext||window.webkitAudioContext;if(!C)return;const c=new C(),o=c.createOscillator(),g=c.createGain();o.type='sine';o.frequency.value=425;g.gain.setValueAtTime(.0001,c.currentTime);g.gain.exponentialRampToValueAtTime(.12,c.currentTime+.03);g.gain.setValueAtTime(.12,c.currentTime+.22);g.gain.exponentialRampToValueAtTime(.0001,c.currentTime+.42);o.connect(g);g.connect(c.destination);o.start();o.stop(c.currentTime+.44);o.onended=()=>c.close()}catch(e){}}async function api(url,opts={}){const r=await fetch(url,{credentials:'same-origin',...opts,headers:{'Content-Type':'application/json',...(opts.headers||{})}});const d=await r.json();if(!r.ok)throw Error(d.error||'Erro');return d}async function send(type,payload){return api('/api/aeron/private-calls/'+CALL_ID+'/signals',{method:'POST',body:JSON.stringify({type,payload})})}async function setup(){try{stream=await navigator.mediaDevices.getUserMedia({audio:true,video:MODE==='video'});$('local').srcObject=stream;pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});stream.getTracks().forEach(t=>pc.addTrack(t,stream));pc.onicecandidate=e=>{if(e.candidate)send('ice',e.candidate.toJSON()).catch(()=>{})};pc.ontrack=e=>$('remote').srcObject=e.streams[0];if(IS_CALLER){const o=await pc.createOffer();await pc.setLocalDescription(o);await send('offer',o)}$('status').textContent='Ligado · '+(MODE==='video'?'vídeo':'voz');timer=setInterval(poll,650)}catch(e){$('status').textContent='Não foi possível iniciar: '+e.message}}async function poll(){try{const d=await api('/api/aeron/private-calls/'+CALL_ID+'/signals');if(d.status_call==='ended'||d.status_call==='declined'){if(!endedLocally){playHangupTone();$('status').textContent='Chamada terminada.'}await cleanup(false);if(!endedLocally){endedLocally=true;setTimeout(()=>location.replace('/desktop/home'),1100)}return}for(const s of d.signals){if(s.type==='offer'){await pc.setRemoteDescription(s.payload);const a=await pc.createAnswer();await pc.setLocalDescription(a);await send('answer',a)}else if(s.type==='answer'){await pc.setRemoteDescription(s.payload)}else if(s.type==='ice'){try{await pc.addIceCandidate(s.payload)}catch(e){}}}}catch(e){}}$('mute').onclick=()=>{muted=!muted;stream.getAudioTracks().forEach(t=>t.enabled=!muted);$('mute').textContent=muted?'🔊 Ativar microfone':'🎙️ Mutar'};$('camera').onclick=async()=>{try{if(!cam){const v=await navigator.mediaDevices.getUserMedia({video:true});v.getVideoTracks().forEach(t=>pc.addTrack(t,stream));$('local').srcObject=new MediaStream([...stream.getTracks(),...v.getTracks()]);cam=true}else{const sender=pc.getSenders().find(x=>x.track&&x.track.kind==='video');if(sender)await sender.replaceTrack(null);cam=false}$('camera').textContent=cam?'📷 Desligar câmara':'📷 Ligar câmara'}catch(e){alert(e.message)}};async function cleanup(callEnd=true){if(timer)clearInterval(timer);if(callEnd){endedLocally=true;await api('/api/aeron/private-calls/'+CALL_ID+'/end',{method:'POST',body:'{}'}).catch(()=>{});playHangupTone()}if(pc)pc.close();if(stream)stream.getTracks().forEach(t=>t.stop());$('local').srcObject=null;$('remote').srcObject=null}$('end').onclick=()=>cleanup(true).then(()=>{ $('status').textContent='Chamada terminada.';setTimeout(()=>location.replace('/desktop/home'),1100)});window.addEventListener('beforeunload',()=>{if(pc)pc.close();if(stream)stream.getTracks().forEach(t=>t.stop())});setup();</script></html>''')
 
 # Automatic web-client update prompt and pinned announcements. Reloading preserves the Flask session cookie.
 
