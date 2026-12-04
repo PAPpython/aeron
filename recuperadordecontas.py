@@ -21837,7 +21837,26 @@ def aeron_mobile_home():
                             else if (m.tipo === "video" && m.media_url) {const video=document.createElement("video");video.controls=true;video.src="/messages/media/"+encodeURIComponent(m.id);video.style.cssText="display:block;max-width:100%;max-height:360px;border-radius:10px";bubble.appendChild(video);}
                             else if (m.tipo === "document" && m.media_url) {const doc=document.createElement("a");doc.href="/messages/media/"+encodeURIComponent(m.id);doc.target="_blank";doc.rel="noopener";doc.textContent="📄 Abrir documento";doc.style.color="#75bfff";bubble.appendChild(doc);}
                             else if (m.view_once) {const once=document.createElement("button");once.className="publish-button";once.textContent=m.opened_at?"👁️ Conteúdo já aberto":"👁️ Abrir uma vez";once.disabled=!!m.opened_at;once.onclick=()=>abrirMediaUnica(m.id);bubble.appendChild(once);}
-                            if(m.texto){const text=document.createElement("div");text.textContent=m.texto;bubble.appendChild(text);}
+                            if(m.texto){
+                                const text=document.createElement("div");
+                                text.style.cssText="white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6";
+                                if(m.tipo === "aeron_bot"){
+                                    // Converte **negrito** em <strong> sem interpretar HTML enviado pelo utilizador.
+                                    const normalized=String(m.texto).replace(/\\r\\n/g,"\n").replace(/\\n/g,"\n").replace(/\\r/g,"\n");
+                                    const lines=normalized.split("\n");
+                                    lines.forEach((line,index)=>{
+                                        if(index)text.appendChild(document.createElement("br"));
+                                        const autoBold=/^(🛡️\\s*INFORMAÇÃO DA EQUIPA AERON|Assunto:|Administração AERON|AERON — MASTERING PERFORMANCE)/i.test(line.trim());
+                                        const source=autoBold && !line.includes("**") ? "**"+line+"**" : line;
+                                        const parts=source.split(/(\\*\\*[^*]+\\*\\*)/g);
+                                        parts.forEach(part=>{
+                                            if(part.startsWith("**") && part.endsWith("**") && part.length>4){const strong=document.createElement("strong");strong.textContent=part.slice(2,-2);text.appendChild(strong);}
+                                            else text.appendChild(document.createTextNode(part));
+                                        });
+                                    });
+                                } else { text.textContent=m.texto; }
+                                bubble.appendChild(text);
+                            }
                             const small=document.createElement("small");small.style.cssText="display:block;color:#94a3b8;margin-top:6px;font-size:10px";small.textContent=(m.data||"")+(minha?(m.lida?" · Visto"+(m.read_at?" às "+new Date(m.read_at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):""):m.delivered_at?" · Entregue":" · Enviada"):"");bubble.appendChild(small);
                             if(m.reactions&&m.reactions.length){const rr=document.createElement("div");rr.style.cssText="display:flex;gap:5px;margin-top:5px;flex-wrap:wrap";m.reactions.forEach(x=>{const b=document.createElement("span");b.textContent=x.emoji+" "+x.count;b.style.cssText="background:#0b1220;border-radius:12px;padding:3px 7px;font-size:12px";rr.appendChild(b)});bubble.appendChild(rr);}
                             const actions=document.createElement("div");actions.className="aeron-message-actions";
@@ -27139,9 +27158,13 @@ def _aeron_send_bot_dm(recipient_id, text_value, kind="text", bot_type="welcome"
     recipient = db.session.get(User, recipient_id)
     if not bot_id or not recipient or recipient_id == bot_id:
         return None
+    # Normaliza quebras de linha escapadas (\\n) para que apareçam como parágrafos reais.
+    normalized_text = str(text_value or "")
+    normalized_text = normalized_text.replace("\\r\\n", "\n").replace("\\n", "\n").replace("\\r", "\n")
     message = Message(
         id=str(uuid.uuid4()), from_user_id=bot_id, to_user_id=recipient_id,
-        texto=str(text_value or "")[:5000], tipo=kind, lida=False, data=datetime.utcnow()
+        texto=normalized_text[:5000], tipo=("aeron_bot" if kind == "text" else kind),
+        lida=False, data=datetime.utcnow()
     )
     db.session.add(message)
     return message
@@ -27179,10 +27202,13 @@ def _aeron_bot_template(bot_type, default_text, **values):
         template = default_text
     safe_values = {k: str(v or "") for k, v in values.items()}
     try:
-        return template.format(**safe_values)[:5000]
+        rendered = template.format(**safe_values)
+        rendered = rendered.replace("\\r\\n", "\n").replace("\\n", "\n").replace("\\r", "\n")
+        return rendered[:5000]
     except Exception:
         app.logger.exception("Template inválido no bot %s", bot_type)
-        return default_text.format(**safe_values)[:5000]
+        rendered = default_text.format(**safe_values)
+        return rendered.replace("\\r\\n", "\n").replace("\\n", "\n").replace("\\r", "\n")[:5000]
 
 
 def _aeron_bot_dm_content(bot_type, body, **values):
