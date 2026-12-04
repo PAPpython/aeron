@@ -8143,6 +8143,7 @@ Admins</button></div>
 Estatísticas Admin</button></div>
 <div class="card"><button onclick="location.href='/admin/aeron/referrals'">📝
 Respostas de formulário</button></div>
+<div class="card"><button onclick="location.href='/admin/aeron/candidaturas'">📝 Respostas formulário verificado / criador de conteúdo</button></div>
 <div class="card"><button onclick="location.href='/admin/bots'">🤖
 Bots AERON</button></div>
 </div><div id="notice" class="notice" role="status"></div></main>
@@ -24941,7 +24942,13 @@ def aeron_desktop_public_profile(user_id):
         # Votações associadas à publicação: o perfil tem renderização própria, separada do feed.
         poll_html = ""
         try:
-            poll = AeronPostPoll.query.filter_by(post_id=(post.original_post_id or post.id)).first() if "AeronPostPoll" in globals() else None
+            poll = None
+            if "AeronPostPoll" in globals():
+                poll = AeronPostPoll.query.filter_by(post_id=str(post.id)).first()
+                if not poll:
+                    original_post_id = getattr(post, "original_post_id", None)
+                    if original_post_id:
+                        poll = AeronPostPoll.query.filter_by(post_id=str(original_post_id)).first()
             if poll:
                 options = AeronPollOption.query.filter_by(poll_id=poll.id).all()
                 my_votes = [v.option_id for v in AeronPollVote.query.filter_by(poll_id=poll.id, user_id=viewer.id).all()]
@@ -25101,7 +25108,7 @@ def aeron_desktop_public_profile(user_id):
 
     template = r"""<!doctype html><html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Perfil AERON</title><style>
     *{box-sizing:border-box}body{margin:0;background:#080d18;color:#edf4ff;font-family:Arial;padding:22px}.wrap{max-width:900px;margin:auto}.topbar{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px}.back{display:inline-flex;padding:10px 14px;background:#d7b85f;color:#101827;border-radius:10px;text-decoration:none;font-weight:800}.profile{background:#101d30;padding:20px;border-radius:16px;margin-top:14px;border:1px solid #263d5b}.profile-head{display:flex;align-items:flex-start;gap:15px;position:relative;padding-right:52px}.identity{min-width:0}.avatar{width:82px;height:82px;border-radius:50%;object-fit:cover;flex-shrink:0}.menu{position:absolute;right:0;top:0}.menu summary{cursor:pointer;list-style:none;padding:9px 13px;border:1px solid #36547a;border-radius:10px;color:#e7c96d;font-size:22px;line-height:20px}.menu summary::-webkit-details-marker{display:none}.menu-pop{position:absolute;right:0;top:44px;z-index:30;width:220px;background:#0b1728;border:1px solid #36547a;border-radius:12px;padding:8px;box-shadow:0 12px 30px #0008}.menu-pop button,.menu-pop a{display:block;width:100%;text-align:left;background:none;border:0;color:#edf4ff;padding:10px;border-radius:8px;text-decoration:none;cursor:pointer;font-size:14px}.menu-pop button:hover,.menu-pop a:hover{background:#172a43}.more-info{padding:9px 10px;color:#e7c96d}.more-info summary{font-size:14px;border:0;padding:8px 0}.more-info p{color:#aabbd2;font-size:13px;margin:7px 0}.section{margin-top:22px}.section h2{font-size:20px}.vehicle-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}.muted{color:#9eafc7}.social-stats{display:flex;gap:18px;flex-wrap:wrap;margin-top:16px;padding:12px 0;border-top:1px solid #263d5b;border-bottom:1px solid #263d5b}.social-stats span{color:#aabbd2}.social-stats strong{color:#f3d77e;font-size:19px;margin-right:5px}.social-lists{display:flex;gap:12px;flex-wrap:wrap;margin-top:12px}.social-lists details,.blocked-menu{flex:1;min-width:190px;background:#0b1728;border:1px solid #29415f;border-radius:10px;padding:10px}.social-lists summary,.blocked-menu summary{cursor:pointer;color:#e7c96d;font-weight:700}.social-lists details div{margin-top:8px}.profile-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}.action-btn{display:inline-flex;align-items:center;justify-content:center;padding:11px 16px;border-radius:10px;text-decoration:none;font-weight:700;border:0;cursor:pointer}.action-btn.primary{background:#d7b85f;color:#101827}.action-btn.secondary{background:#263d5b;color:#edf4ff}.blocked-users-list{margin-top:10px}.blocked-person{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;border-top:1px solid #263d5b}.blocked-person a{color:#e7c96d;text-decoration:none}.blocked-person button{background:#263d5b;color:white;border:0;border-radius:8px;padding:7px 10px;cursor:pointer}.menu-pop{max-height:70vh;overflow:auto}@media(max-width:600px){body{padding:12px}.profile{padding:14px}.avatar{width:64px;height:64px}.profile-head{gap:10px;padding-right:46px}}
-    </style></head><body><main class="wrap"><div class="topbar"><a class="back" href="/desktop/home">← Voltar para AERON</a><span class="muted">AERON · Perfil</span></div>{{ banner_html|safe }}<section class="profile"><div class="profile-head"><img class="avatar" src="/avatar/{{ avatar }}" alt="Avatar"><div class="identity"><h1 style="margin:0 0 6px">{{ name }} {{ badge_html|safe }}</h1><p class="muted" style="margin:0 0 6px">@{{ username }} · ID: {{ target_id }}</p><small style="color:#e7c96d">{{ role_label }}</small>{{ profession_html|safe }}</div><details class="menu"><summary aria-label="Mais opções">⋯</summary><div class="menu-pop">{{ menu_actions_html|safe }}<details class="more-info"><summary>Mais informações</summary><p>Grupos: {{ group_count }}</p><p>Conta criada em: {{ created_label }}</p></details></div></details></div>{{ bio_html|safe }}{{ about_html|safe }}{{ social_stats_html|safe }}{{ profile_actions_html|safe }}<div style="margin-top:12px">{{ links_html|safe }}</div></section><section class="section"><h2>Publicações</h2>{{ cards|safe }}</section><section class="section"><h2>🚘 A minha garagem</h2><p class="muted">Os automóveis que {{ owner_word }} mostrar no perfil.</p><div class="vehicle-grid">{{ garage_html|safe }}</div></section><section class="section"><h2>☆ Lista de desejos</h2><p class="muted">Os automóveis que {{ owner_word }} gostaria de ter.</p><div class="vehicle-grid">{{ wishlist_html|safe }}</div></section></main><script>
+    </style></head><body><main class="wrap"><div class="topbar"><a class="back" href="/desktop/home">← Voltar para AERON</a><span class="muted">AERON · Perfil</span></div>{{ banner_html|safe }}<section class="profile"><div class="profile-head"><img class="avatar" src="/avatar/{{ avatar }}" alt="Avatar"><div class="identity"><h1 style="margin:0 0 6px">{{ name }} {{ badge_html|safe }}</h1><p class="muted" style="margin:0 0 6px">@{{ username }} · ID: {{ target_id }}</p><small style="color:#e7c96d">{{ role_label }}</small>{{ profession_html|safe }}</div><details class="menu"><summary aria-label="Mais opções">⋯</summary><div class="menu-pop">{{ menu_actions_html|safe }}<details class="more-info"><summary>Mais informações</summary><p>Grupos: {{ group_count }}</p><p>Conta criada em: {{ created_label }}</p></details></div></details></div>{{ bio_html|safe }}{{ about_html|safe }}{{ social_stats_html|safe }}{{ profile_actions_html|safe }}<div style="margin-top:12px">{{ links_html|safe }}</div></section><section class="section" style="background:linear-gradient(135deg,#101d30,#172943);border:1px solid #d6ad42;border-radius:15px;padding:16px;margin-top:18px"><h2 style="margin:0 0 7px;color:#e7c96d">🏅 Faz parte da identidade AERON</h2><p style="color:#cbd5e1;margin:0 0 12px">Podes candidatar-te ao selo de verificado ou ao cargo de criador de conteúdo. As candidaturas são analisadas pela administração.</p><div style="display:flex;gap:10px;flex-wrap:wrap"><a class="action-btn primary" href="/candidatura/verificado">Candidatar para verificado</a><a class="action-btn secondary" href="/candidatura/criador">Candidatar para criador de conteúdo</a></div></section><section class="section"><h2>Publicações</h2>{{ cards|safe }}</section><section class="section"><h2>🚘 A minha garagem</h2><p class="muted">Os automóveis que {{ owner_word }} mostrar no perfil.</p><div class="vehicle-grid">{{ garage_html|safe }}</div></section><section class="section"><h2>☆ Lista de desejos</h2><p class="muted">Os automóveis que {{ owner_word }} gostaria de ter.</p><div class="vehicle-grid">{{ wishlist_html|safe }}</div></section></main><script>
 const AERON_VIEWER_ID={{ viewer_id|tojson }};
 const AERON_TARGET_ID={{ target_id|tojson }};
 const AERON_OWN_PROFILE={{ own_profile|tojson }};
@@ -26708,6 +26715,7 @@ class AeronBotConfig(db.Model):
     verified = db.Column(db.Boolean, nullable=False, default=True)
     enabled = db.Column(db.Boolean, nullable=False, default=True)
     message_template = db.Column(db.Text, nullable=False, default="")
+    title_template = db.Column(db.String(200), nullable=False, default="")
     updated_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 class AeronBirthdayBadge(db.Model):
@@ -26881,6 +26889,20 @@ def _aeron_bot_template(bot_type, default_text, **values):
         app.logger.exception("Template inválido no bot %s", bot_type)
         return default_text.format(**safe_values)[:5000]
 
+
+def _aeron_bot_dm_content(bot_type, body, **values):
+    """Compõe título + mensagem para a caixa de mensagens privadas."""
+    config = _aeron_bot_config(bot_type)
+    title = (getattr(config, "title_template", "") or "").strip() if config else ""
+    if title:
+        try:
+            title = title.format(**{k: str(v or "") for k, v in values.items()})
+        except Exception:
+            title = title
+    body = str(body or "").strip()
+    return ((title + "\n\n") if title else "") + body
+
+
 def _aeron_apply_birthday_post_reward(user):
     """Atribui cargo e 1500 moedas uma única vez no ano, quando publica no aniversário."""
     try:
@@ -26902,7 +26924,7 @@ def _aeron_apply_birthday_post_reward(user):
             balance_after=user.moedas, reason="Bónus de aniversário AERON", source="birthday_bot"))
         bot_text = _aeron_bot_template("birthday", "🎂 Parabéns, @{username}! Publicaste no teu aniversário e recebeste 1500 moedas AERON!", username=user.username)
         if bot_text:
-            _aeron_send_bot_dm(user.id, bot_text)
+            _aeron_send_bot_dm(user.id, _aeron_bot_dm_content("birthday", bot_text, username=user.username), bot_type="birthday")
         return True
     except Exception:
         app.logger.exception("Não foi possível atribuir o bónus de aniversário ao utilizador %s", user.id)
@@ -26913,7 +26935,7 @@ def aeron_admin_bots_page():
     admin = mobile_user_atual()
     if not _aeron_is_admin(admin):
         return redirect("/desktop" if not admin else "/desktop/home")
-    return render_template_string(r"""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Bots</title><style>body{margin:0;background:#080d18;color:#eef4ff;font:15px Arial;padding:22px}.wrap{max-width:950px;margin:auto}.card{background:#101d30;border:1px solid #354d6c;border-radius:16px;padding:20px;margin:14px 0}.muted{color:#a9bad1}input,textarea,select{box-sizing:border-box;width:100%;padding:11px;margin:6px 0 12px;border-radius:9px;border:1px solid #405776;background:#081322;color:white}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}.btn{padding:11px 15px;border:0;border-radius:9px;background:#d7b85f;color:#101827;font-weight:800;cursor:pointer}.secondary{background:#263d5b;color:white}label{display:block;color:#dbe5f3;font-weight:700}h1,h2{color:#e7c96d}small{color:#a9bad1}</style><main class="wrap"><a href="/admin/dashboard" style="color:#e7c96d">← Voltar ao painel</a><h1>🤖 Gestão de Bots AERON</h1><p class="muted">Configura o nome, avatar, selo verificado, estado e mensagens automáticas de cada bot.</p><div class="grid"><section class="card"><h2>👋 Bot de boas-vindas</h2><form data-type="welcome"><label>Nome do bot<input name="bot_name" value="AERON Boas-vindas"></label><label>Imagem/avatar (URL)<input name="avatar_url" value="/static/LOGO/AERON.png"></label><label>Ou carregar fotografia do bot<input type="file" name="avatar_file" accept="image/png,image/jpeg,image/webp,image/gif"></label><label><input type="checkbox" name="verified" checked> Cargo verificado</label><label><input type="checkbox" name="enabled" checked> Ativo</label><label>Mensagem (usa {username} e {name})<textarea name="message_template" rows="5" placeholder="Bem-vindo à AERON, @{username}!">👋 Bem-vindo à AERON, @{username}! Estamos felizes por te receber na comunidade.</textarea></label><button class="btn">Guardar bot</button></form></section><section class="card"><h2>🎂 Bot de aniversários</h2><form data-type="birthday"><label>Nome do bot<input name="bot_name" value="AERON Aniversários"></label><label>Imagem/avatar (URL)<input name="avatar_url" value="/static/LOGO/AERON.png"></label><label>Ou carregar fotografia do bot<input type="file" name="avatar_file" accept="image/png,image/jpeg,image/webp,image/gif"></label><label><input type="checkbox" name="verified" checked> Cargo verificado</label><label><input type="checkbox" name="enabled" checked> Ativo</label><label>Mensagem (usa {username})<textarea name="message_template" rows="5">🎂 Feliz aniversário, @{username}! Ao publicares hoje, recebes 1500 moedas e o cargo Aniversariante!</textarea></label><small>O sistema já envia parabéns aos amigos através da lista de amizades. O bónus é atribuído uma vez por ano quando publicas no dia do teu aniversário.</small><button class="btn">Guardar bot</button></form></section><section class="card"><h2>📢 Bot de avisos</h2><form data-type="announcement"><label>Nome do bot<input name="bot_name" value="AERON Avisos"></label><label>Imagem/avatar (URL)<input name="avatar_url" value="/static/LOGO/AERON.png"></label><label>Ou carregar fotografia do bot<input type="file" name="avatar_file" accept="image/png,image/jpeg,image/webp,image/gif"></label><label><input type="checkbox" name="verified" checked> Cargo verificado</label><label><input type="checkbox" name="enabled" checked> Ativo</label><label>Mensagem padrão<textarea name="message_template" rows="4">📢 Novidade AERON: {message}</textarea></label><button class="btn">Guardar bot</button></form><hr style="border-color:#354d6c;margin:18px 0"><h3>Enviar aviso a todos</h3><form id="broadcast-form"><label>Título<input name="title" required maxlength="160"></label><label>Mensagem<textarea name="message" required rows="4" maxlength="4000"></textarea></label><label><input type="checkbox" name="pinned" checked> Fixar aviso no site</label><button class="btn">Publicar e notificar todos</button></form></section></div><p id="status" class="muted" role="status"></p></main><script>const statusBox=document.getElementById('status');async function sendForm(form,url){const data=new FormData(form);if(form.querySelector('[name=verified]'))data.set('verified',form.querySelector('[name=verified]').checked?'true':'false');if(form.querySelector('[name=enabled]'))data.set('enabled',form.querySelector('[name=enabled]').checked?'true':'false');if(form.querySelector('[name=pinned]'))data.set('pinned',form.querySelector('[name=pinned]').checked?'true':'false');const r=await fetch(url,{method:'POST',credentials:'same-origin',body:data});const d=await r.json();if(!r.ok)throw Error(d.error||'Não foi possível guardar.');return d}document.querySelectorAll('form[data-type]').forEach(form=>{fetch('/admin/api/bots/'+form.dataset.type,{credentials:'same-origin'}).then(r=>r.json()).then(d=>{if(!d.config)return;for(const [k,v] of Object.entries(d.config)){const field=form.elements[k];if(field){if(field.type==='checkbox')field.checked=!!v;else if(field.type!=='file')field.value=v??''}}}).catch(()=>{});form.addEventListener('submit',async e=>{e.preventDefault();try{await sendForm(form,'/admin/api/bots/'+form.dataset.type);statusBox.textContent='Configuração guardada.'}catch(x){statusBox.textContent=x.message}})});document.getElementById('broadcast-form').addEventListener('submit',async e=>{e.preventDefault();try{await sendForm(e.target,'/admin/api/bots/broadcast');e.target.reset();statusBox.textContent='Aviso publicado e enviado aos utilizadores.'}catch(x){statusBox.textContent=x.message}});</script></html>""")
+    return render_template_string(r"""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Bots</title><style>body{margin:0;background:#080d18;color:#eef4ff;font:15px Arial;padding:22px}.wrap{max-width:950px;margin:auto}.card{background:#101d30;border:1px solid #354d6c;border-radius:16px;padding:20px;margin:14px 0}.muted{color:#a9bad1}input,textarea,select{box-sizing:border-box;width:100%;padding:11px;margin:6px 0 12px;border-radius:9px;border:1px solid #405776;background:#081322;color:white}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}.btn{padding:11px 15px;border:0;border-radius:9px;background:#d7b85f;color:#101827;font-weight:800;cursor:pointer}.secondary{background:#263d5b;color:white}label{display:block;color:#dbe5f3;font-weight:700}h1,h2{color:#e7c96d}small{color:#a9bad1}</style><main class="wrap"><a href="/admin/dashboard" style="color:#e7c96d">← Voltar ao painel</a><h1>🤖 Gestão de Bots AERON</h1><p class="muted">Configura o nome, avatar, selo verificado, estado e mensagens automáticas de cada bot.</p><div class="grid"><section class="card"><h2>👋 Bot de boas-vindas</h2><p class="muted">Envia automaticamente uma mensagem privada de boas-vindas a cada nova conta criada.</p><form data-type="welcome"><label>Nome do bot<input name="bot_name" value="AERON Boas-vindas"></label><label>Imagem/avatar (URL)<input name="avatar_url" value="/static/LOGO/AERON.png"></label><label>Ou carregar fotografia do bot<input type="file" name="avatar_file" accept="image/png,image/jpeg,image/webp,image/gif"></label><label><input type="checkbox" name="verified" checked> Cargo verificado</label><label><input type="checkbox" name="enabled" checked> Ativo</label><label>Título da mensagem privada<input name="title_template" maxlength="200" placeholder="Bem-vindo à AERON!"></label><label>Mensagem (usa {username} e {name})<textarea name="message_template" rows="5" placeholder="Bem-vindo à AERON, @{username}!">👋 Bem-vindo à AERON, @{username}! Estamos felizes por te receber na comunidade.</textarea></label><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn" type="submit">Guardar bot</button><button class="btn secondary" type="button" data-send-bot="welcome">Enviar mensagem aos utilizadores</button></div></form></section><section class="card"><h2>🎂 Bot de aniversários</h2><p class="muted">Envia uma mensagem privada ao aniversariante e aos seus amigos no dia do aniversário. O prémio de 1500 moedas continua associado à publicação no próprio dia.</p><form data-type="birthday"><label>Nome do bot<input name="bot_name" value="AERON Aniversários"></label><label>Imagem/avatar (URL)<input name="avatar_url" value="/static/LOGO/AERON.png"></label><label>Ou carregar fotografia do bot<input type="file" name="avatar_file" accept="image/png,image/jpeg,image/webp,image/gif"></label><label><input type="checkbox" name="verified" checked> Cargo verificado</label><label><input type="checkbox" name="enabled" checked> Ativo</label><label>Título da mensagem privada<input name="title_template" maxlength="200" placeholder="Feliz aniversário!"></label><label>Mensagem (usa {username})<textarea name="message_template" rows="5">🎂 Feliz aniversário, @{username}! Ao publicares hoje, recebes 1500 moedas e o cargo Aniversariante!</textarea></label><small>O sistema já envia parabéns aos amigos através da lista de amizades. O bónus é atribuído uma vez por ano quando publicas no dia do teu aniversário.</small><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn" type="submit">Guardar bot</button><button class="btn secondary" type="button" data-send-bot="birthday">Enviar mensagem aos utilizadores</button></div></form></section><section class="card"><h2>📢 Bot de avisos</h2><p class="muted">Publica novidades na página /avisos e envia uma mensagem privada aos utilizadores ativos.</p><form data-type="announcement"><label>Nome do bot<input name="bot_name" value="AERON Avisos"></label><label>Imagem/avatar (URL)<input name="avatar_url" value="/static/LOGO/AERON.png"></label><label>Ou carregar fotografia do bot<input type="file" name="avatar_file" accept="image/png,image/jpeg,image/webp,image/gif"></label><label><input type="checkbox" name="verified" checked> Cargo verificado</label><label><input type="checkbox" name="enabled" checked> Ativo</label><label>Título da mensagem privada<input name="title_template" maxlength="200" placeholder="Novidades AERON"></label><label>Mensagem padrão<textarea name="message_template" rows="4">📢 Novidade AERON: {message}</textarea></label><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn" type="submit">Guardar bot</button><button class="btn secondary" type="button" data-send-bot="announcement">Enviar mensagem aos utilizadores</button></div></form><hr style="border-color:#354d6c;margin:18px 0"><h3>Enviar aviso a todos</h3><p class="muted">Escreve o título e o texto. O aviso ficará disponível em /avisos e será enviado por mensagem privada pelo bot.</p><form id="broadcast-form"><label>Título<input name="title" required maxlength="160"></label><label>Mensagem<textarea name="message" required rows="4" maxlength="4000"></textarea></label><label><input type="checkbox" name="pinned" checked> Fixar aviso no site</label><button class="btn">Publicar e notificar todos</button></form></section></div><p id="status" class="muted" role="status"></p></main><script>const statusBox=document.getElementById('status');async function sendForm(form,url){const data=new FormData(form);if(form.querySelector('[name=verified]'))data.set('verified',form.querySelector('[name=verified]').checked?'true':'false');if(form.querySelector('[name=enabled]'))data.set('enabled',form.querySelector('[name=enabled]').checked?'true':'false');if(form.querySelector('[name=pinned]'))data.set('pinned',form.querySelector('[name=pinned]').checked?'true':'false');const r=await fetch(url,{method:'POST',credentials:'same-origin',body:data});const d=await r.json();if(!r.ok)throw Error(d.error||'Não foi possível guardar.');return d}document.querySelectorAll('form[data-type]').forEach(form=>{fetch('/admin/api/bots/'+form.dataset.type,{credentials:'same-origin'}).then(r=>r.json()).then(d=>{if(!d.config)return;for(const [k,v] of Object.entries(d.config)){const field=form.elements[k];if(field){if(field.type==='checkbox')field.checked=!!v;else if(field.type!=='file')field.value=v??''}}}).catch(()=>{});form.addEventListener('submit',async e=>{e.preventDefault();try{await sendForm(form,'/admin/api/bots/'+form.dataset.type);statusBox.textContent='Configuração guardada.'}catch(x){statusBox.textContent=x.message}})});document.querySelectorAll('[data-send-bot]').forEach(button=>button.addEventListener('click',async()=>{const form=button.closest('form[data-type]');if(!form)return;button.disabled=true;try{await sendForm(form,'/admin/api/bots/'+button.dataset.sendBot);const r=await fetch('/admin/api/bots/'+button.dataset.sendBot+'/send',{method:'POST',credentials:'same-origin'});const d=await r.json();if(!r.ok)throw Error(d.error||'Não foi possível enviar.');statusBox.textContent='Mensagem privada enviada a '+d.sent+' utilizador(es).'}catch(e){statusBox.textContent=e.message}finally{button.disabled=false}}));document.getElementById('broadcast-form').addEventListener('submit',async e=>{e.preventDefault();try{await sendForm(e.target,'/admin/api/bots/broadcast');e.target.reset();statusBox.textContent='Aviso publicado e enviado aos utilizadores.'}catch(x){statusBox.textContent=x.message}});</script></html>""")
 
 @app.route("/uploads/aeron_bots/<path:filename>")
 def aeron_serve_bot_avatar(filename):
@@ -26929,7 +26951,7 @@ def aeron_admin_bot_config(bot_type):
     config = _aeron_bot_config(bot_type)
     if request.method == "GET":
         if not config: return jsonify(status="ok", config=None)
-        return jsonify(status="ok", config={"bot_type":config.bot_type,"bot_name":config.bot_name,"avatar_url":config.avatar_url,"verified":config.verified,"enabled":config.enabled,"message_template":config.message_template})
+        return jsonify(status="ok", config={"bot_type":config.bot_type,"bot_name":config.bot_name,"avatar_url":config.avatar_url,"verified":config.verified,"enabled":config.enabled,"message_template":config.message_template,"title_template":getattr(config,"title_template","")})
     data = request.form if request.form else (request.get_json(silent=True) or {})
     if not config:
         config = AeronBotConfig(bot_type=bot_type)
@@ -26950,6 +26972,7 @@ def aeron_admin_bot_config(bot_type):
     config.verified = str(data.get("verified", "true")).lower() in ("true", "1", "yes", "on")
     config.enabled = str(data.get("enabled", "true")).lower() in ("true", "1", "yes", "on")
     config.message_template = str(data.get("message_template") or "").strip()[:5000]
+    config.title_template = str(data.get("title_template") or "").strip()[:200]
     db.session.commit()
     bot_id = _aeron_bot_user_id()
     if bot_id:
@@ -26970,21 +26993,51 @@ def aeron_admin_bot_broadcast():
     if not _aeron_is_admin(admin): return _aeron_auto_json_error("Acesso reservado à administração.", 403)
     config = _aeron_bot_config("announcement")
     if config and not config.enabled: return _aeron_auto_json_error("O bot de avisos está desativado.", 409)
-    data = request.get_json(silent=True) or {}
+    data = request.form if request.form else (request.get_json(silent=True) or {})
     title = str(data.get("title") or "").strip()[:160]
     message = str(data.get("message") or "").strip()[:4000]
     if not title or not message: return _aeron_auto_json_error("Indica um título e uma mensagem.")
-    announcement = AeronAnnouncement(admin_id=admin.id, title=title, message=message, pinned=bool(data.get("pinned", True)), active=True)
+    pinned_value = str(data.get("pinned", "true")).strip().lower() in ("true", "1", "yes", "on")
+    announcement = AeronAnnouncement(admin_id=admin.id, title=title, message=message, pinned=pinned_value, active=True)
     db.session.add(announcement)
     users = User.query.filter_by(ativo=True, apagado=False).all()
-    bot_text = _aeron_bot_template("announcement", "📢 {title}\n\n{message}", title=title, message=message) or (title + "\n\n" + message)
+    bot_text = _aeron_bot_template("announcement", "{message}", title=title, message=message) or message
+    bot_text = _aeron_bot_dm_content("announcement", bot_text, title=title, message=message) or (title + "\n\n" + message)
     for recipient in users:
         if recipient.id == admin.id: continue
         db.session.add(Notification(id=str(uuid.uuid4()), user_id=recipient.id, tipo="announcement", origem_id=admin.id, mensagem=(title + ": " + message)[:500]))
-        if len(users) <= 500:
-            _aeron_send_bot_dm(recipient.id, bot_text, bot_type="announcement")
+        _aeron_send_bot_dm(recipient.id, bot_text, bot_type="announcement")
     db.session.commit()
     return jsonify(status="ok", sent=len(users)-1, announcement_id=announcement.id)
+
+@app.route("/admin/api/bots/<bot_type>/send", methods=["POST"])
+def aeron_admin_bot_send_to_users(bot_type):
+    admin = mobile_user_atual()
+    if not _aeron_is_admin(admin):
+        return _aeron_auto_json_error("Acesso reservado à administração.", 403)
+    if bot_type not in ("welcome", "birthday"):
+        return _aeron_auto_json_error("Este envio manual só está disponível para os bots de boas-vindas e aniversários.", 400)
+    config = _aeron_bot_config(bot_type)
+    if not config or not config.enabled:
+        return _aeron_auto_json_error("Guarda e ativa primeiro a configuração deste bot.", 409)
+    recipients = User.query.filter_by(ativo=True, apagado=False).all()
+    sent = 0
+    for recipient in recipients:
+        if recipient.id == admin.id:
+            continue
+        default_text = ("👋 Bem-vindo à AERON, @{username}! Estamos felizes por te receber."
+                        if bot_type == "welcome" else "🎂 Olá @{username}! A equipa AERON deseja-te um excelente aniversário!")
+        body = _aeron_bot_template(bot_type, default_text,
+            username=recipient.username, name=getattr(recipient, "nome", None) or recipient.username)
+        if not body:
+            continue
+        composed = _aeron_bot_dm_content(bot_type, body,
+            username=recipient.username, name=getattr(recipient, "nome", None) or recipient.username)
+        if _aeron_send_bot_dm(recipient.id, composed, bot_type=bot_type):
+            sent += 1
+    db.session.commit()
+    return jsonify(status="ok", sent=sent)
+
 
 def _aeron_generate_birthday_text(username):
     configured = _aeron_bot_template("birthday", "", username=username)
@@ -27021,6 +27074,7 @@ def _aeron_send_first_welcome(user):
         username=user.username, name=getattr(user, "nome", None) or user.username)
     if not text_value:
         return False
+    text_value = _aeron_bot_dm_content("welcome", text_value, username=user.username, name=getattr(user, "nome", None) or user.username)
     message = _aeron_send_bot_dm(user.id, text_value, bot_type="welcome")
     db.session.flush()
     db.session.add(AeronWelcomeDispatch(user_id=user.id, message_id=message.id if message else None))
@@ -27054,6 +27108,7 @@ def aeron_api_daily_birthdays():
         ).first()
         if not self_dispatch:
             birthday_text = _aeron_generate_birthday_text(birthday_user.username)
+            birthday_text = _aeron_bot_dm_content("birthday", birthday_text, username=birthday_user.username)
             if _aeron_send_bot_dm(birthday_user.id, birthday_text, bot_type="birthday"):
                 db.session.add(AeronBirthdayDispatch(birthday_user_id=birthday_user.id,
                     friend_user_id=birthday_user.id, birthday_year=today.year))
@@ -27080,6 +27135,7 @@ def aeron_api_daily_birthdays():
                 "🎉 Hoje é o aniversário de @{username}! Envia-lhe uma mensagem especial para celebrar este dia.",
                 username=birthday_user.username
             ) or f"🎉 Hoje é o aniversário de @{birthday_user.username}! Envia-lhe uma mensagem especial para celebrar este dia."
+            friend_text = _aeron_bot_dm_content("birthday", friend_text, username=birthday_user.username)
             if _aeron_send_bot_dm(friend_id, friend_text, bot_type="birthday"):
                 birthday_messages += 1
             db.session.add(AeronBirthdayDispatch(
@@ -27735,7 +27791,13 @@ def aeron_user_warnings_api():
     if not user:
         return jsonify(status="error", error="Inicia sessão."), 401
     rows = AeronUserWarning.query.filter_by(user_id=user.id).order_by(AeronUserWarning.created_at.desc()).limit(100).all()
-    return jsonify(status="ok", items=[{"id":w.id,"title":w.title,"reason":w.reason,"created_at":w.created_at.isoformat(),"read":bool(w.read_at)} for w in rows])
+    announcements = AeronAnnouncement.query.filter_by(active=True).filter(
+        or_(AeronAnnouncement.expires_at.is_(None), AeronAnnouncement.expires_at > datetime.utcnow())
+    ).order_by(AeronAnnouncement.pinned.desc(), AeronAnnouncement.created_at.desc()).limit(50).all()
+    items = [{"id":w.id,"kind":"warning","title":w.title,"reason":w.reason,"created_at":w.created_at.isoformat(),"read":bool(w.read_at)} for w in rows]
+    items.extend({"id":a.id,"kind":"announcement","title":a.title,"reason":a.message,"created_at":a.created_at.isoformat(),"read":True,"pinned":bool(a.pinned)} for a in announcements)
+    items.sort(key=lambda x: x.get("created_at") or "", reverse=True)
+    return jsonify(status="ok", items=items[:100])
 
 @app.route("/api/avisos/<int:warning_id>/read", methods=["POST"])
 def aeron_user_warning_read(warning_id):
@@ -27775,7 +27837,10 @@ def aeron_user_warnings_page():
     user = mobile_user_atual()
     if not user: return redirect("/mobile")
     rows = AeronUserWarning.query.filter_by(user_id=user.id).order_by(AeronUserWarning.created_at.desc()).limit(100).all()
-    cards = "".join(f'<article style="background:#111c2d;border:1px solid #334155;border-radius:12px;padding:16px;margin:12px 0"><b>{escape(w.title)}</b><p style="white-space:pre-wrap">{escape(w.reason)}</p><small>{w.created_at.strftime("%d/%m/%Y %H:%M UTC")}</small></article>' for w in rows) or '<p>Não tens avisos.</p>'
+    announcements = AeronAnnouncement.query.filter_by(active=True).filter(or_(AeronAnnouncement.expires_at.is_(None), AeronAnnouncement.expires_at > datetime.utcnow())).order_by(AeronAnnouncement.pinned.desc(), AeronAnnouncement.created_at.desc()).limit(50).all()
+    card_items = [f'<article style="background:#111c2d;border:1px solid #334155;border-radius:12px;padding:16px;margin:12px 0"><b>⚠️ {escape(w.title)}</b><p style="white-space:pre-wrap">{escape(w.reason)}</p><small>{w.created_at.strftime("%d/%m/%Y %H:%M UTC")}</small></article>' for w in rows]
+    card_items += [f'<article style="background:#111c2d;border:1px solid #d6ad42;border-radius:12px;padding:16px;margin:12px 0"><b>📢 {escape(a.title)}</b><p style="white-space:pre-wrap">{escape(a.message)}</p><small>{a.created_at.strftime("%d/%m/%Y %H:%M UTC")}</small></article>' for a in announcements]
+    cards = "".join(card_items) or '<p>Não tens avisos.</p>'
     return f'<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Avisos — AERON</title><body style="margin:0;background:#080d18;color:#edf4ff;font-family:Arial;padding:24px"><main style="max-width:850px;margin:auto"><a href="/desktop" style="color:#e7c96d">← Voltar à AERON</a><h1>🔔 Avisos</h1>{cards}</main></body></html>'
 
 @app.route("/admin/avisos", methods=["GET"])
@@ -28149,8 +28214,16 @@ def aeron_admin_referrals_dashboard():
         for value in values:
             counts[value] = counts.get(value, 0) + 1
     total = len(rows)
+    other_counts = {}
+    for row in rows:
+        typed_other = (getattr(row, "other_text", None) or "").strip()
+        if typed_other:
+            other_counts[typed_other] = other_counts.get(typed_other, 0) + 1
     items = sorted(counts.items(), key=lambda x: x[1], reverse=True)
-    body = "".join(f"<tr><td>{escape(name)}</td><td>{count}</td><td>{(count/total*100):.1f}%</td></tr>" for name,count in items) or '<tr><td colspan="3">Ainda não existem respostas.</td></tr>'
+    body_rows = [f"<tr><td>{escape(name)}</td><td>{count}</td><td>{(count/total*100):.1f}%</td></tr>" for name,count in items]
+    body_rows.extend(f"<tr><td>Outro — {escape(answer)}</td><td>{count}</td><td>{(count/total*100):.1f}%</td></tr>" for answer,count in sorted(other_counts.items(), key=lambda x: x[1], reverse=True))
+    body = "".join(body_rows) or '<tr><td colspan="3">Ainda não existem respostas.</td></tr>'
+
     return render_template_string('''<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Origem dos registos</title><style>body{background:#080d18;color:#eef4ff;font:15px Arial;padding:25px}.wrap{max-width:850px;margin:auto}table{width:100%;border-collapse:collapse;background:#101d30;border-radius:14px;overflow:hidden}td,th{padding:14px;border-bottom:1px solid #2b405e;text-align:left}th{color:#e7c96d}.muted{color:#a9bad1}</style><main class="wrap"><a href="/admin" style="color:#e7c96d">← Administração</a><h1>Como os utilizadores conheceram a AERON</h1><p class="muted">Total de respostas: '''+str(total)+'''</p><table><thead><tr><th>Origem</th><th>Respostas</th><th>Percentagem</th></tr></thead><tbody>'''+body+'''</tbody></table></main></html>''')
 
 @app.route("/share-aeron", methods=["GET"])
@@ -28438,3 +28511,184 @@ try:
         db.create_all()
 except Exception:
     app.logger.exception("Falha ao criar tabelas de bots/chamadas privadas AERON.")
+
+
+# =====================================================================
+# AERON — CANDIDATURAS A VERIFICADO E CRIADOR DE CONTEÚDO
+# Tabelas novas e isoladas: não alteram nem apagam dados existentes.
+# =====================================================================
+class AeronRoleApplication(db.Model):
+    __tablename__ = "aeron_role_applications"
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    application_type = db.Column(db.String(30), nullable=False, index=True)  # verified / creator
+    full_name = db.Column(db.String(180), nullable=False)
+    username = db.Column(db.String(80), nullable=False)
+    age = db.Column(db.Integer, nullable=False)
+    app_usage = db.Column(db.String(160), nullable=False)
+    followers = db.Column(db.String(100), nullable=False)
+    reason = db.Column(db.Text, nullable=False)
+    extra_answers_json = db.Column(db.Text, nullable=False, default="{}")
+    status = db.Column(db.String(20), nullable=False, default="pending", index=True)
+    review_note = db.Column(db.String(1000), nullable=True)
+    reviewed_by_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    reviewed_at = db.Column(db.DateTime, nullable=True)
+
+
+def _aeron_application_questions(kind):
+    if kind == "verified":
+        return [
+            ("full_name", "Nome completo", "text", True),
+            ("username", "Username AERON", "text", True),
+            ("age", "Idade", "number", True),
+            ("app_usage", "Há quanto tempo utilizas a AERON?", "text", True),
+            ("followers", "Quantos seguidores tens?", "text", True),
+            ("reason", "Porque consideras que deves receber o verificado?", "textarea", True),
+            ("identity_reason", "És conhecido publicamente? Em que contexto?", "textarea", False),
+            ("links", "Links de redes sociais ou portefólio (opcional)", "textarea", False),
+        ]
+    return [
+        ("full_name", "Nome completo", "text", True),
+        ("username", "Username AERON", "text", True),
+        ("age", "Idade", "number", True),
+        ("app_usage", "Há quanto tempo utilizas a AERON?", "text", True),
+        ("followers", "Quantos seguidores tens na AERON?", "text", True),
+        ("content_type", "Que tipo de conteúdo crias?", "textarea", True),
+        ("platforms", "Em que plataformas publicas?", "textarea", True),
+        ("portfolio", "Links para exemplos do teu conteúdo", "textarea", False),
+        ("reason", "Porque queres o cargo de criador de conteúdo AERON?", "textarea", True),
+        ("frequency", "Com que frequência consegues publicar?", "text", True),
+    ]
+
+
+@app.route("/candidatura/<kind>", methods=["GET", "POST"])
+def aeron_role_application_page(kind):
+    user = _aeron_current_user()
+    if not user:
+        return redirect("/login")
+    if kind not in ("verificado", "criador"):
+        return "Formulário não encontrado.", 404
+    app_type = "verified" if kind == "verificado" else "creator"
+    existing = AeronRoleApplication.query.filter_by(user_id=user.id, application_type=app_type).order_by(AeronRoleApplication.created_at.desc()).first()
+    if request.method == "POST":
+        if existing and existing.status == "pending":
+            return "Já tens uma candidatura pendente deste tipo.", 409
+        data = request.form
+        required = {key: str(data.get(key) or "").strip() for key, label, typ, req in _aeron_application_questions(kind) if req}
+        if any(not value for value in required.values()):
+            return "Preenche todos os campos obrigatórios.", 400
+        try:
+            age = int(data.get("age", "0"))
+        except (TypeError, ValueError):
+            return "Indica uma idade válida.", 400
+        if age < 13 or age > 120:
+            return "A idade indicada não é válida.", 400
+        extra = {key: str(data.get(key) or "").strip()[:3000] for key, label, typ, req in _aeron_application_questions(kind) if key not in ("full_name", "username", "age", "app_usage", "followers", "reason")}
+        row = AeronRoleApplication(user_id=user.id, application_type=app_type,
+            full_name=str(data.get("full_name") or "").strip()[:180],
+            username=str(data.get("username") or "").strip().lstrip("@")[:80], age=age,
+            app_usage=str(data.get("app_usage") or "").strip()[:160],
+            followers=str(data.get("followers") or "").strip()[:100],
+            reason=str(data.get("reason") or "").strip()[:5000],
+            extra_answers_json=json.dumps(extra, ensure_ascii=False), status="pending")
+        db.session.add(row)
+        db.session.commit()
+        return redirect("/candidatura/enviada")
+    title = "Candidatura a verificado" if kind == "verificado" else "Candidatura a criador de conteúdo"
+    fields = []
+    for key, label, typ, required in _aeron_application_questions(kind):
+        req = "required" if required else ""
+        if typ == "textarea":
+            control = f'<textarea name="{key}" rows="4" {req} maxlength="3000"></textarea>'
+        else:
+            control = f'<input name="{key}" type="{typ}" {req} maxlength="180">'
+        fields.append(f'<label>{escape(label)}{control}</label>')
+    return render_template_string("""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{ title }} · AERON</title><style>body{margin:0;background:#080d18;color:#eef4ff;font:15px Arial;padding:22px}.wrap{max-width:760px;margin:auto}.card{background:#101d30;border:1px solid #d6ad42;border-radius:16px;padding:22px}.muted{color:#a9bad1}label{display:block;margin:14px 0;color:#e7c96d;font-weight:700}input,textarea{box-sizing:border-box;width:100%;margin-top:7px;padding:12px;border:1px solid #405776;border-radius:9px;background:#081322;color:white;font:inherit}.btn{border:0;border-radius:9px;padding:12px 18px;background:#d7b85f;color:#101827;font-weight:800;cursor:pointer}</style><main class="wrap"><a href="/desktop/profile/" style="color:#e7c96d">← Voltar ao perfil</a><section class="card"><h1 style="color:#e7c96d">{{ title }}</h1><p class="muted">As respostas só podem ser consultadas pelos administradores da AERON. Responde com informação verdadeira. A candidatura será analisada pela equipa.</p><form method="post">{{ fields|safe }}<button class="btn">Enviar candidatura</button></form></section></main></html>""", title=title, fields="".join(fields))
+
+
+@app.route("/candidatura/enviada", methods=["GET"])
+def aeron_role_application_sent():
+    return '<main style="font-family:Arial;background:#080d18;color:#eef4ff;min-height:90vh;padding:40px"><h1 style="color:#e7c96d">Candidatura enviada!</h1><p>A administração da AERON irá analisar as tuas respostas.</p><a style="color:#e7c96d" href="/desktop/profile/">Voltar ao perfil</a></main>'
+
+
+@app.route("/admin/aeron/candidaturas", methods=["GET"])
+def aeron_admin_role_applications():
+    admin = _aeron_current_user()
+    if not _aeron_is_admin(admin):
+        return "Acesso reservado à administração.", 403
+    kind = (request.args.get("tipo") or "all").lower()
+    query = AeronRoleApplication.query
+    if kind in ("verified", "creator"):
+        query = query.filter_by(application_type=kind)
+    rows = query.order_by(AeronRoleApplication.created_at.desc()).limit(500).all()
+    cards = []
+    for row in rows:
+        applicant = db.session.get(User, row.user_id)
+        if not applicant:
+            continue
+        try: extra = json.loads(row.extra_answers_json or "{}")
+        except Exception: extra = {}
+        answers = {"Nome completo":row.full_name,"Username":row.username,"Idade":row.age,"Tempo de utilização":row.app_usage,"Seguidores":row.followers,"Motivo da candidatura":row.reason}
+        extra_labels = {"identity_reason":"Presença pública / contexto","links":"Redes sociais / portefólio","content_type":"Tipo de conteúdo","platforms":"Plataformas utilizadas","portfolio":"Exemplos de conteúdo","frequency":"Frequência de publicação"}
+        if isinstance(extra, dict):
+            answers.update({extra_labels.get(k, k.replace("_", " ").capitalize()): v for k,v in extra.items()})
+        answer_html = "".join(f'<div style="padding:7px 0;border-top:1px solid #2c405b"><b>{escape(str(k))}</b><p style="white-space:pre-wrap;margin:5px 0">{escape(str(v or "—"))}</p></div>' for k,v in answers.items())
+        kind_label = "Verificado" if row.application_type == "verified" else "Criador de conteúdo"
+        status_label = {"pending":"Pendente","approved":"Aprovada","rejected":"Negada"}.get(row.status,row.status)
+        buttons = f"""<form method="post" action="/admin/aeron/candidaturas/{row.id}/review" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button name="action" value="approve" class="btn">Dar cargo</button><button name="action" value="reject" class="btn secondary">Negar cargo</button><button name="action" value="delete" class="btn danger" onclick="return confirm('Apagar esta candidatura?')">Apagar resposta</button></form>""" if row.status == "pending" else f"""<form method="post" action="/admin/aeron/candidaturas/{row.id}/review"><button name="action" value="delete" class="btn danger" onclick="return confirm('Apagar esta candidatura?')">Apagar resposta</button></form>"""
+        cards.append(f"""<article class="card"><div style="display:flex;align-items:center;gap:12px"><img src="{escape(mobile_url_avatar(getattr(applicant,'avatar',None)))}" style="width:54px;height:54px;border-radius:50%;object-fit:cover"><div><b>{escape(applicant.nome or applicant.username)}</b><div class="muted">@{escape(applicant.username)} · {kind_label} · {status_label}</div><small>{row.created_at.strftime('%d/%m/%Y %H:%M')}</small></div></div>{answer_html}{buttons}</article>""")
+    return render_template_string("""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Candidaturas · AERON</title><style>body{background:#080d18;color:#eef4ff;font:15px Arial;padding:22px}.wrap{max-width:1000px;margin:auto}.card{background:#101d30;border:1px solid #344d70;border-radius:14px;padding:17px;margin:14px 0}.muted,small{color:#a9bad1}.btn{padding:10px 13px;border:0;border-radius:8px;background:#d7b85f;color:#101827;font-weight:800;cursor:pointer}.secondary{background:#a83232;color:white}.danger{background:#63313a;color:white}a{color:#e7c96d}</style><main class="wrap"><a href="/admin/dashboard">← Painel de administração</a><h1 style="color:#e7c96d">📝 Respostas formulário verificado / criador de conteúdo</h1><p><a href="?tipo=all">Todas</a> · <a href="?tipo=verified">Verificado</a> · <a href="?tipo=creator">Criador de conteúdo</a></p>{{ cards|safe }}</main></html>""", cards="".join(cards) or '<p>Ainda não existem candidaturas.</p>')
+
+
+@app.route("/admin/aeron/candidaturas/<int:application_id>/review", methods=["POST"])
+def aeron_admin_review_role_application(application_id):
+    admin = _aeron_current_user()
+    if not _aeron_is_admin(admin):
+        return "Acesso reservado à administração.", 403
+    row = db.session.get(AeronRoleApplication, application_id)
+    if not row:
+        return "Candidatura não encontrada.", 404
+    action = (request.form.get("action") or "").lower()
+    applicant = db.session.get(User, row.user_id)
+    if action == "delete":
+        db.session.delete(row)
+        db.session.commit()
+        return redirect("/admin/aeron/candidaturas")
+    if action not in ("approve", "reject"):
+        return "Ação inválida.", 400
+    if not applicant:
+        return "Utilizador não encontrado.", 404
+    if action == "approve":
+        if row.application_type == "verified":
+            badge = AeronVerifiedBadge.query.filter_by(user_id=applicant.id).first()
+            if not badge:
+                db.session.add(AeronVerifiedBadge(user_id=applicant.id, reason="Candidatura aprovada pela administração"))
+        else:
+            applicant.role = "creator"
+            extra = UserProfileExtra.query.filter_by(user_id=applicant.id).first()
+            if not extra:
+                extra = UserProfileExtra(user_id=applicant.id)
+                db.session.add(extra)
+            extra.public_role = "Criador de conteúdo"
+        row.status = "approved"
+    else:
+        row.status = "rejected"
+    row.reviewed_by_id = admin.id
+    row.reviewed_at = datetime.utcnow()
+    row.review_note = str(request.form.get("note") or "")[:1000]
+    db.session.commit()
+    return redirect("/admin/aeron/candidaturas")
+
+# Migrações aditivas das configurações de bots; mantém todas as configurações anteriores.
+try:
+    with app.app_context():
+        db.create_all()
+        inspector = inspect(db.engine)
+        if "aeron_bot_configs" in inspector.get_table_names():
+            bot_cols = {c["name"] for c in inspector.get_columns("aeron_bot_configs")}
+            if "title_template" not in bot_cols:
+                with db.engine.begin() as conn:
+                    conn.execute(text("ALTER TABLE aeron_bot_configs ADD COLUMN title_template VARCHAR(200) NOT NULL DEFAULT ''"))
+except Exception:
+    app.logger.exception("Falha na migração aditiva das candidaturas e títulos dos bots AERON.")
