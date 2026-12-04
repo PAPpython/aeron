@@ -8091,6 +8091,8 @@ Denúncias</button></div>
 Admins</button></div>
 <div class="card"><button onclick="location.href='/admin/stats'">📊
 Estatísticas Admin</button></div>
+<div class="card"><button onclick="location.href='/admin/form-responses'">📝
+Respostas de formulário</button></div>
 </div><div id="notice" class="notice" role="status"></div></main>
 <script>
 async function enviar(url, method, dados){{
@@ -8123,6 +8125,14 @@ async function acao(tipo){{
 const coinsForm=document.getElementById('admin-coins-form');if(coinsForm)coinsForm.addEventListener('submit',async e=>{{e.preventDefault();const f=new FormData(e.target);const out=document.getElementById('admin-coins-result');try{{const d=await enviar('/admin/add-moedas','POST',{{user_id:Number(f.get('user_id')),moedas:Number(f.get('moedas'))}});out.textContent='Moedas adicionadas. Novo saldo: '+d.moedas;e.target.reset()}}catch(x){{out.textContent=x.message}}}});
 async function perfilAdmin(tipo){{const out=document.getElementById('admin-profile-result');let id=prompt('ID do utilizador:');if(!id||!/^[0-9]+$/.test(id))return;try{{if(tipo==='verified'){{const valor=confirm('OK = atribuir selo verificado; Cancelar = remover selo.');const d=await enviar('/admin/verified/'+id,'POST',{{verified:valor}});out.textContent=d.message;}}else{{const cargo=prompt('Cargo: user, moderator, admin, verificado ou patrocinador','user');if(!cargo)return;const d=await enviar('/admin/profile-role','POST',{{user_id:Number(id),role:cargo.toLowerCase()}});out.textContent=d.message;}}}}catch(e){{out.textContent=e.message}}}}
 </script></body></html>'''
+
+
+@app.route("/admin/form-responses", methods=["GET"])
+def aeron_admin_form_responses():
+    admin = mobile_user_atual()
+    if not admin or not _aeron_is_admin(admin):
+        return redirect("/desktop" if not admin else "/desktop/home")
+    return render_template_string(r"""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Respostas de formulário</title><style>body{margin:0;padding:24px;background:#0b1220;color:#eef4ff;font:15px Arial}.wrap{max-width:1000px;margin:auto}.panel{margin-top:20px;padding:22px;border:1px solid #3b506b;border-radius:16px;background:#111d30}.muted{color:#aab8ca}.stat{display:inline-block;padding:16px 22px;margin:8px 8px 8px 0;background:#172941;border:1px solid #526985;border-radius:12px;font-size:22px;font-weight:bold;color:#e7c96d}a{color:#e7c96d;text-decoration:none}</style><main class="wrap"><a href="/admin/dashboard">← Voltar ao painel</a><h1>📝 Respostas de formulário</h1><p class="muted">Área de gestão das candidaturas ao cargo de verificado.</p><section class="panel"><div class="stat">0 respostas</div><h2>O formulário ainda não está publicado</h2><p class="muted">Quando o formulário for criado e começar a receber respostas, esta página poderá apresentar o total de participantes, as respostas por opção e a origem indicada por cada pessoa.</p><p class="muted">Ainda não existem dados para apresentar.</p></section></main></html>""")
 
 
 @app.route("/admin/verified/<int:user_id>", methods=["POST"])
@@ -19233,7 +19243,6 @@ def aeron_mobile_home():
             <button onclick="abrirAeronAI()">✨ AERON AI</button>
             <button onclick="abrirSessoes()">💻 Sessões</button>
             <button onclick="abrirLink('/mobile/authorized')">🔐 Entradas autorizadas por QR</button>
-            <button onclick="abrirAmigos()">👥 Adicionar amigos</button>
             <button type="button" onclick="abrirBloqueados()">🚫 Utilizadores bloqueados</button>
             <a href="/desktop/liked-posts" style="display:block;padding:13px 12px;color:#e2e8f0;text-decoration:none;font-size:13px">❤️ Publicações curtidas</a>
             <button onclick="abrirCreditos()">⭐ Créditos</button>
@@ -19626,7 +19635,6 @@ def aeron_mobile_home():
                             <span style="min-width:0"><strong id="chat-title">Conversa</strong><small id="chat-username" style="display:block;color:#94a3b8"></small></span>
                         </a>
                         <div style="display:flex;gap:6px;flex-wrap:wrap">
-                            <button class="publish-button" type="button" style="background:#334155;color:white" onclick="menuConversaAeron()">⋯ Opções</button>
                             <button class="publish-button" type="button" style="background:#334155;color:white" onclick="fecharConversa()">Fechar</button>
                         </div>
                     </div>
@@ -21446,10 +21454,11 @@ def aeron_mobile_home():
                 conversaAtual = pessoa;
                 document.getElementById("message-chat").style.display = "block";
                 const chatForm=document.getElementById("chat-form");
-                if(chatForm && !document.getElementById("aeron-private-call-buttons")){
-                    const callBar=document.createElement("div");callBar.id="aeron-private-call-buttons";callBar.style.cssText="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0";
-                    [["📞 Chamada de voz","voice"],["📹 Videochamada","video"]].forEach(([label,mode])=>{const btn=document.createElement("button");btn.type="button";btn.className="publish-button";btn.textContent=label;btn.onclick=async()=>{try{const r=await fetch("/api/aeron/private-calls",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({to_user_id:conversaAtual.id,mode})});const d=await r.json();if(!r.ok)throw Error(d.error||"Não foi possível iniciar a chamada.");window.open(d.url,"_blank","noopener");}catch(e){alert(e.message)}};callBar.appendChild(btn)});
-                    chatForm.parentElement.insertBefore(callBar,chatForm);
+                const chatHeader=document.querySelector("#message-chat > div:first-child > div:last-child");
+                if(chatHeader && !document.getElementById("aeron-private-call-buttons")){
+                    const callBar=document.createElement("div");callBar.id="aeron-private-call-buttons";callBar.style.cssText="display:flex;gap:6px;align-items:center;flex-wrap:wrap";
+                    [["📞","voice","Chamada de voz"],["📹","video","Videochamada"]].forEach(([label,mode,title])=>{const btn=document.createElement("button");btn.type="button";btn.className="publish-button";btn.title=title;btn.setAttribute("aria-label",title);btn.style.cssText="background:#263b57;color:#f5d77e;padding:9px 11px;min-width:40px";btn.textContent=label;btn.onclick=async()=>{try{const r=await fetch("/api/aeron/private-calls",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({to_user_id:conversaAtual.id,mode})});const d=await r.json();if(!r.ok)throw Error(d.error||"Não foi possível iniciar a chamada.");window.open(d.url,"_blank","noopener");}catch(e){alert(e.message)}};callBar.appendChild(btn)});
+                    chatHeader.insertBefore(callBar,chatHeader.firstChild);
                 }
                 document.getElementById("chat-title").textContent = pessoa.nome || pessoa.username || "Conversa";
                 document.getElementById("chat-username").textContent = "@" + (pessoa.username || "");
@@ -21650,9 +21659,12 @@ def aeron_mobile_home():
                         const img = document.createElement("img"); img.className = "post-avatar"; aplicarAvatar(img,p.avatar);
                         const name = document.createElement("strong"); name.textContent = (p.nome || p.username || "Utilizador") + " (@" + p.username + ") · ID " + p.id;
                         const follow = document.createElement("button"); follow.className = "publish-button"; follow.style.marginLeft = "auto";
-                        follow.textContent = p.pending_request || p.pedido_enviado ? "Pedido enviado" : (p.seguindo_este_user ? "Deixar de Seguir" : (p.is_private ? "Pedir para seguir" : "Seguir"));
-                        follow.disabled = !!(p.pending_request || p.pedido_enviado);
-                        follow.onclick = () => seguirPessoa(p);
+                        const pedidoPendente = !!(p.pending_request || p.pedido_enviado);
+                        follow.textContent = pedidoPendente ? "Pedido enviado" : (p.seguindo_este_user ? "Deixar de seguir" : (p.is_private ? "Pedir para seguir" : "Seguir"));
+                        follow.disabled = pedidoPendente;
+                        follow.style.background = p.seguindo_este_user ? "#64748b" : "#d8b64e";
+                        follow.style.color = p.seguindo_este_user ? "#ffffff" : "#111827";
+                        follow.onclick = () => seguirPessoa(p, follow);
                         const perfil = document.createElement("button"); perfil.className = "publish-button"; perfil.style.background = "#334155"; perfil.style.color = "white"; perfil.textContent = "Ver perfil"; perfil.onclick = () => { window.location.href = "https://recuperar-conta-app-uza0.onrender.com/desktop/profile/" + encodeURIComponent(p.id); };
                         row.append(img,name,follow,perfil); card.appendChild(row); box.appendChild(card);
                     });
@@ -21660,7 +21672,7 @@ def aeron_mobile_home():
                 } catch (e) { box.textContent = e.message || "Erro de ligação."; }
             }
 
-            async function seguirPessoa(p) {
+            async function seguirPessoa(p, botao) {
                 try {
                     if (!(await garantirUtilizadorAtual()) || !utilizador || !utilizador.id) {
                         throw new Error("A tua sessão expirou. Inicia sessão novamente.");
@@ -21673,11 +21685,22 @@ def aeron_mobile_home():
                         r = await fetch("/users/" + encodeURIComponent(p.id) + "/follow", {method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({user_id:utilizador.id})});
                     }
                     body = await r.json();
-                    if (!r.ok) { alert(body.error || "Não foi possível seguir."); return; }
-                    if (p.is_private) alert(body.cancelled ? "Pedido cancelado." : "Pedido enviado.");
-                    else alert(body.following ? "Agora estás a seguir este utilizador." : "Deixaste de seguir.");
-                    pesquisarAmigos();
-                } catch (e) { alert("Erro de ligação."); }
+                    if (!r.ok) throw new Error(body.error || "Não foi possível seguir.");
+                    if (p.is_private) {
+                        p.pending_request = !!body.pending;
+                        p.pedido_enviado = !!body.pending;
+                        if (botao) { botao.textContent = body.pending ? "Pedido enviado" : "Pedir para seguir"; botao.disabled = !!body.pending; }
+                        alert(body.cancelled ? "Pedido cancelado." : "Pedido enviado.");
+                    } else {
+                        p.seguindo_este_user = !!body.following;
+                        if (botao) {
+                            botao.textContent = body.following ? "Deixar de seguir" : "Seguir";
+                            botao.style.background = body.following ? "#64748b" : "#d8b64e";
+                            botao.style.color = body.following ? "#ffffff" : "#111827";
+                        }
+                    }
+                    carregarListaAmigos();
+                } catch (e) { alert(e.message || "Erro de ligação."); }
             }
 
 
