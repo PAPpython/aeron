@@ -12970,12 +12970,15 @@ def listar_conversas(user_id):
             "apagada": ultima_apagada or ultima_ocultada
         }
 
+        avatar_guardado = str(getattr(outro, "avatar", None) or "").strip()
+        avatar_default = avatar_guardado.lower() in ("", "default", "default.png", "/static/avatars/default.png", "static/avatars/default.png")
+        avatar_escolhido = (getattr(outro, "google_picture", None) if avatar_default and getattr(outro, "google_picture", None) else avatar_guardado)
         dados_user = {
             "id": outro.id,
             "username": outro.username,
             "nome": outro.nome,
             "apelido": getattr(outro, "apelido", None),
-            "avatar": mobile_url_avatar(outro.avatar),
+            "avatar": mobile_url_avatar(avatar_escolhido),
             "banner": mobile_url_banner(getattr(outro, "banner", None)),
             "google_picture": outro.google_picture
         }
@@ -21783,7 +21786,7 @@ def aeron_mobile_home():
                         avatarLink.onclick = ev => ev.stopPropagation();
                         const avatar = document.createElement("img");
                         avatar.className = "aeron-inbox-avatar";
-                        aplicarAvatar(avatar, pessoa.avatar || pessoa.google_picture);
+                        aplicarAvatar(avatar, pessoa.avatar || pessoa.google_picture || pessoa.foto || "default.png");
                         avatarLink.appendChild(avatar);
                         const main = document.createElement("div"); main.className = "aeron-inbox-main";
                         const name = document.createElement("div"); name.className = "aeron-inbox-name";
@@ -21852,7 +21855,7 @@ def aeron_mobile_home():
                 }
                 document.getElementById("chat-title").textContent = pessoa.nome || pessoa.username || "Conversa";
                 document.getElementById("chat-username").textContent = "@" + (pessoa.username || "");
-                document.getElementById("chat-avatar").src = pessoa.avatar || "/static/avatars/default.png";
+                aplicarAvatar(document.getElementById("chat-avatar"), pessoa.avatar || pessoa.google_picture || pessoa.foto || "default.png");
                 document.getElementById("chat-profile-link").href = "/desktop/profile/" + encodeURIComponent(pessoa.id);
                 await carregarHistoricoConversa();
                 if (chatRefreshHandle) clearInterval(chatRefreshHandle);
@@ -22306,6 +22309,16 @@ def aeron_mobile_home():
             // PERFIS DE OUTROS UTILIZADORES E PUBLICAÇÕES
             // =============================================
 
+            async function iniciarChamadaPrivada(destinatarioId, modo) {
+                try {
+                    if (!(await garantirUtilizadorAtual()) || !utilizador || !utilizador.id) throw new Error("A tua sessão expirou. Inicia sessão novamente.");
+                    const r = await fetch("/api/aeron/private-calls", {method:"POST", credentials:"same-origin", headers:{"Content-Type":"application/json"}, body:JSON.stringify({to_user_id:Number(destinatarioId), mode:modo})});
+                    const d = await r.json();
+                    if (!r.ok) throw new Error(d.error || "Não foi possível iniciar a chamada.");
+                    window.open(d.url, "_blank", "noopener");
+                } catch (e) { alert(e.message || "Erro ao iniciar chamada."); }
+            }
+
             async function abrirPerfilPublico(id) {
                 if (!(await garantirUtilizadorAtual()) || !utilizador || !utilizador.id) {
                     alert("A tua sessão expirou. Inicia sessão novamente.");
@@ -22353,10 +22366,12 @@ def aeron_mobile_home():
                         }
                         abrirPerfilPublico(p.id);
                     };
-                    const msg = document.createElement("button"); msg.className = "publish-button"; msg.style.background = "#334155"; msg.style.color = "white"; msg.textContent = "Enviar mensagem"; msg.onclick = () => { abrirMensagens().then(() => abrirConversa({id:p.id,nome:p.nome,username:p.username,avatar:p.avatar})); };
+                    const msg = document.createElement("button"); msg.className = "publish-button"; msg.style.background = "#334155"; msg.style.color = "white"; msg.textContent = "✉ Enviar mensagem"; msg.onclick = () => { abrirMensagens().then(() => abrirConversa({id:p.id,nome:p.nome,username:p.username,avatar:p.avatar,google_picture:p.google_picture})); };
+                    const voice = document.createElement("button"); voice.className = "publish-button"; voice.style.background = "#263b57"; voice.style.color = "#f5d77e"; voice.textContent = "📞 Ligar"; voice.onclick = () => iniciarChamadaPrivada(p.id,"voice");
+                    const video = document.createElement("button"); video.className = "publish-button"; video.style.background = "#263b57"; video.style.color = "#f5d77e"; video.textContent = "📹 Videochamada"; video.onclick = () => iniciarChamadaPrivada(p.id,"video");
                     const options=document.createElement("button");options.className="publish-button";options.style.background="#334155";options.style.color="white";options.textContent="⋮ Opções";
                     options.onclick=async()=>{const choice=prompt("Escreve: SOBRE, BLOQUEAR ou DENUNCIAR");if(!choice)return;const c=choice.trim().toUpperCase();if(c==="SOBRE"){aboutDetails.open=true;aboutDetails.scrollIntoView({behavior:"smooth",block:"center"});return}if(c==="BLOQUEAR"){if(!confirm("Queres bloquear @"+p.username+"?"))return;const br=await fetch("/users/"+p.id+"/block",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({user_id:utilizador.id})});const bd=await br.json();if(!br.ok)alert(bd.error||"Não foi possível bloquear.");else{alert("Utilizador bloqueado.");mostrarFeed()}return}if(c==="DENUNCIAR"){const motivo=prompt("Indica o motivo da denúncia:");if(!motivo)return;const rr=await fetch("/users/"+p.id+"/report",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({user_id:utilizador.id,motivo})});const rd=await rr.json();alert(rd.error||"Denúncia enviada.");return}alert("Opção inválida.")};
-                    actions.append(follow,msg,options); card.appendChild(actions);
+                    actions.append(follow,msg,voice,video,options); card.appendChild(actions);
                     if (!p.pode_ver_publicacoes) {
                         postsBox.innerHTML = '<div class="empty">Esta conta é privada. Tens de aguardar que o teu pedido seja aceite.</div>';
                     } else {
@@ -23165,13 +23180,73 @@ def aeron_desktop_home():
     # No desktop, a secção "Mais informação" da versão móvel não é apresentada.
     html = re.sub(r'<details class="aeron-more-info-mobile">.*?</details>', '', html, count=1, flags=re.DOTALL)
 
-    html = html.replace('</body>', '''<style>
-      /* O computador conserva o sistema visual AERON, com área de trabalho larga. */
+    # Cabeçalho desktop: dois controlos compactos, como no layout de referência.
+    html = html.replace(
+        """<button class="menu-button"
+                    onclick="toggleMenu()"
+                    aria-label="Abrir menu">
+                ⋮
+            </button>""",
+        """<div class="aeron-desktop-header-actions">
+                <button class="menu-button" type="button" onclick="toggleMenu()" aria-label="Abrir menu">☰</button>
+                <button class="menu-button aeron-more-button" type="button" onclick="toggleMenu()" aria-label="Mais opções">⋯</button>
+            </div>""",
+        1
+    )
+
+    # Apresentação desktop inspirada na referência: banner dominante, avatar
+    # sobreposto, perfil em primeiro plano e navegação flutuante.
+    html = html.replace('</body>', """<style>
       @media (min-width: 900px) {
-        body.aeron-desktop { min-width: 760px; }
-        body.aeron-desktop .container, body.aeron-desktop main { max-width: 1500px; }
+        body.aeron-desktop { min-width:760px; padding:0 0 112px; background:#080d18; }
+        body.aeron-desktop > header { height:66px; padding:0 max(28px,calc((100vw - 1180px)/2)); background:rgba(16,24,39,.98); border-bottom:1px solid #263247; }
+        body.aeron-desktop .brand { font-size:24px; letter-spacing:3px; }
+        body.aeron-desktop .brand img { width:38px; height:38px; }
+        .aeron-desktop-header-actions { display:flex; align-items:center; gap:9px; }
+        body.aeron-desktop .menu-button { width:43px; height:43px; border:1px solid #d6b65b; border-radius:12px; background:transparent; color:#e7c96d; font-size:25px; line-height:1; display:flex; align-items:center; justify-content:center; }
+        body.aeron-desktop .aeron-more-button { font-size:27px; }
+        body.aeron-desktop main { width:100%; max-width:1320px; margin:0 auto; padding:0 28px 35px; }
+        body.aeron-desktop .welcome { display:none !important; }
+        /* A visibilidade das secções é controlada por mostrarFeed(), abrirMensagens(), etc.
+           Não usar !important aqui: isso impedia a navegação de abrir os restantes painéis. */
+        body.aeron-desktop #profile-section { margin:0; }
+        body.aeron-desktop #profile-section > .section-heading:first-child { display:none; }
+        body.aeron-desktop .profile-card { width:100%; margin:0 0 20px; border-radius:0 0 16px 16px; background:#101827; border:1px solid #263247; overflow:visible; }
+        body.aeron-desktop .profile-cover { width:100%; height:390px; min-height:390px; max-height:390px; border-radius:0; background-color:#03060c; background-size:contain !important; background-position:center center !important; background-repeat:no-repeat !important; border-bottom:1px solid #334155; }
+        body.aeron-desktop .profile-main { padding:0 18px 22px; }
+        body.aeron-desktop .profile-avatar-container { margin-top:-43px; margin-bottom:13px; }
+        body.aeron-desktop .profile-avatar { width:88px; height:88px; border:4px solid #101827; outline:2px solid #d6b65b; box-shadow:0 5px 16px #0008; }
+        body.aeron-desktop .profile-name { font-size:21px; }
+        body.aeron-desktop .profile-username { font-size:13px; }
+        body.aeron-desktop .profile-id { margin-top:10px; }
+        body.aeron-desktop .profile-actions { margin-top:14px; }
+        body.aeron-desktop .bottom-nav { position:fixed; left:50%; transform:translateX(-50%); bottom:18px; width:min(1180px,calc(100% - 56px)); max-width:1180px; min-height:72px; padding:0 18px; display:flex; flex-wrap:nowrap; justify-content:space-around; align-items:center; background:rgba(16,24,39,.98); border:1px solid #263247; border-radius:16px; box-shadow:0 12px 35px #0009; z-index:100; }
+        body.aeron-desktop .bottom-nav button { min-height:68px; flex:1; flex-direction:row; gap:9px; justify-content:center; font-size:13px; white-space:nowrap; }
+        body.aeron-desktop .bottom-nav button span { font-size:19px; }
+        body.aeron-desktop .bottom-nav button.create-nav span { width:36px; height:36px; border-radius:11px; font-size:26px; }
+        body.aeron-desktop .menu { right:max(24px,calc((100vw - 1180px)/2)); top:76px; }
+        body.aeron-desktop #aeron-admin-shortcut { right:max(28px,calc((100vw - 1270px)/2)); bottom:160px; border-radius:13px; padding:14px 18px; }
       }
-    </style><script>document.body.classList.add("aeron-desktop");</script></body>''', 1)
+      @media (max-width:899px) { .aeron-desktop-header-actions { display:contents; } }
+    </style>
+    <script>
+      document.body.classList.add("aeron-desktop");
+      window.addEventListener("load", function () {
+        setTimeout(function () {
+          if (typeof mostrarPerfil === "function") mostrarPerfil();
+          const cover = document.getElementById("profile-cover");
+          if (cover && (!cover.style.backgroundImage || cover.style.backgroundImage === "none")) {
+            cover.style.backgroundImage = 'url("/static/LOGO/AERON.png")';
+          }
+          if (cover) {
+            cover.style.backgroundColor = "#03060c";
+            cover.style.backgroundSize = "contain";
+            cover.style.backgroundPosition = "center center";
+            cover.style.backgroundRepeat = "no-repeat";
+          }
+        }, 450);
+      });
+    </script></body>""", 1)
 
     response = app.make_response(html)
     response.headers["Cache-Control"] = "no-store, private"
@@ -25305,7 +25380,12 @@ def aeron_desktop_public_profile(user_id):
     garage_html = vehicle_cards(garage_items, "Ainda não existem automóveis na garagem.")
     wishlist_html = vehicle_cards(wishlist_items, "Ainda não existem automóveis na lista de desejos.")
 
-    avatar_raw = str(getattr(target, "avatar", "") or "default.png").strip()
+    avatar_raw = str(getattr(target, "avatar", "") or "").strip()
+    avatar_is_default = avatar_raw.lower() in ("", "default", "default.png", "/static/avatars/default.png", "static/avatars/default.png")
+    if avatar_is_default and getattr(target, "google_picture", None):
+        avatar_raw = str(target.google_picture).strip()
+    if not avatar_raw:
+        avatar_raw = "/static/avatars/default.png"
     avatar = escape(avatar_raw if avatar_raw.startswith(("/", "http://", "https://")) else "/avatar/" + os.path.basename(avatar_raw))
     banner = escape(str(getattr(target, "banner", "") or ""))
     banner_html = f'<div style="height:170px;background:center/cover url(\'/banner/{banner}\');border-radius:14px"></div>' if banner else ""
@@ -25387,7 +25467,9 @@ def aeron_desktop_public_profile(user_id):
         follow_class = "secondary" if own_follow or pending_follow else "primary"
         profile_actions_html = (
             f'<div class="profile-actions"><button class="action-btn {follow_class}" id="profile-follow-btn" onclick="aeronToggleFollow()">{follow_label}</button>'
-            f'<a class="action-btn primary" href="/desktop/home?open_message={target.id}">✉ Enviar mensagem</a></div>'
+            f'<a class="action-btn primary" href="/desktop/home?open_message={target.id}">✉ Enviar mensagem</a>'
+            f'<button class="action-btn secondary" type="button" onclick="aeronStartPrivateCall(\'voice\')">📞 Ligar</button>'
+            f'<button class="action-btn secondary" type="button" onclick="aeronStartPrivateCall(\'video\')">📹 Videochamada</button></div>'
         )
 
     if own_profile:
@@ -25405,6 +25487,7 @@ const AERON_VIEWER_ID={{ viewer_id|tojson }};
 const AERON_TARGET_ID={{ target_id|tojson }};
 const AERON_OWN_PROFILE={{ own_profile|tojson }};
 async function aeronVoteProfilePoll(pollId){const box=document.querySelector('.aeron-profile-poll[data-poll-id="'+pollId+'"]');if(!box)return;const chosen=[...box.querySelectorAll('input:checked')].map(x=>Number(x.value));const feedback=box.querySelector('.aeron-poll-feedback');if(!chosen.length){feedback.textContent='Seleciona uma opção.';return}const button=box.querySelector('.aeron-profile-vote');button.disabled=true;try{const r=await fetch('/api/aeron/polls/'+pollId+'/vote',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({option_ids:chosen})});const result=await r.json();if(!r.ok)throw new Error(result.error||result.msg||'Não foi possível guardar o voto.');feedback.textContent=result.changed?'Resposta alterada com sucesso.':'Voto guardado com sucesso.';setTimeout(()=>location.reload(),450)}catch(e){feedback.textContent=e.message;button.disabled=false}}
+async function aeronStartPrivateCall(mode){try{const r=await fetch('/api/aeron/private-calls',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({to_user_id:AERON_TARGET_ID,mode})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível iniciar a chamada.');window.open(d.url,'_blank','noopener')}catch(e){alert(e.message)}}
 async function aeronToggleFollow(){const b=document.getElementById('profile-follow-btn');if(!b)return;const antes=b.textContent;b.disabled=true;try{const r=await fetch('/users/'+AERON_TARGET_ID+'/follow',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:AERON_VIEWER_ID})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível atualizar o seguimento.');if(d.pending){b.textContent='Pedido enviado · Cancelar';b.classList.remove('primary');b.classList.add('secondary')}else if(d.cancelled){b.textContent='Seguir';b.classList.remove('secondary');b.classList.add('primary')}else{b.textContent=d.following?'A seguir':'Seguir';b.classList.toggle('secondary',!!d.following);b.classList.toggle('primary',!d.following);const count=document.getElementById('profile-followers-count');if(count){const n=Number(count.textContent)||0;count.textContent=String(Math.max(0,n+(d.following?1:-1)))}}}catch(e){b.textContent=antes;alert(e.message)}finally{b.disabled=false}}
 async function aeronReportProfile(){const motivo=prompt('Motivo da denúncia:');if(!motivo)return;try{const r=await fetch('/users/'+AERON_TARGET_ID+'/report',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:AERON_VIEWER_ID,motivo})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível enviar a denúncia.');alert(d.message||d.msg||'Denúncia enviada.')}catch(e){alert(e.message)}}
 async function aeronBlockProfile(){if(!confirm('Queres bloquear este utilizador?'))return;try{const r=await fetch('/users/'+AERON_TARGET_ID+'/block',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:AERON_VIEWER_ID})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível bloquear.');alert('Utilizador bloqueado.');window.location.href='/desktop/home'}catch(e){alert(e.message)}}
