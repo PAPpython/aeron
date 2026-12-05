@@ -7468,24 +7468,33 @@ def avisar_user():
     if not motivo:
         return jsonify(error="Motivo obrigatório"), 400
 
-    # ===============================
-    # 📌 incrementar contador de avisos
-    # ===============================
-    user.avisos += 1
+    # Guardar o aviso na mesma tabela que alimenta /avisos.
+    # A notificação é apenas o alerta; o registo abaixo é o conteúdo persistente.
+    try:
+        user.avisos = int(user.avisos or 0) + 1
+        aviso = AeronUserWarning(
+            user_id=user.id,
+            admin_id=int(admin_id) if admin_id is not None else None,
+            title="Aviso da AERON",
+            reason=motivo
+        )
+        db.session.add(aviso)
+        db.session.flush()  # garante que o aviso fica associado antes do commit
 
-    # ===============================
-    # 🔔 criar notificação
-    # ===============================
-    db.session.add(Notification(
-        id=str(uuid.uuid4()),
-        user_id=user.id,
-        tipo="admin_warning",
-        origem_id=admin_id,
-        post_id=None,
-        comment_id=None
-    ))
-
-    db.session.commit()
+        db.session.add(Notification(
+            id=str(uuid.uuid4()),
+            user_id=user.id,
+            tipo="admin_warning",
+            origem_id=admin_id,
+            post_id=None,
+            comment_id=None,
+            mensagem="Aviso da AERON"
+        ))
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Falha ao guardar aviso administrativo para o utilizador %s", user.id)
+        return jsonify(error="Não foi possível guardar o aviso. Tenta novamente."), 500
 
     registar_acao_admin(
         admin_id=admin_id,
