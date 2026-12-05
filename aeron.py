@@ -26049,11 +26049,11 @@ def aeron_desktop_public_profile(identifier):
     garage_html = vehicle_cards(garage_items, "Ainda não existem automóveis na garagem.")
     wishlist_html = vehicle_cards(wishlist_items, "Ainda não existem automóveis na lista de desejos.")
 
+    # A foto da conta Google nunca é importada nem apresentada como avatar AERON.
+    # O perfil utiliza apenas o avatar escolhido/guardado dentro da própria AERON.
     avatar_raw = str(getattr(target, "avatar", "") or "").strip()
     avatar_is_default = avatar_raw.lower() in ("", "default", "default.png", "/static/avatars/default.png", "static/avatars/default.png")
-    if avatar_is_default and getattr(target, "google_picture", None):
-        avatar_raw = str(target.google_picture).strip()
-    if not avatar_raw:
+    if avatar_is_default:
         avatar_raw = "/static/avatars/default.png"
     avatar = escape(avatar_raw if avatar_raw.startswith(("/", "http://", "https://")) else "/avatar/" + os.path.basename(avatar_raw))
     banner = escape(str(getattr(target, "banner", "") or ""))
@@ -26150,12 +26150,15 @@ def aeron_desktop_public_profile(identifier):
             f'<button class="action-btn secondary" type="button" onclick="aeronStartPrivateCall(\'video\')">📹 Videochamada</button></div>'
         )
 
-    # Atalhos principais do menu dos três pontos, disponíveis em qualquer perfil.
-    menu_actions_html = (
-        '<a href="/share-aeron">↗ Partilhar AERON</a>'
-        '<a href="/voice-rooms">🎙️ Salas de voz</a>'
-        '<a href="/group-invites">👥 Convites para grupos</a>'
-    )
+    # Em perfis de terceiros, o menu oferece ações de moderação do próprio visitante.
+    # No perfil próprio, não apresentar ações de bloquear/denunciar a si mesmo.
+    if not own_profile:
+        menu_actions_html = (
+            '<button type="button" onclick="aeronBlockProfile()">🚫 Bloquear utilizador</button>'
+            '<button type="button" onclick="aeronReportProfile()">⚑ Denunciar perfil</button>'
+        )
+    else:
+        menu_actions_html = ''
 
     template = r"""<!doctype html><html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Perfil AERON</title><style>
     *{box-sizing:border-box}body{margin:0;background:#080d18;color:#edf4ff;font-family:Arial;padding:22px}.wrap{max-width:900px;margin:auto}.topbar{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px}.back{display:inline-flex;padding:10px 14px;background:#d7b85f;color:#101827;border-radius:10px;text-decoration:none;font-weight:800}.profile{background:#101d30;padding:20px;border-radius:16px;margin-top:14px;border:1px solid #263d5b}.profile-head{display:flex;align-items:flex-start;gap:15px;position:relative;padding-right:52px}.identity{min-width:0}.avatar{width:82px;height:82px;border-radius:50%;object-fit:cover;flex-shrink:0}.menu{position:absolute;right:0;top:0}.menu summary{cursor:pointer;list-style:none;padding:9px 13px;border:1px solid #36547a;border-radius:10px;color:#e7c96d;font-size:22px;line-height:20px}.menu summary::-webkit-details-marker{display:none}.menu-pop{position:absolute;right:0;top:44px;z-index:30;width:220px;background:#0b1728;border:1px solid #36547a;border-radius:12px;padding:8px;box-shadow:0 12px 30px #0008}.menu-pop button,.menu-pop a{display:block;width:100%;text-align:left;background:none;border:0;color:#edf4ff;padding:10px;border-radius:8px;text-decoration:none;cursor:pointer;font-size:14px}.menu-pop button:hover,.menu-pop a:hover{background:#172a43}.more-info{padding:9px 10px;color:#e7c96d}.more-info summary{font-size:14px;border:0;padding:8px 0}.more-info p{color:#aabbd2;font-size:13px;margin:7px 0}.more-info a{display:block;color:#edf4ff;text-decoration:none;padding:8px 0;font-size:13px;border-top:1px solid #263d5b}.more-info a:hover{color:#e7c96d}.section{margin-top:22px}.section h2{font-size:20px}.vehicle-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}.muted{color:#9eafc7}.social-stats{display:flex;gap:18px;flex-wrap:wrap;margin-top:16px;padding:12px 0;border-top:1px solid #263d5b;border-bottom:1px solid #263d5b}.social-stats span{color:#aabbd2}.social-stats strong{color:#f3d77e;font-size:19px;margin-right:5px}.social-lists{display:flex;gap:12px;flex-wrap:wrap;margin-top:12px}.social-lists details,.blocked-menu{flex:1;min-width:190px;background:#0b1728;border:1px solid #29415f;border-radius:10px;padding:10px}.social-lists summary,.blocked-menu summary{cursor:pointer;color:#e7c96d;font-weight:700}.social-lists details div{margin-top:8px}.profile-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}.action-btn{display:inline-flex;align-items:center;justify-content:center;padding:11px 16px;border-radius:10px;text-decoration:none;font-weight:700;border:0;cursor:pointer}.action-btn.primary{background:#d7b85f;color:#101827}.action-btn.secondary{background:#263d5b;color:#edf4ff}.blocked-users-list{margin-top:10px}.blocked-person{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;border-top:1px solid #263d5b}.blocked-person a{color:#e7c96d;text-decoration:none}.blocked-person button{background:#263d5b;color:white;border:0;border-radius:8px;padding:7px 10px;cursor:pointer}.menu-pop{max-height:70vh;overflow:auto}@media(max-width:600px){body{padding:12px}.profile{padding:14px}.avatar{width:64px;height:64px}.profile-head{gap:10px;padding-right:46px}}
