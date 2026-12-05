@@ -9061,9 +9061,7 @@ Bloquear Utilizador</button></div>
 <div class="card"><button onclick="acao('unblock')">🔓
 Desbloquear Utilizador</button></div>
 <div class="card"><button onclick="acao('suspend-ia')">⏳
-Suspender IA</button></div>
-<div class="card"><button onclick="acao('ban-ia')">☠
-Banir IA Permanente</button></div>
+Suspender</button></div>
 <div class="card"><button onclick="acao('promote')">👑
 Promover Admin</button></div>
 <div class="card"><button onclick="acao('demote')">⬇
