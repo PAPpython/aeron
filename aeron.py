@@ -1,4 +1,9 @@
 
+
+# ============================================================================
+# IMPORTAÇÕES E CONFIGURAÇÕES GERAIS
+# ============================================================================
+
 from flask import (
     Flask,
     render_template,
@@ -264,6 +269,11 @@ google = oauth.register(
     }
 )
 # ================= MODELO USER =================
+
+# ============================================================================
+# MODELOS DA BASE DE DADOS
+# ============================================================================
+
 class User(db.Model):
     __tablename__ = "users"
 
@@ -452,6 +462,9 @@ class User(db.Model):
         default="user"
     )
 
+    # Identificador público independente da chave interna da base de dados.
+    public_id = db.Column(db.String(40), nullable=True, unique=True, index=True)
+
     banido = db.Column(
         db.Boolean,
         default=False
@@ -598,6 +611,79 @@ class User(db.Model):
     )
     
 from datetime import datetime
+
+
+
+# ============================================================
+# IDENTIFICADORES PÚBLICOS AERON
+# ============================================================
+def _aeron_next_public_number(excluded_ids=()):
+    usados = []
+    for conta in User.query.all():
+        if conta.id in excluded_ids:
+            continue
+        valor = str(getattr(conta, "public_id", "") or "")
+        if valor.isdigit():
+            usados.append(int(valor))
+    return max(usados, default=0) + 1
+
+
+def _aeron_assign_public_id(user, category=None):
+    """Atribui um ID público sem alterar User.id nem relações internas."""
+    if not user:
+        return None
+    categoria = str(category or getattr(user, "role", "user") or "user").strip().lower()
+    if user.id == 1:
+        value = "1"
+    elif categoria == "bot" or user.id == 2:
+        value = "2"
+    elif categoria in ("admin", "administrator", "administrador"):
+        admins = []
+        for conta in User.query.filter(User.role.in_(("admin", "administrator"))).all():
+            if conta.id in (1, 2) or conta.id == user.id:
+                continue
+            atual = str(getattr(conta, "public_id", "") or "")
+            if atual.isdigit() and int(atual) >= 3:
+                admins.append(int(atual))
+        value = str(max(admins, default=2) + 1)
+    elif categoria in ("verificado", "verified"):
+        verified = []
+        for conta in User.query.all():
+            atual = str(getattr(conta, "public_id", "") or "")
+            if atual.isdigit() and int(atual) >= 10001:
+                verified.append(int(atual))
+        value = str(max(verified, default=10000) + 1)
+    elif categoria in ("patrocinador", "sponsor"):
+        sponsors = []
+        for conta in User.query.all():
+            atual = str(getattr(conta, "public_id", "") or "")
+            match = re.fullmatch(r"Patrocinador #([0-9]+)", atual, re.I)
+            if match:
+                sponsors.append(int(match.group(1)))
+        value = f"Patrocinador #{max(sponsors, default=0) + 1}"
+    else:
+        normal_ids = []
+        for conta in User.query.all():
+            if conta.id in (1, 2) or conta.id == user.id:
+                continue
+            if str(getattr(conta, "role", "") or "").lower() in ("admin", "administrator", "bot"):
+                continue
+            atual = str(getattr(conta, "public_id", "") or "")
+            if atual.isdigit() and 1 <= int(atual) < 10000:
+                normal_ids.append(int(atual))
+        value = f"{max(normal_ids, default=0) + 1:02d}"
+    user.public_id = value
+    return value
+
+
+def _aeron_public_id(user):
+    if not user:
+        return None
+    value = getattr(user, "public_id", None)
+    if value:
+        return str(value)
+    return _aeron_assign_public_id(user)
+
 
 class PostImage(db.Model):
 
@@ -1941,6 +2027,13 @@ class UserProfileExtra(db.Model):
 # ================= CRIAR TABELAS =================
 with app.app_context():
     db.create_all()
+    try:
+        # Corrige/atribui IDs públicos sem tocar nas chaves internas.
+        for _conta in User.query.order_by(User.id.asc()).all():
+            if not getattr(_conta, "public_id", None):
+                _aeron_assign_public_id(_conta)
+    except Exception:
+        app.logger.exception("Falha ao inicializar IDs públicos AERON.")
 
     # O ID 9 deixou de ter privilégios administrativos reservados.
     # Se ainda estiver marcado como administrador, regressa a utilizador normal.
@@ -1971,6 +2064,17 @@ with app.app_context():
                     text("ALTER TABLE tickets ADD COLUMN rating_at TIMESTAMP")
                 )
 
+
+# Migração aditiva do identificador público (não altera users.id).
+with app.app_context():
+    try:
+        if "users" in inspect(db.engine).get_table_names():
+            cols = {c["name"] for c in inspect(db.engine).get_columns("users")}
+            if "public_id" not in cols:
+                with db.engine.begin() as conn:
+                    conn.execute(text("ALTER TABLE users ADD COLUMN public_id VARCHAR(40)"))
+    except Exception:
+        app.logger.exception("Não foi possível adicionar users.public_id.")
 
 # Migração aditiva dos campos de perfil profissional/cargo público.
 # Apenas acrescenta colunas; não elimina nem altera os dados existentes.
@@ -2017,6 +2121,11 @@ SIGN_SECRET = b"recuperacao-super-secreta"
 CODE_EXPIRATION = 300  # 5 minutos
 
 # ================= UTILS =================
+
+# ============================================================================
+# FUNÇÕES AUXILIARES, SESSÕES E SEGURANÇA
+# ============================================================================
+
 def hash_password(p):
     return hashlib.sha256(p.encode()).hexdigest()
 
@@ -2306,6 +2415,7 @@ def admin_ticket_required(func):
 def friend_zone_user_json(user):
     return {
         "id": user.id,
+        "public_id": _aeron_public_id(user),
         "username": getattr(user, "username", None),
         "nome": getattr(user, "nome", None),
         "apelido": getattr(user, "apelido", None),
@@ -2337,6 +2447,11 @@ def friend_zone_bloqueados_ids(user_id):
 
 # ================= ROTAS PÁGINAS =================
 @app.route("/")
+
+# ============================================================================
+# PÁGINAS INICIAIS E NAVEGAÇÃO
+# ============================================================================
+
 def home():
     # URL principal do site para computador: /?layout=desktop.
     if request.args.get("layout", "").lower() == "desktop":
@@ -2360,6 +2475,11 @@ def site_original():
     return render_template("index.html")
 
 @app.route("/recover-password")
+
+# ============================================================================
+# LOGIN, REGISTO E RECUPERAÇÃO DE CONTA
+# ============================================================================
+
 def recover_password():
     return render_template("recover_password.html")
 
@@ -2616,12 +2736,11 @@ def register():
         user.email_verificado = False
 
     db.session.add(user)
-    db.session.commit()
-    
-    # Se for o primeiro utilizador, torna-o admin
+    db.session.flush()
     if user.id == 1:
         user.role = "admin"
-        db.session.commit()
+    _aeron_assign_public_id(user)
+    db.session.commit()
 
     # 🔥 Retorna o token e username para o teu Tkinter conseguir montar o e-mail sem dar None!
     return jsonify(
@@ -2639,6 +2758,11 @@ def register():
 # MODO CONVIDADO — APENAS VISUALIZAÇÃO DA PÁGINA INICIAL
 # =====================================================
 @app.before_request
+
+# ============================================================================
+# ACESSO DE CONVIDADO
+# ============================================================================
+
 def aeron_guest_access_guard():
     if not session.get("aeron_guest"):
         return None
@@ -2680,6 +2804,11 @@ def aeron_guest_exit():
 
 
 @app.route("/login", methods=["POST"])
+
+# ============================================================================
+# AUTENTICAÇÃO E GESTÃO DE CONTAS
+# ============================================================================
+
 def login():
 
     data = request.get_json(silent=True) or {}
@@ -3117,6 +3246,11 @@ def check_recovery_email():
 
 
 # ================= POSTS LIST =================
+
+# ============================================================================
+# PUBLICAÇÕES E INTERAÇÕES
+# ============================================================================
+
 def _aeron_safe_rows(model, **filters):
     try:
         return model.query.filter_by(**filters).all()
@@ -4450,6 +4584,11 @@ def report_post(post_id):
 
 # ================= DENUNCIAR UTILIZADOR =================
 @app.route("/users/<int:user_id>/report", methods=["POST"])
+
+# ============================================================================
+# PERFIS, SEGUIDORES E BLOQUEIOS
+# ============================================================================
+
 def report_user(user_id):
     """Regista denúncias de perfil na mesma tabela consultada em /admin/tickets?section=reports."""
     reporter = mobile_user_atual()
@@ -4533,6 +4672,9 @@ def follow_user(user_id):
     if not follower or not followed:
         return jsonify(error="Utilizador não encontrado"), 404
 
+    if _aeron_is_bot_account(followed) or _aeron_is_bot_account(follower):
+        return jsonify(error="A conta AERON BOT não permite interações."), 403
+
     if (
         not follower.ativo
         or follower.apagado
@@ -4613,6 +4755,12 @@ def follow_user(user_id):
             return jsonify(
                 error="Não foi possível deixar de seguir este utilizador"
             ), 500
+
+    # Contas verificadas e patrocinadores têm um limite de 100 seguidores/amigos.
+    if _aeron_is_verified_or_sponsor(followed):
+        total_amigos = Follow.query.filter_by(followed_id=followed_id).count()
+        if total_amigos >= 100:
+            return jsonify(error="Esta conta atingiu o limite de 100 amigos."), 403
 
     # ==========================================
     # COMEÇAR A SEGUIR + NOTIFICAR
@@ -5198,6 +5346,11 @@ def posts_perfil(user_id):
 # ================= ENVIAR MENSAGEM =================
 
 @app.route("/messages/send", methods=["POST"])
+
+# ============================================================================
+# MENSAGENS E CONVERSAS
+# ============================================================================
+
 def enviar_mensagem():
 
     data = request.get_json(silent=True) or {}
@@ -5236,6 +5389,9 @@ def enviar_mensagem():
 
     if not remetente or not destinatario:
         return jsonify(error="Utilizador não encontrado"), 404
+
+    if _aeron_is_bot_account(destinatario) or (_aeron_is_bot_account(remetente) is False and _aeron_is_bot_account(destinatario)):
+        return jsonify(error="Não é possível enviar mensagens para a conta AERON BOT."), 403
 
     # ================= VERIFICAR ESTADO DAS CONTAS =================
 
@@ -5710,6 +5866,11 @@ def obter_user(user_id):
 # ================= ATUALIZAR PERFIL =================
 # ================= ATUALIZAR PERFIL =================
 @app.route("/users/update", methods=["POST"])
+
+# ============================================================================
+# PERFIS, AVATARES, BANNERS E MOEDAS
+# ============================================================================
+
 def atualizar_perfil():
     data = request.get_json(silent=True)
 
@@ -6047,6 +6208,11 @@ def servir_banner(filename):
 # =========================================================
 
 @app.route("/admin/promote", methods=["POST"])
+
+# ============================================================================
+# ADMINISTRAÇÃO: UTILIZADORES E MODERAÇÃO
+# ============================================================================
+
 def promote_user():
     
     data = request.get_json(force=True)
@@ -6073,6 +6239,7 @@ def promote_user():
         return jsonify(error="User não encontrado"), 404
 
     user.role = "admin"
+    _aeron_assign_public_id(user, "admin")
     db.session.commit()
 
     registar_acao_admin(
@@ -7201,6 +7368,11 @@ def apagar_comentario(comment_id):
     return jsonify(status="ok")
 
 @app.route("/login/google")
+
+# ============================================================================
+# LOGIN GOOGLE E SESSÕES
+# ============================================================================
+
 def login_google():
     if not os.environ.get("GOOGLE_CLIENT_ID") or not os.environ.get("GOOGLE_CLIENT_SECRET"):
         return "O login Google ainda não está configurado. Define GOOGLE_CLIENT_ID e GOOGLE_CLIENT_SECRET nas variáveis de ambiente do Render.", 503
@@ -7372,7 +7544,11 @@ def google_complete():
             error = "Já existe uma conta com este email. Tenta iniciar sessão."
         else:
             user = User(username=username, email=email, password=hash_password(password), provider="google", google_name=session.get("google_pending_name"), google_picture=session.get("google_pending_picture"), avatar="default", banner="bannerdefault", avatares_comprados=json.dumps([]), banners_comprados=json.dumps([]), moedas=0, role=("admin" if User.query.count() == 0 else "user"))
-            db.session.add(user); db.session.commit()
+            db.session.add(user); db.session.flush()
+            if user.id == 1:
+                user.role = "admin"
+            _aeron_assign_public_id(user)
+            db.session.commit()
             try:
                 if "_aeron_send_first_welcome" in globals():
                     _aeron_send_first_welcome(user)
@@ -7602,6 +7778,11 @@ def atualizar_preferencia_sessao():
 
     
 @app.route("/security-login", methods=["GET", "POST"])
+
+# ============================================================================
+# SEGURANÇA, VERIFICAÇÃO E DADOS DA CONTA
+# ============================================================================
+
 def security_login():
 
     # 🔹 Apenas mostra a página no GET (sem erros)
@@ -8087,6 +8268,11 @@ def confirm_data(user_id):
     """
 
 @app.route("/admin/user/<int:user_id>/edit", methods=["GET", "POST"])
+
+# ============================================================================
+# PAINEL DE ADMINISTRAÇÃO E SUPORTE
+# ============================================================================
+
 def edit_user(user_id):
 
     user = User.query.get(user_id)
@@ -8420,8 +8606,12 @@ def aeron_admin_toggle_verified(user_id):
     badge = AeronVerifiedBadge.query.filter_by(user_id=user_id).first()
     if verified and not badge:
         db.session.add(AeronVerifiedBadge(user_id=user_id, reason="Atribuído manualmente pela administração"))
+        _aeron_assign_public_id(target, "verificado")
     elif not verified and badge:
         db.session.delete(badge)
+        extra = UserProfileExtra.query.filter_by(user_id=user_id).first()
+        role = str(getattr(extra, "public_role", "") or "").lower() if extra else ""
+        _aeron_assign_public_id(target, "patrocinador" if role == "patrocinador" else "user")
     db.session.commit()
     return jsonify(status="ok", verified=verified, message=("Selo de verificado atribuído." if verified else "Selo de verificado removido."))
 
@@ -8448,8 +8638,10 @@ def aeron_admin_profile_role():
         if target.id == 1 and role != "admin": return jsonify(error="Não podes retirar o cargo de uma conta principal de administração."), 403
         target.role = role
         extra.public_role = valid[role]
+        _aeron_assign_public_id(target, role)
     else:
         extra.public_role = valid[role]
+        _aeron_assign_public_id(target, role)
         if role == "verificado":
             badge = AeronVerifiedBadge.query.filter_by(user_id=uid).first()
             if not badge: db.session.add(AeronVerifiedBadge(user_id=uid, reason="Cargo atribuído manualmente pela administração"))
@@ -8462,6 +8654,11 @@ def aeron_desktop_switch_account():
     return render_template_string(r'''<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Trocar de conta</title><body style="background:#080d18;color:#edf4ff;font-family:Arial;padding:30px"><main style="max-width:460px;margin:8vh auto;background:#101d30;border:1px solid #36547a;border-radius:18px;padding:24px"><img src="/static/LOGO/AERON.png" style="width:65px"><h1>Trocar de conta</h1><p style="color:#9eafc7">Escolhe ou introduz o nome de utilizador e volta a autenticar-te. Por segurança, as palavras-passe nunca ficam guardadas neste dispositivo.</p><form id="switch-form"><label>Contas usadas neste dispositivo<select id="switch-saved-account" style="display:block;width:100%;padding:12px;margin:8px 0;background:#081322;color:white;border:1px solid #475569;border-radius:8px"><option value="">Escolher uma conta guardada...</option></select></label><label>Utilizador ou email<input id="switch-user" required autocomplete="username" style="display:block;width:100%;padding:12px;margin:8px 0;background:#081322;color:white;border:1px solid #475569;border-radius:8px"></label><label>Palavra-passe<input id="switch-pass" type="password" required autocomplete="current-password" style="display:block;width:100%;padding:12px;margin:8px 0;background:#081322;color:white;border:1px solid #475569;border-radius:8px"></label><label><input id="switch-remember" type="checkbox" checked> Manter sessão iniciada</label><button style="width:100%;padding:13px;margin-top:14px;background:#d7b85f;border:0;border-radius:9px;font-weight:900">Entrar nesta conta</button></form><p id="switch-error" style="color:#ffaaaa"></p><a href="/desktop/home" style="color:#e7c96d">Cancelar</a></main><script>(function(){const select=document.getElementById('switch-saved-account');try{const list=JSON.parse(localStorage.getItem('aeron_saved_accounts')||'[]');for(const name of list){const o=document.createElement('option');o.value=name;o.textContent=name;select.appendChild(o)}}catch(e){}select.addEventListener('change',()=>{document.getElementById('switch-user').value=select.value})})();document.getElementById('switch-form').addEventListener('submit',async e=>{e.preventDefault();const out=document.getElementById('switch-error');try{const r=await fetch('/login',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:document.getElementById('switch-user').value,password:document.getElementById('switch-pass').value,remember_me:document.getElementById('switch-remember').checked,platform:'AERON Desktop · Troca de conta'})});const d=await r.json();if(!r.ok||d.status!=='ok')throw new Error(d.msg||'Não foi possível iniciar sessão.');try{const list=JSON.parse(localStorage.getItem('aeron_saved_accounts')||'[]');const name=String(d.username||document.getElementById('switch-user').value).trim();localStorage.setItem('aeron_saved_accounts',JSON.stringify([name,...list.filter(x=>String(x).toLowerCase()!==name.toLowerCase())].slice(0,5)))}catch(e){}location.href='/desktop/home'}catch(x){out.textContent=x.message}});</script></body></html>''')
 
 @app.route("/admin/tickets")
+
+# ============================================================================
+# ADMINISTRAÇÃO DE TICKETS E DENÚNCIAS
+# ============================================================================
+
 def admin_tickets():
 
     from markupsafe import escape
@@ -10070,6 +10267,11 @@ def rate_admin(ticket_id):
 
 
 @app.route("/ticket/<int:ticket_id>/messages")
+
+# ============================================================================
+# MENSAGENS, NOTIFICAÇÕES E PEDIDOS DE SEGUIMENTO
+# ============================================================================
+
 def get_messages(ticket_id):
 
     messages = TicketMessage.query.filter_by(ticket_id=ticket_id)\
@@ -11367,6 +11569,11 @@ def _ticket_rate_legacy_form(ticket_id):
     return redirect(f"/ticket/{ticket.id}")
 
 @app.route("/api/settings/user-info", methods=["POST"])
+
+# ============================================================================
+# DEFINIÇÕES, PRIVACIDADE E SEGURANÇA DA CONTA
+# ============================================================================
+
 def settings_user_info():
 
     data = request.get_json(force=True)
@@ -12375,6 +12582,11 @@ def security_app(token):
 
 
 @app.route("/admin/admin/<int:admin_id>/stats", methods=["GET"])
+
+# ============================================================================
+# ESTATÍSTICAS E FERRAMENTAS ADMINISTRATIVAS
+# ============================================================================
+
 def estatisticas_admin(admin_id):
 
     try:
@@ -12879,6 +13091,11 @@ def admin_admin_stats():
 
 
 @app.route("/messages/inbox/<int:user_id>", methods=["GET"])
+
+# ============================================================================
+# SISTEMA DE AMIZADES E INTERAÇÕES
+# ============================================================================
+
 def listar_conversas(user_id):
 
     autenticado = mobile_user_atual()
@@ -13571,13 +13788,18 @@ def friend_zone_pesquisar():
 
     bloqueados = friend_zone_bloqueados_ids(requester_id)
 
-    query = User.query.filter(User.id != requester_id)
+    # Contas especiais (admin principal e AERON BOT) nunca aparecem na pesquisa.
+    query = User.query.filter(
+        User.id != requester_id,
+        User.id.notin_([1, 2]),
+        db.func.lower(User.role).notin_(["admin", "administrator", "bot"])
+    )
 
-    # Pesquisa pelo ID exato ou pelo username.
+    # Pesquisa pelo ID público exato ou pelo username.
     if termo.isdigit():
         query = query.filter(
             db.or_(
-                User.id == int(termo),
+                User.public_id == termo,
                 User.username.ilike(f"%{termo}%")
             )
         )
@@ -13647,7 +13869,11 @@ def friend_zone_sugestoes(user_id):
 
     candidatos = (
         User.query
-        .filter(~User.id.in_(excluidos))
+        .filter(
+            ~User.id.in_(excluidos),
+            User.id.notin_([1, 2]),
+            db.func.lower(User.role).notin_(["admin", "administrator", "bot"])
+        )
         .order_by(User.id.desc())
         .limit(100)
         .all()
@@ -14157,6 +14383,11 @@ def listar_seguidos_para_mencoes(user_id):
 # ==========================================
 
 @app.route("/users/<int:user_id>/missoes-diarias", methods=["GET"])
+
+# ============================================================================
+# MISSÕES, PRIVACIDADE E LOGIN POR QR CODE
+# ============================================================================
+
 def consultar_missoes_diarias(user_id):
     try:
         user = db.session.get(User, user_id)
@@ -14419,6 +14650,11 @@ from flask import (
 # -----------------------------------------------------
 # 1. FUNÇÕES AUXILIARES
 # -----------------------------------------------------
+
+
+# ============================================================================
+# REGISTO E AUTENTICAÇÃO MOBILE
+# ============================================================================
 
 def gerar_hash_qr(valor):
 
@@ -16625,6 +16861,11 @@ app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=30)
 # AUXILIARES
 # =====================================================
 
+
+# ============================================================================
+# ROTAS E FUNCIONALIDADES MOBILE
+# ============================================================================
+
 def mobile_user_atual():
 
     user_id = session.get("user_id")
@@ -18643,6 +18884,11 @@ def mobile_ai_chat():
 
 @app.route("/aeron", methods=["GET"])
 @app.route("/desktop", methods=["GET"])
+
+# ============================================================================
+# PÁGINAS DESKTOP E DOCUMENTAÇÃO
+# ============================================================================
+
 def aeron_desktop():
     # Entrada e login próprios do site de computador; o visual partilha a identidade AERON.
     if not mobile_user_atual():
@@ -18911,6 +19157,11 @@ def aeron_desktop_info():
 
 
 @app.route("/mobile/home", methods=["GET"])
+
+# ============================================================================
+# PÁGINA INICIAL DESKTOP E NAVEGAÇÃO
+# ============================================================================
+
 def aeron_mobile_home():
 
     if request.args.get("layout") == "desktop":
@@ -21463,7 +21714,7 @@ def aeron_mobile_home():
                                 perfilBtn.className = "like-button";
                                 perfilBtn.style.cssText = "margin-left:auto;background:#263d5b;color:white";
                                 perfilBtn.textContent = "Ver perfil";
-                                perfilBtn.onclick = () => { window.location.href = "/desktop/profile/" + encodeURIComponent(n.from); };
+                                perfilBtn.onclick = () => { window.location.href = "https://aeron-9vtn.onrender.com/desktop/profile/" + encodeURIComponent(n.from); };
                                 acoesNotificacao.appendChild(perfilBtn);
                             }
                         }
@@ -23259,6 +23510,11 @@ def aeron_desktop_home():
 # =====================================================
 
 @app.route("/mobile/logout", methods=["POST"])
+
+# ============================================================================
+# GESTÃO DE CONTA E SESSÕES MOBILE
+# ============================================================================
+
 def mobile_logout():
 
     user_id = session.get("user_id")
@@ -23991,6 +24247,11 @@ def mobile_authorized_revoke(sessao_id):
 
 
 @app.route("/suporte")
+
+# ============================================================================
+# SUPORTE AO UTILIZADOR E TICKETS
+# ============================================================================
+
 def user_tickets():
 
     session_user_id = session.get("user_id")
@@ -24982,6 +25243,11 @@ def _rate_ticket_legacy(ticket_id):
 from functools import wraps as _aeron_wraps
 from flask import abort as _aeron_abort
 
+
+# ============================================================================
+# FUNÇÕES GERAIS DA PLATAFORMA AERON
+# ============================================================================
+
 def _aeron_current_user():
     # A sessão de administração de tickets usa admin_ticket_id no fluxo legado.
     uid = session.get("user_id") or session.get("admin_ticket_id")
@@ -25142,6 +25408,30 @@ def _aeron_auto_valid_url(value):
     return value
 
 
+def _aeron_is_bot_account(user):
+    return bool(user and (str(getattr(user, "role", "") or "").lower() == "bot"
+                          or getattr(user, "id", None) == _aeron_bot_user_id_safe()))
+
+def _aeron_bot_user_id_safe():
+    try:
+        bot = User.query.filter_by(role="bot").first()
+        return int(bot.id) if bot else 2
+    except Exception:
+        return 2
+
+def _aeron_is_verified_or_sponsor(user):
+    if not user:
+        return False
+    extra = UserProfileExtra.query.filter_by(user_id=user.id).first() if "UserProfileExtra" in globals() else None
+    public_role = str(getattr(extra, "public_role", "") or "").strip().lower() if extra else ""
+    verified = bool(AeronVerifiedBadge.query.filter_by(user_id=user.id).first()) if "AeronVerifiedBadge" in globals() else False
+    return verified or public_role in ("patrocinador", "sponsor", "verificado", "verified")
+
+
+# ============================================================================
+# AERON AUTO: GARAGEM, CLUBES E MERCADO
+# ============================================================================
+
 def _aeron_auto_seed_clubs():
     defaults = [
         ("bmw", "Clube BMW", "Comunidade dedicada à BMW, aos seus modelos, motores e projetos."),
@@ -25254,6 +25544,14 @@ def aeron_desktop_public_profile(user_id):
     target = db.session.get(User, user_id)
     if not target:
         return "Perfil não encontrado.", 404
+
+    # O perfil do bot é deliberadamente minimalista: sem ID, conteúdo ou ações.
+    if _aeron_is_bot_account(target):
+        from markupsafe import escape
+        bot_avatar = str(getattr(target, "avatar", "") or "/static/avatars/default.png")
+        if not bot_avatar.startswith(("/", "http://", "https://")):
+            bot_avatar = "/avatar/" + os.path.basename(bot_avatar)
+        return render_template_string("""<!doctype html><html lang='pt'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>AERON BOT</title><style>body{margin:0;background:#080d18;color:#edf4ff;font:15px Arial;display:grid;place-items:center;min-height:100vh}.card{width:min(440px,90%);padding:30px;text-align:center;background:#101d30;border:1px solid #d6ad42;border-radius:20px}.avatar{width:100px;height:100px;border-radius:50%;object-fit:cover}.muted{color:#a9bad1}</style><main class='card'><img class='avatar' src='{{ avatar }}'><h1>AERON BOT 🤖</h1><p class='muted'>Conta oficial AERON</p><a href='/desktop/home' style='color:#e7c96d'>Voltar para AERON</a></main></html>""", avatar=escape(bot_avatar))
     target_private = bool(getattr(target, "perfil_privado", False)) or not bool(
         target.mostrar_jpublicamente if target.mostrar_jpublicamente is not None else True
     )
@@ -25463,7 +25761,7 @@ def aeron_desktop_public_profile(user_id):
     pending_follow = FollowRequest.query.filter_by(sender_id=viewer.id, receiver_id=target.id, status="pending").first() if not own_profile else None
     profile_actions_html = ""
     if not own_profile:
-        follow_label = "A seguir" if own_follow else ("Pedido enviado · Cancelar" if pending_follow else "Seguir")
+        follow_label = "Deixar de seguir" if own_follow else ("Pedido enviado · Cancelar" if pending_follow else "Seguir")
         follow_class = "secondary" if own_follow or pending_follow else "primary"
         profile_actions_html = (
             f'<div class="profile-actions"><button class="action-btn {follow_class}" id="profile-follow-btn" onclick="aeronToggleFollow()">{follow_label}</button>'
@@ -25482,19 +25780,19 @@ def aeron_desktop_public_profile(user_id):
 
     template = r"""<!doctype html><html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Perfil AERON</title><style>
     *{box-sizing:border-box}body{margin:0;background:#080d18;color:#edf4ff;font-family:Arial;padding:22px}.wrap{max-width:900px;margin:auto}.topbar{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px}.back{display:inline-flex;padding:10px 14px;background:#d7b85f;color:#101827;border-radius:10px;text-decoration:none;font-weight:800}.profile{background:#101d30;padding:20px;border-radius:16px;margin-top:14px;border:1px solid #263d5b}.profile-head{display:flex;align-items:flex-start;gap:15px;position:relative;padding-right:52px}.identity{min-width:0}.avatar{width:82px;height:82px;border-radius:50%;object-fit:cover;flex-shrink:0}.menu{position:absolute;right:0;top:0}.menu summary{cursor:pointer;list-style:none;padding:9px 13px;border:1px solid #36547a;border-radius:10px;color:#e7c96d;font-size:22px;line-height:20px}.menu summary::-webkit-details-marker{display:none}.menu-pop{position:absolute;right:0;top:44px;z-index:30;width:220px;background:#0b1728;border:1px solid #36547a;border-radius:12px;padding:8px;box-shadow:0 12px 30px #0008}.menu-pop button,.menu-pop a{display:block;width:100%;text-align:left;background:none;border:0;color:#edf4ff;padding:10px;border-radius:8px;text-decoration:none;cursor:pointer;font-size:14px}.menu-pop button:hover,.menu-pop a:hover{background:#172a43}.more-info{padding:9px 10px;color:#e7c96d}.more-info summary{font-size:14px;border:0;padding:8px 0}.more-info p{color:#aabbd2;font-size:13px;margin:7px 0}.section{margin-top:22px}.section h2{font-size:20px}.vehicle-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}.muted{color:#9eafc7}.social-stats{display:flex;gap:18px;flex-wrap:wrap;margin-top:16px;padding:12px 0;border-top:1px solid #263d5b;border-bottom:1px solid #263d5b}.social-stats span{color:#aabbd2}.social-stats strong{color:#f3d77e;font-size:19px;margin-right:5px}.social-lists{display:flex;gap:12px;flex-wrap:wrap;margin-top:12px}.social-lists details,.blocked-menu{flex:1;min-width:190px;background:#0b1728;border:1px solid #29415f;border-radius:10px;padding:10px}.social-lists summary,.blocked-menu summary{cursor:pointer;color:#e7c96d;font-weight:700}.social-lists details div{margin-top:8px}.profile-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}.action-btn{display:inline-flex;align-items:center;justify-content:center;padding:11px 16px;border-radius:10px;text-decoration:none;font-weight:700;border:0;cursor:pointer}.action-btn.primary{background:#d7b85f;color:#101827}.action-btn.secondary{background:#263d5b;color:#edf4ff}.blocked-users-list{margin-top:10px}.blocked-person{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;border-top:1px solid #263d5b}.blocked-person a{color:#e7c96d;text-decoration:none}.blocked-person button{background:#263d5b;color:white;border:0;border-radius:8px;padding:7px 10px;cursor:pointer}.menu-pop{max-height:70vh;overflow:auto}@media(max-width:600px){body{padding:12px}.profile{padding:14px}.avatar{width:64px;height:64px}.profile-head{gap:10px;padding-right:46px}}
-    </style></head><body><main class="wrap"><div class="topbar"><a class="back" href="/desktop/home">← Voltar para AERON</a><span class="muted">AERON · Perfil</span></div>{{ banner_html|safe }}<section class="profile"><div class="profile-head"><img class="avatar" src="{{ avatar }}" alt="Avatar"><div class="identity"><h1 style="margin:0 0 6px">{{ name }} {{ badge_html|safe }}</h1><p class="muted" style="margin:0 0 6px">@{{ username }} · ID: {{ target_id }}</p><small style="color:#e7c96d">{{ role_label }}</small>{{ profession_html|safe }}</div><details class="menu"><summary aria-label="Mais opções">⋯</summary><div class="menu-pop">{{ menu_actions_html|safe }}<details class="more-info"><summary>Mais informações</summary><p>Grupos: {{ group_count }}</p><p>Conta criada em: {{ created_label }}</p></details></div></details></div>{{ bio_html|safe }}{{ about_html|safe }}{{ social_stats_html|safe }}{{ profile_actions_html|safe }}<div style="margin-top:12px">{{ links_html|safe }}</div></section>{% if not viewer_is_admin %}<section class="section" style="background:linear-gradient(135deg,#101d30,#172943);border:1px solid #d6ad42;border-radius:15px;padding:16px;margin-top:18px"><h2 style="margin:0 0 7px;color:#e7c96d">🏅 Faz parte da identidade AERON</h2><p style="color:#cbd5e1;margin:0 0 12px">Podes candidatar-te ao selo de verificado ou ao cargo de criador de conteúdo. As candidaturas são analisadas pela administração.</p><div style="display:flex;gap:10px;flex-wrap:wrap"><a class="action-btn primary" href="/candidatura/verificado">Candidatar para verificado</a><a class="action-btn secondary" href="/candidatura/criador">Candidatar para criador de conteúdo</a></div></section>{% endif %}<section class="section"><h2>Publicações</h2>{{ cards|safe }}</section><section class="section"><h2>🚘 A minha garagem</h2><p class="muted">Os automóveis que {{ owner_word }} mostrar no perfil.</p><div class="vehicle-grid">{{ garage_html|safe }}</div></section><section class="section"><h2>☆ Lista de desejos</h2><p class="muted">Os automóveis que {{ owner_word }} gostaria de ter.</p><div class="vehicle-grid">{{ wishlist_html|safe }}</div></section></main><script>
+    </style></head><body><main class="wrap"><div class="topbar"><a class="back" href="/desktop/home">← Voltar para AERON</a><span class="muted">AERON · Perfil</span></div>{{ banner_html|safe }}<section class="profile"><div class="profile-head"><img class="avatar" src="{{ avatar }}" alt="Avatar"><div class="identity"><h1 style="margin:0 0 6px">{{ name }} {{ badge_html|safe }}</h1><p class="muted" style="margin:0 0 6px">@{{ username }} · ID: {{ public_id }}</p><small style="color:#e7c96d">{{ role_label }}</small>{{ profession_html|safe }}</div><details class="menu"><summary aria-label="Mais opções">⋯</summary><div class="menu-pop">{{ menu_actions_html|safe }}<details class="more-info"><summary>Mais informações</summary><p>Grupos: {{ group_count }}</p><p>Conta criada em: {{ created_label }}</p></details></div></details></div>{{ bio_html|safe }}{{ about_html|safe }}{{ social_stats_html|safe }}{{ profile_actions_html|safe }}<div style="margin-top:12px">{{ links_html|safe }}</div></section>{% if not viewer_is_admin %}<section class="section" style="background:linear-gradient(135deg,#101d30,#172943);border:1px solid #d6ad42;border-radius:15px;padding:16px;margin-top:18px"><h2 style="margin:0 0 7px;color:#e7c96d">🏅 Faz parte da identidade AERON</h2><p style="color:#cbd5e1;margin:0 0 12px">Podes candidatar-te ao selo de verificado ou ao cargo de criador de conteúdo. As candidaturas são analisadas pela administração.</p><div style="display:flex;gap:10px;flex-wrap:wrap"><a class="action-btn primary" href="/candidatura/verificado">Candidatar para verificado</a><a class="action-btn secondary" href="/candidatura/criador">Candidatar para criador de conteúdo</a></div></section>{% endif %}<section class="section"><h2>Publicações</h2>{{ cards|safe }}</section><section class="section"><h2>🚘 A minha garagem</h2><p class="muted">Os automóveis que {{ owner_word }} mostrar no perfil.</p><div class="vehicle-grid">{{ garage_html|safe }}</div></section><section class="section"><h2>☆ Lista de desejos</h2><p class="muted">Os automóveis que {{ owner_word }} gostaria de ter.</p><div class="vehicle-grid">{{ wishlist_html|safe }}</div></section></main><script>
 const AERON_VIEWER_ID={{ viewer_id|tojson }};
 const AERON_TARGET_ID={{ target_id|tojson }};
 const AERON_OWN_PROFILE={{ own_profile|tojson }};
 async function aeronVoteProfilePoll(pollId){const box=document.querySelector('.aeron-profile-poll[data-poll-id="'+pollId+'"]');if(!box)return;const chosen=[...box.querySelectorAll('input:checked')].map(x=>Number(x.value));const feedback=box.querySelector('.aeron-poll-feedback');if(!chosen.length){feedback.textContent='Seleciona uma opção.';return}const button=box.querySelector('.aeron-profile-vote');button.disabled=true;try{const r=await fetch('/api/aeron/polls/'+pollId+'/vote',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({option_ids:chosen})});const result=await r.json();if(!r.ok)throw new Error(result.error||result.msg||'Não foi possível guardar o voto.');feedback.textContent=result.changed?'Resposta alterada com sucesso.':'Voto guardado com sucesso.';setTimeout(()=>location.reload(),450)}catch(e){feedback.textContent=e.message;button.disabled=false}}
 async function aeronStartPrivateCall(mode){try{const r=await fetch('/api/aeron/private-calls',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({to_user_id:AERON_TARGET_ID,mode})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível iniciar a chamada.');window.open(d.url,'_blank','noopener')}catch(e){alert(e.message)}}
-async function aeronToggleFollow(){const b=document.getElementById('profile-follow-btn');if(!b)return;const antes=b.textContent;b.disabled=true;try{const r=await fetch('/users/'+AERON_TARGET_ID+'/follow',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:AERON_VIEWER_ID})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível atualizar o seguimento.');if(d.pending){b.textContent='Pedido enviado · Cancelar';b.classList.remove('primary');b.classList.add('secondary')}else if(d.cancelled){b.textContent='Seguir';b.classList.remove('secondary');b.classList.add('primary')}else{b.textContent=d.following?'A seguir':'Seguir';b.classList.toggle('secondary',!!d.following);b.classList.toggle('primary',!d.following);const count=document.getElementById('profile-followers-count');if(count){const n=Number(count.textContent)||0;count.textContent=String(Math.max(0,n+(d.following?1:-1)))}}}catch(e){b.textContent=antes;alert(e.message)}finally{b.disabled=false}}
+async function aeronToggleFollow(){const b=document.getElementById('profile-follow-btn');if(!b)return;const antes=b.textContent;b.disabled=true;try{const r=await fetch('/users/'+AERON_TARGET_ID+'/follow',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:AERON_VIEWER_ID})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível atualizar o seguimento.');if(d.pending){b.textContent='Pedido enviado · Cancelar';b.classList.remove('primary');b.classList.add('secondary')}else if(d.cancelled){b.textContent='Seguir';b.classList.remove('secondary');b.classList.add('primary')}else{b.textContent=d.following?'Deixar de seguir':'Seguir';b.classList.toggle('secondary',!!d.following);b.classList.toggle('primary',!d.following);b.disabled=false;const count=document.getElementById('profile-followers-count');if(count){const n=Number(count.textContent)||0;count.textContent=String(Math.max(0,n+(d.following?1:-1)))}}}catch(e){b.textContent=antes;alert(e.message)}finally{b.disabled=false}}
 async function aeronReportProfile(){const motivo=prompt('Motivo da denúncia:');if(!motivo)return;try{const r=await fetch('/users/'+AERON_TARGET_ID+'/report',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:AERON_VIEWER_ID,motivo})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível enviar a denúncia.');alert(d.message||d.msg||'Denúncia enviada.')}catch(e){alert(e.message)}}
 async function aeronBlockProfile(){if(!confirm('Queres bloquear este utilizador?'))return;try{const r=await fetch('/users/'+AERON_TARGET_ID+'/block',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:AERON_VIEWER_ID})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível bloquear.');alert('Utilizador bloqueado.');window.location.href='/desktop/home'}catch(e){alert(e.message)}}
 
 </script></body></html>"""
     owner_word = "escolheste" if own_profile else "escolheu"
-    return render_template_string(template, banner_html=banner_html, avatar=avatar, name=target.nome or target.username, username=target.username, target_id=target.id, viewer_id=viewer.id, own_profile=own_profile, bio_html=bio_html, social_stats_html=social_stats_html, profile_actions_html=profile_actions_html, menu_actions_html=menu_actions_html, cards="".join(cards) or "<p class='muted'>Ainda não existem publicações.</p>", badge_html=badge_html, role_label=role_label, profession_html=profession_html, links_html=links_html, group_count=group_count, created_label=created_label, garage_html=garage_html, wishlist_html=wishlist_html, owner_word=owner_word, about_html=about_html, viewer_is_admin=_aeron_is_admin(viewer))
+    return render_template_string(template, banner_html=banner_html, avatar=avatar, name=target.nome or target.username, username=target.username, target_id=target.id, public_id=_aeron_public_id(target), viewer_id=viewer.id, own_profile=own_profile, bio_html=bio_html, social_stats_html=social_stats_html, profile_actions_html=profile_actions_html, menu_actions_html=menu_actions_html, cards="".join(cards) or "<p class='muted'>Ainda não existem publicações.</p>", badge_html=badge_html, role_label=role_label, profession_html=profession_html, links_html=links_html, group_count=group_count, created_label=created_label, garage_html=garage_html, wishlist_html=wishlist_html, owner_word=owner_word, about_html=about_html, viewer_is_admin=_aeron_is_admin(viewer))
 
 @app.route("/api/auto/upload-image", methods=["POST"])
 def aeron_auto_upload_image():
@@ -26138,6 +26436,11 @@ def aeron_privacy_and_branding_injection(response):
 
 # ================= AERON — EXTENSÕES ADITIVAS (API) =================
 # Estas tabelas são novas. Não removem nem reescrevem os dados existentes.
+
+
+# ============================================================================
+# AMIZADES, MOEDAS, PROMOÇÕES E VERIFICAÇÃO
+# ============================================================================
 
 class AeronFriendship(db.Model):
     __tablename__ = "aeron_friendships"
@@ -27092,6 +27395,11 @@ def aeron_api_voice_room_leave(room_id):
     return jsonify(status="ok")
 
 
+
+# ============================================================================
+# BOTS, ANIVERSÁRIOS E NOTIFICAÇÕES AUTOMÁTICAS
+# ============================================================================
+
 class AeronBotConfig(db.Model):
     __tablename__ = "aeron_bot_configs"
     id = db.Column(db.Integer, primary_key=True)
@@ -27230,6 +27538,10 @@ AERON_BOT_AVATAR = "/static/LOGO/AERON.png"
 
 def _aeron_bot_user_id():
     try:
+        # A primeira conta humana deve ocupar o ID interno/público 1.
+        # Só criar o bot depois de existir essa primeira conta.
+        if User.query.count() == 0:
+            return None
         bot_user = User.query.filter_by(username=AERON_BOT_USERNAME).first()
         if bot_user and str(getattr(bot_user, "role", "")).lower() != "bot":
             # Nunca assumir o controlo de uma conta normal que já use este username.
@@ -27268,10 +27580,12 @@ def _aeron_bot_user_id():
             )
             db.session.add(bot_user)
             db.session.flush()
+            _aeron_assign_public_id(bot_user, "bot")
         else:
             # Reforçar a identidade oficial sem alterar a conta de qualquer utilizador.
             bot_user.nome = "AERON BOT"
             bot_user.role = "bot"
+            _aeron_assign_public_id(bot_user, "bot")
             bot_user.avatar = AERON_BOT_AVATAR
             bot_user.banner = AERON_BOT_AVATAR
             bot_user.bio = "Conta oficial automatizada da comunidade AERON. Boas-vindas, aniversários e comunicados oficiais. 🚘"
@@ -27287,6 +27601,10 @@ def _aeron_bot_user_id():
             conta_principal.banner = AERON_BOT_AVATAR
 
         db.session.flush()
+        # Completar IDs públicos em contas já existentes, sem alterar users.id.
+        for conta in User.query.order_by(User.id.asc()).all():
+            if not getattr(conta, "public_id", None):
+                _aeron_assign_public_id(conta)
         return int(bot_user.id)
     except Exception:
         db.session.rollback()
@@ -27723,6 +28041,11 @@ except Exception:
 # =====================================================
 # AERON GROUPS - comunidades públicas e privadas
 # =====================================================
+
+# ============================================================================
+# GRUPOS DA COMUNIDADE
+# ============================================================================
+
 class AeronCommunityGroup(db.Model):
     __tablename__ = "aeron_community_groups"
     id = db.Column(db.Integer, primary_key=True)
@@ -28009,6 +28332,11 @@ def aeron_api_group_message_delete(group_id, message_id):
 # AERON AI MODERATION, WARNINGS, TEMPORARY PENALTIES & VERIFIED
 # Extensão aditiva: não altera nem elimina tabelas existentes.
 # =============================================================
+
+
+# ============================================================================
+# MODERAÇÃO, AVISOS E CONTEÚDOS
+# ============================================================================
 
 class AeronModerationStrike(db.Model):
     __tablename__ = "aeron_moderation_strikes"
@@ -28573,6 +28901,11 @@ except Exception:
 # Extensão aditiva: mantém os modelos e rotas anteriores.
 # =====================================================================
 
+
+# ============================================================================
+# CHAMADAS, ONBOARDING E CONVITES
+# ============================================================================
+
 class AeronOnboardingReferral(db.Model):
     __tablename__ = "aeron_onboarding_referrals"
     id = db.Column(db.Integer, primary_key=True)
@@ -28748,6 +29081,11 @@ def aeron_onboarding_skip():
     return jsonify(status="ok", completed=True)
 
 @app.route("/admin/aeron/referrals", methods=["GET"])
+
+# ============================================================================
+# FERRAMENTAS E PAINEL DE ADMINISTRAÇÃO AERON
+# ============================================================================
+
 def aeron_admin_referrals_dashboard():
     admin = _aeron_current_user()
     if not _aeron_is_admin(admin): return "Acesso reservado à administração.", 403
@@ -28918,7 +29256,7 @@ def aeron_private_call_create():
     try: peer_id = int(data.get("to_user_id"))
     except (TypeError, ValueError): return _aeron_auto_json_error("Destinatário inválido.")
     peer = db.session.get(User, peer_id)
-    if not peer or peer.id == user.id or existe_bloqueio(user.id, peer.id):
+    if not peer or peer.id == user.id or existe_bloqueio(user.id, peer.id) or _aeron_is_bot_account(peer) or _aeron_is_bot_account(user):
         return _aeron_auto_json_error("Não é possível ligar a este utilizador.", 403)
     mode = str(data.get("mode") or "voice").lower()
     if mode not in ("voice", "video"): return _aeron_auto_json_error("Tipo de chamada inválido.")
@@ -29001,6 +29339,11 @@ def aeron_admin_tools_page():
     return render_template_string(r"""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Avisos e atualizações</title><style>body{background:#080d18;color:#eef4ff;font:15px Arial;padding:22px}.wrap{max-width:760px;margin:auto}.panel{background:#101d30;border:1px solid #344d70;border-radius:16px;padding:20px;margin:14px 0}input,textarea,select{width:100%;padding:12px;margin:7px 0 14px;background:#081322;color:white;border:1px solid #405776;border-radius:9px;box-sizing:border-box}button{background:#e4c46a;color:#111827;border:0;border-radius:9px;padding:12px 16px;font-weight:bold;cursor:pointer}.muted{color:#a9bad1}</style><main class="wrap"><a href="/admin" style="color:#e7c96d">← Administração</a><h1>Avisos e atualizações AERON</h1><section class="panel"><h2>Publicar atualização</h2><label>Plataforma</label><select id="platform"><option value="desktop">Computador / Web</option><option value="mobile">Telemóvel</option></select><label>Nova versão</label><input id="version" placeholder="Ex.: 1.2.0"><label>Alterações incluídas</label><textarea id="changes" rows="5" placeholder="Correções e novidades..."></textarea><label>Link de download opcional (HTTPS)</label><input id="download" placeholder="https://..."><button id="publish-release">Publicar atualização</button></section><section class="panel"><h2>Aviso afixado nas publicações</h2><input id="title" placeholder="Título do aviso"><textarea id="message" rows="5" placeholder="Mensagem para a comunidade"></textarea><button id="publish-notice">Publicar aviso afixado</button></section><p id="status" class="muted"></p></main><script>async function post(url,body){const r=await fetch(url,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Error(d.error||d.msg||'Erro');return d}document.getElementById('publish-release').onclick=async()=>{const s=document.getElementById('status');try{const d=await post('/api/aeron/app-version',{platform:document.getElementById('platform').value,version:document.getElementById('version').value,changes:document.getElementById('changes').value,download_url:document.getElementById('download').value,mandatory:false});s.textContent='Atualização '+d.version+' publicada.'}catch(e){s.textContent=e.message}};document.getElementById('publish-notice').onclick=async()=>{const s=document.getElementById('status');try{await post('/api/aeron/announcements',{title:document.getElementById('title').value,message:document.getElementById('message').value,pinned:true});s.textContent='Aviso afixado publicado.'}catch(e){s.textContent=e.message}};</script></html>""")
 
 @app.route("/api/aeron/update-check", methods=["GET"])
+
+# ============================================================================
+# ATUALIZAÇÕES E INJEÇÃO GLOBAL DE INTERFACE
+# ============================================================================
+
 def aeron_update_check():
     platform = str(request.args.get("platform") or "desktop").lower()
     current = str(request.args.get("current") or os.environ.get("AERON_APP_VERSION", "1.0.0"))[:40]
@@ -29062,6 +29405,11 @@ except Exception:
 # AERON — CANDIDATURAS A VERIFICADO E CRIADOR DE CONTEÚDO
 # Tabelas novas e isoladas: não alteram nem apagam dados existentes.
 # =====================================================================
+
+# ============================================================================
+# CANDIDATURAS A CARGOS E VERIFICAÇÃO
+# ============================================================================
+
 class AeronRoleApplication(db.Model):
     __tablename__ = "aeron_role_applications"
     id = db.Column(db.Integer, primary_key=True)
