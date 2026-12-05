@@ -23576,7 +23576,6 @@ def aeron_desktop_home():
         <a href="/desktop/community-rules">Regras da Comunidade</a>
         <a href="/desktop/ai-terms">Regras e Termos AI</a>
       </details>
-      <a href="/desktop/download">↓ Download AERON</a>
     </div>
     <style>
       .aeron-desktop-more-info{border-top:1px solid #334155;margin-top:8px;padding-top:8px}
@@ -23605,10 +23604,27 @@ def aeron_desktop_home():
             </button>""",
         """<div class="aeron-desktop-header-actions">
                 <button class="menu-button" type="button" onclick="toggleMenu()" aria-label="Abrir menu">☰</button>
-                <button class="menu-button aeron-more-button" type="button" onclick="toggleMenu()" aria-label="Mais opções">⋯</button>
+                <button class="menu-button aeron-more-button" type="button" onclick="toggleAeronDesktopMoreMenu()" aria-label="Mais opções" aria-expanded="false">⋯</button>
             </div>""",
         1
     )
+
+    # Menu independente dos três pontos: apenas as quatro opções solicitadas.
+    desktop_more_menu = r'''    <div id="aeron-desktop-more-menu" style="display:none;position:fixed;top:76px;right:max(28px,calc((100vw - 1180px)/2));z-index:100005;width:260px;max-width:calc(100vw - 28px);padding:9px;background:#101d30;border:1px solid #d6b65b;border-radius:14px;box-shadow:0 16px 40px #000b;color:#edf4ff;font:14px Arial">
+      <a href="/share-aeron">↗ Partilhar AERON</a>
+      <a href="/voice-rooms">🎙️ Salas de voz</a>
+      <a href="/group-invites">👥 Convites para grupos</a>
+      <details><summary>Mais informações</summary>
+        <a href="/desktop/info">Site informativo AERON</a>
+        <a href="/desktop/terms">Termos e Condições</a>
+        <a href="/desktop/community-rules">Regras da Comunidade</a>
+        <a href="/desktop/ai-terms">Regras e Termos AI</a>
+      </details>
+    </div>
+    <style>#aeron-desktop-more-menu>a,#aeron-desktop-more-menu details>summary,#aeron-desktop-more-menu details>a{display:block;padding:11px 12px;color:#edf4ff;text-decoration:none;border-radius:8px;cursor:pointer;font-weight:700}#aeron-desktop-more-menu details>a{padding-left:27px;font-weight:500;font-size:13px}#aeron-desktop-more-menu a:hover,#aeron-desktop-more-menu summary:hover{background:#263d5b;color:#f2d77e}#aeron-desktop-more-menu details>summary{list-style:none}#aeron-desktop-more-menu details>summary::-webkit-details-marker{display:none}</style>
+    <script>function toggleAeronDesktopMoreMenu(){const m=document.getElementById('aeron-desktop-more-menu');const b=document.querySelector('.aeron-more-button');if(!m)return;const opening=m.style.display!=='block';m.style.display=opening?'block':'none';if(b)b.setAttribute('aria-expanded',opening?'true':'false')}document.addEventListener('click',function(e){const m=document.getElementById('aeron-desktop-more-menu');const b=document.querySelector('.aeron-more-button');if(m&&m.style.display==='block'&&!m.contains(e.target)&&!(b&&b.contains(e.target))){m.style.display='none';if(b)b.setAttribute('aria-expanded','false')}});</script>
+    '''
+    html = html.replace('</body>', desktop_more_menu + '</body>', 1)
 
     # Apresentação desktop inspirada na referência: banner dominante, avatar
     # sobreposto, perfil em primeiro plano e navegação flutuante.
@@ -25582,7 +25598,10 @@ def _aeron_auto_valid_url(value):
 
 
 def _aeron_is_bot_account(user):
-    return bool(user and (str(getattr(user, "role", "") or "").lower() == "bot"
+    # O perfil institucional é reservado ao utilizador interno 2; o role="bot"
+    # também identifica a conta caso o ID interno seja diferente numa migração.
+    return bool(user and (getattr(user, "id", None) == 2
+                          or str(getattr(user, "role", "") or "").strip().lower() == "bot"
                           or getattr(user, "id", None) == _aeron_bot_user_id_safe()))
 
 def _aeron_bot_user_id_safe():
@@ -25727,7 +25746,7 @@ def aeron_desktop_public_profile(user_id):
         bot_avatar = str(getattr(target, "avatar", "") or "/static/avatars/default.png")
         if not bot_avatar.startswith(("/", "http://", "https://")):
             bot_avatar = "/avatar/" + os.path.basename(bot_avatar)
-        return render_template_string("""<!doctype html><html lang='pt'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>AERON BOT</title><style>body{margin:0;background:#080d18;color:#edf4ff;font:15px Arial;display:grid;place-items:center;min-height:100vh}.card{width:min(440px,90%);padding:30px;text-align:center;background:#101d30;border:1px solid #d6ad42;border-radius:20px}.avatar{width:100px;height:100px;border-radius:50%;object-fit:cover}.muted{color:#a9bad1}</style><main class='card'><img class='avatar' src='{{ avatar }}'><h1>AERON BOT 🤖</h1><p class='muted'>Conta oficial AERON</p><a href='/desktop/home' style='color:#e7c96d'>Voltar para AERON</a></main></html>""", avatar=escape(bot_avatar))
+        return render_template_string("""<!doctype html><html lang='pt'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>AERON BOT</title><style>body{margin:0;background:#080d18;color:#edf4ff;font:15px Arial;display:grid;place-items:center;min-height:100vh}.card{width:min(440px,90%);padding:30px;text-align:center;background:#101d30;border:1px solid #d6ad42;border-radius:20px}.avatar{width:100px;height:100px;border-radius:50%;object-fit:cover}.muted{color:#a9bad1}</style><main class='card'><img class='avatar' src='{{ avatar }}'><h1>AERON BOT</h1><p class='muted'>@aeron.bot</p><p class='muted'>Conta oficial automatizada da comunidade AERON.</p><a href='/desktop/home' style='color:#e7c96d'>Voltar para AERON</a></main></html>""", avatar=escape(bot_avatar))
     target_private = bool(getattr(target, "perfil_privado", False)) or not bool(
         target.mostrar_jpublicamente if target.mostrar_jpublicamente is not None else True
     )
@@ -25955,15 +25974,10 @@ def aeron_desktop_public_profile(user_id):
         '<a href="/voice-rooms">🎙️ Salas de voz</a>'
         '<a href="/group-invites">👥 Convites para grupos</a>'
     )
-    if not own_profile:
-        menu_actions_html += (
-            '<button type="button" onclick="aeronReportProfile()">🚩 Denunciar</button>'
-            '<button type="button" onclick="aeronBlockProfile()">🚫 Bloquear</button>'
-        )
 
     template = r"""<!doctype html><html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Perfil AERON</title><style>
     *{box-sizing:border-box}body{margin:0;background:#080d18;color:#edf4ff;font-family:Arial;padding:22px}.wrap{max-width:900px;margin:auto}.topbar{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px}.back{display:inline-flex;padding:10px 14px;background:#d7b85f;color:#101827;border-radius:10px;text-decoration:none;font-weight:800}.profile{background:#101d30;padding:20px;border-radius:16px;margin-top:14px;border:1px solid #263d5b}.profile-head{display:flex;align-items:flex-start;gap:15px;position:relative;padding-right:52px}.identity{min-width:0}.avatar{width:82px;height:82px;border-radius:50%;object-fit:cover;flex-shrink:0}.menu{position:absolute;right:0;top:0}.menu summary{cursor:pointer;list-style:none;padding:9px 13px;border:1px solid #36547a;border-radius:10px;color:#e7c96d;font-size:22px;line-height:20px}.menu summary::-webkit-details-marker{display:none}.menu-pop{position:absolute;right:0;top:44px;z-index:30;width:220px;background:#0b1728;border:1px solid #36547a;border-radius:12px;padding:8px;box-shadow:0 12px 30px #0008}.menu-pop button,.menu-pop a{display:block;width:100%;text-align:left;background:none;border:0;color:#edf4ff;padding:10px;border-radius:8px;text-decoration:none;cursor:pointer;font-size:14px}.menu-pop button:hover,.menu-pop a:hover{background:#172a43}.more-info{padding:9px 10px;color:#e7c96d}.more-info summary{font-size:14px;border:0;padding:8px 0}.more-info p{color:#aabbd2;font-size:13px;margin:7px 0}.more-info a{display:block;color:#edf4ff;text-decoration:none;padding:8px 0;font-size:13px;border-top:1px solid #263d5b}.more-info a:hover{color:#e7c96d}.section{margin-top:22px}.section h2{font-size:20px}.vehicle-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}.muted{color:#9eafc7}.social-stats{display:flex;gap:18px;flex-wrap:wrap;margin-top:16px;padding:12px 0;border-top:1px solid #263d5b;border-bottom:1px solid #263d5b}.social-stats span{color:#aabbd2}.social-stats strong{color:#f3d77e;font-size:19px;margin-right:5px}.social-lists{display:flex;gap:12px;flex-wrap:wrap;margin-top:12px}.social-lists details,.blocked-menu{flex:1;min-width:190px;background:#0b1728;border:1px solid #29415f;border-radius:10px;padding:10px}.social-lists summary,.blocked-menu summary{cursor:pointer;color:#e7c96d;font-weight:700}.social-lists details div{margin-top:8px}.profile-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}.action-btn{display:inline-flex;align-items:center;justify-content:center;padding:11px 16px;border-radius:10px;text-decoration:none;font-weight:700;border:0;cursor:pointer}.action-btn.primary{background:#d7b85f;color:#101827}.action-btn.secondary{background:#263d5b;color:#edf4ff}.blocked-users-list{margin-top:10px}.blocked-person{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;border-top:1px solid #263d5b}.blocked-person a{color:#e7c96d;text-decoration:none}.blocked-person button{background:#263d5b;color:white;border:0;border-radius:8px;padding:7px 10px;cursor:pointer}.menu-pop{max-height:70vh;overflow:auto}@media(max-width:600px){body{padding:12px}.profile{padding:14px}.avatar{width:64px;height:64px}.profile-head{gap:10px;padding-right:46px}}
-    </style></head><body><main class="wrap"><div class="topbar"><a class="back" href="/desktop/home">← Voltar para AERON</a><span class="muted">AERON · Perfil</span></div>{{ banner_html|safe }}<section class="profile"><div class="profile-head"><img class="avatar" src="{{ avatar }}" alt="Avatar"><div class="identity"><h1 style="margin:0 0 6px">{{ name }} {{ badge_html|safe }}</h1><p class="muted" style="margin:0 0 6px">@{{ username }} · ID: {{ public_id }}</p><small style="color:#e7c96d">{{ role_label }}</small>{{ profession_html|safe }}</div><details class="menu"><summary aria-label="Mais opções">⋯</summary><div class="menu-pop">{{ menu_actions_html|safe }}<details class="more-info"><summary>Mais informações</summary><p>Grupos: {{ group_count }}</p><p>Conta criada em: {{ created_label }}</p><a href="/desktop/info">Site informativo AERON</a><a href="/desktop/terms">Termos e Condições</a><a href="/desktop/community-rules">Regras da Comunidade</a><a href="/desktop/ai-terms">Regras e Termos AI</a></details></div></details></div>{{ bio_html|safe }}{{ about_html|safe }}{{ social_stats_html|safe }}{{ profile_actions_html|safe }}<div style="margin-top:12px">{{ links_html|safe }}</div></section>{% if not viewer_is_admin %}<section class="section" style="background:linear-gradient(135deg,#101d30,#172943);border:1px solid #d6ad42;border-radius:15px;padding:16px;margin-top:18px"><h2 style="margin:0 0 7px;color:#e7c96d">🏅 Faz parte da identidade AERON</h2><p style="color:#cbd5e1;margin:0 0 12px">Podes candidatar-te ao selo de verificado ou ao cargo de criador de conteúdo. As candidaturas são analisadas pela administração.</p><div style="display:flex;gap:10px;flex-wrap:wrap"><a class="action-btn primary" href="/candidatura/verificado">Candidatar para verificado</a><a class="action-btn secondary" href="/candidatura/criador">Candidatar para criador de conteúdo</a></div></section>{% endif %}<section class="section"><h2>Publicações</h2>{{ cards|safe }}</section><section class="section"><h2>🚘 A minha garagem</h2><p class="muted">Os automóveis que {{ owner_word }} mostrar no perfil.</p><div class="vehicle-grid">{{ garage_html|safe }}</div></section><section class="section"><h2>☆ Lista de desejos</h2><p class="muted">Os automóveis que {{ owner_word }} gostaria de ter.</p><div class="vehicle-grid">{{ wishlist_html|safe }}</div></section></main><script>
+    </style></head><body><main class="wrap"><div class="topbar"><a class="back" href="/desktop/home">← Voltar para AERON</a><span class="muted">AERON · Perfil</span></div>{{ banner_html|safe }}<section class="profile"><div class="profile-head"><img class="avatar" src="{{ avatar }}" alt="Avatar"><div class="identity"><h1 style="margin:0 0 6px">{{ name }} {{ badge_html|safe }}</h1><p class="muted" style="margin:0 0 6px">@{{ username }} · ID: {{ public_id }}</p><div style="display:inline-flex;gap:6px;align-items:center;margin:3px 0 8px;padding:6px 10px;border:1px solid #344b69;border-radius:8px;background:#0b1728;color:#e7c96d;font-size:12px"><span>Identificador</span><strong>{{ public_id }}</strong></div><small style="display:block;color:#e7c96d">{{ role_label }}</small>{{ profession_html|safe }}</div><details class="menu"><summary aria-label="Mais opções">⋯</summary><div class="menu-pop">{{ menu_actions_html|safe }}<details class="more-info"><summary>Mais informações</summary><p>Grupos: {{ group_count }}</p><p>Conta criada em: {{ created_label }}</p><a href="/desktop/info">Site informativo AERON</a><a href="/desktop/terms">Termos e Condições</a><a href="/desktop/community-rules">Regras da Comunidade</a><a href="/desktop/ai-terms">Regras e Termos AI</a></details></div></details></div>{{ bio_html|safe }}{{ about_html|safe }}{{ social_stats_html|safe }}{{ profile_actions_html|safe }}<div style="margin-top:12px">{{ links_html|safe }}</div></section>{% if not viewer_is_admin %}<section class="section" style="background:linear-gradient(135deg,#101d30,#172943);border:1px solid #d6ad42;border-radius:15px;padding:16px;margin-top:18px"><h2 style="margin:0 0 7px;color:#e7c96d">🏅 Faz parte da identidade AERON</h2><p style="color:#cbd5e1;margin:0 0 12px">Podes candidatar-te ao selo de verificado ou ao cargo de criador de conteúdo. As candidaturas são analisadas pela administração.</p><div style="display:flex;gap:10px;flex-wrap:wrap"><a class="action-btn primary" href="/candidatura/verificado">Candidatar para verificado</a><a class="action-btn secondary" href="/candidatura/criador">Candidatar para criador de conteúdo</a></div></section>{% endif %}<section class="section"><h2>Publicações</h2>{{ cards|safe }}</section><section class="section"><h2>🚘 A minha garagem</h2><p class="muted">Os automóveis que {{ owner_word }} mostrar no perfil.</p><div class="vehicle-grid">{{ garage_html|safe }}</div></section><section class="section"><h2>☆ Lista de desejos</h2><p class="muted">Os automóveis que {{ owner_word }} gostaria de ter.</p><div class="vehicle-grid">{{ wishlist_html|safe }}</div></section></main><script>
 const AERON_VIEWER_ID={{ viewer_id|tojson }};
 const AERON_TARGET_ID={{ target_id|tojson }};
 const AERON_OWN_PROFILE={{ own_profile|tojson }};
