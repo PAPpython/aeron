@@ -26008,6 +26008,9 @@ def _aeron_enforce_authorization():
     exempt_paths = (
         "/login", "/auth/google/callback", "/logout", "/guest/exit",
         "/desktop", "/mobile", "/desktop/logout", "/mobile/logout", "/restriction/support",
+        # O consentimento de privacidade tem de estar acessível mesmo quando
+        # existe uma restrição ativa na conta; esta exceção não remove a restrição.
+        "/api/privacy/consent",
     )
     if path not in exempt_paths and not path.startswith("/static/"):
         session_uid = session.get("user_id")
