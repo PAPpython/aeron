@@ -23794,7 +23794,26 @@ def aeron_desktop_home():
         body.aeron-desktop .bottom-nav button { min-height:68px; flex:1; flex-direction:row; gap:9px; justify-content:center; font-size:13px; white-space:nowrap; }
         body.aeron-desktop .bottom-nav button span { font-size:19px; }
         body.aeron-desktop .bottom-nav button.create-nav span { width:36px; height:36px; border-radius:11px; font-size:26px; }
-        body.aeron-desktop .menu { right:max(24px,calc((100vw - 1180px)/2)); top:76px; }
+        /* Menu ☰: limitar à altura visível do ecrã e permitir scroll
+           para que todas as opções, incluindo Terminar sessão, sejam acessíveis. */
+        body.aeron-desktop .menu {
+          position:fixed !important;
+          right:max(24px,calc((100vw - 1180px)/2));
+          top:76px !important;
+          bottom:auto !important;
+          max-height:calc(100vh - 92px) !important;
+          max-height:calc(100dvh - 92px) !important;
+          overflow-y:auto !important;
+          overflow-x:hidden !important;
+          overscroll-behavior:contain;
+          -webkit-overflow-scrolling:touch;
+          scrollbar-width:thin;
+          scrollbar-color:#d6b65b #172033;
+        }
+        body.aeron-desktop .menu::-webkit-scrollbar { width:8px; }
+        body.aeron-desktop .menu::-webkit-scrollbar-track { background:#172033; border-radius:8px; }
+        body.aeron-desktop .menu::-webkit-scrollbar-thumb { background:#8d7439; border-radius:8px; border:2px solid #172033; }
+        body.aeron-desktop .menu::-webkit-scrollbar-thumb:hover { background:#d6b65b; }
         body.aeron-desktop #aeron-admin-shortcut { right:max(28px,calc((100vw - 1270px)/2)); bottom:160px; border-radius:13px; padding:14px 18px; }
       }
       @media (max-width:899px) { .aeron-desktop-header-actions { display:contents; } }
