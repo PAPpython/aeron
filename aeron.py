@@ -797,13 +797,6 @@ def _aeron_resolve_public_user(identifier):
         if user:
             return user
 
-    # Compatibilidade com o painel antigo: só tenta o ID interno se não existir
-    # nenhum ID público correspondente. O ID público tem sempre prioridade.
-    if raw.isdigit():
-        try:
-            return db.session.get(User, int(raw))
-        except (TypeError, ValueError):
-            return None
     return None
 
 
@@ -2997,9 +2990,9 @@ def login():
 
     # ================= ESTADO DA CONTA =================
 
-    restriction_response = _aeron_restriction_response(user)
-    if restriction_response:
-        return restriction_response
+    # Mesmo com uma punição ativa, autentica a identidade e cria a sessão.
+    # O bloqueio central apresenta imediatamente o ecrã de suspensão/banimento
+    # na primeira página aberta, sem permitir aceder às funcionalidades.
 
     # Credenciais válidas: limpar contadores partilhados entre PC, telemóvel e Tkinter.
     _login_success(identificador)
@@ -6528,6 +6521,9 @@ def _aeron_account_restriction(user):
     ):
         until = getattr(user, field, None)
         if until:
+            # As datas da base de dados são guardadas em UTC sem timezone.
+            if getattr(until, "tzinfo", None) is not None:
+                until = until.replace(tzinfo=None)
             remaining = (until - now).total_seconds()
             if remaining > 0:
                 seconds = int(remaining)
@@ -6569,14 +6565,50 @@ def _aeron_restriction_response(user):
 
 
 def _aeron_restriction_html(restriction):
-    title = "Conta banida" if restriction["status"] == "banida" else "Conta suspensa"
+    status = restriction.get("status")
+    title = "Conta banida" if status == "banida" else "Conta suspensa"
+    message = str(restriction.get("message") or title)
+    reason = str(restriction.get("reason") or "")
+    remaining = max(0, int(restriction.get("remaining") or 0))
     return render_template_string(
-        """<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        """<!doctype html><html lang="pt"><head><meta charset="utf-8">
+        <meta name="viewport" content="width=device-width,initial-scale=1">
         <title>AERON · {{ title }}</title>
-        <style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#080d18;color:#eef4ff;font:16px Arial;padding:20px;box-sizing:border-box}.card{max-width:560px;width:100%;padding:28px;border:1px solid #633b45;border-radius:18px;background:#111827;text-align:center}h1{color:#f87171}p{line-height:1.6;color:#cbd5e1}.reason{color:#fbbf24}a{display:inline-block;margin-top:12px;color:#e7c96d}</style>
-        <main class="card"><h1>{{ title }}</h1><p>{{ message }}</p>{% if reason %}<p class="reason">Motivo: {{ reason }}</p>{% endif %}<a href="/guest/exit">Terminar sessão</a></main></html>""",
-        title=title, message=restriction.get("message", title),
-        reason=restriction.get("reason") or "",
+        <style>
+        *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;
+        background:radial-gradient(circle at top,#17243a,#070b13 70%);color:#eef4ff;
+        font:16px Arial,sans-serif;padding:20px}.card{max-width:620px;width:100%;padding:32px;
+        border:1px solid #713b45;border-radius:20px;background:#111827;text-align:center;
+        box-shadow:0 20px 70px #0008} .logo{width:64px;height:64px;object-fit:contain}
+        h1{font-size:clamp(28px,5vw,40px);color:#f87171;margin:18px 0 12px}
+        p{line-height:1.65;color:#cbd5e1}.reason{padding:12px;border-radius:10px;
+        background:#251d14;color:#fbbf24}.time{font-size:20px;font-weight:800;color:#facc15;
+        margin:22px 0}.note{font-size:13px;color:#94a3b8}
+        a{display:inline-block;margin-top:18px;padding:11px 18px;border-radius:9px;
+        color:#111827;background:#e7c96d;text-decoration:none;font-weight:800}
+        </style></head><body><main class="card">
+        <img class="logo" src="/static/LOGO/AERON.png" alt="AERON">
+        <h1>{{ title }}</h1><p>{{ message }}</p>
+        {% if reason %}<p class="reason"><b>Motivo:</b> {{ reason }}</p>{% endif %}
+        {% if remaining > 0 %}<div class="time">Tempo restante: <span id="countdown"></span></div>
+        <p class="note">O acesso será reposto automaticamente quando a suspensão terminar. Não precisas de iniciar sessão novamente.</p>
+        {% else %}<p class="note">Esta restrição mantém-se até ser retirada pela administração AERON.</p>{% endif %}
+        <a href="/logout">Terminar sessão</a>
+        </main>
+        {% if remaining > 0 %}<script>
+        let left={{ remaining|tojson }};
+        const out=document.getElementById('countdown');
+        function tick(){
+          if(left<=0){out.textContent='Acesso a ser reposto…';location.replace('/desktop/home');return;}
+          const d=Math.floor(left/86400),h=Math.floor((left%86400)/3600),
+                m=Math.floor((left%3600)/60),sec=left%60;
+          out.textContent=(d?d+'d ':'')+(h?String(h).padStart(2,'0')+':':'')+
+            String(m).padStart(2,'0')+':'+String(sec).padStart(2,'0');
+          left--;setTimeout(tick,1000);
+        }tick();
+        </script>{% endif %}
+        </body></html>""",
+        title=title, message=message, reason=reason, remaining=remaining
     )
 
 
@@ -6850,6 +6882,11 @@ def admin_unban_user(user_identifier):
     user.email_banido = False
     user.ban_reason = None
     user.suspenso_ate = None
+    user.bloqueado = False
+    user.bloqueado_ate = None
+    user.ia_banido = False
+    user.ia_ban_reason = None
+    user.ia_suspenso_ate = None
 
     db.session.commit()
 
@@ -6921,6 +6958,8 @@ def admin_unblock_user(user_identifier):
 
     user.bloqueado = False
     user.bloqueado_ate = None
+    user.suspenso_ate = None
+    user.ia_suspenso_ate = None
 
     db.session.commit()
 
@@ -7004,6 +7043,7 @@ def suspend_ia(user_identifier):
     user.ia_banido = False
     user.ia_suspenso_ate = datetime.utcnow() + timedelta(hours=horas)
     user.suspenso_ate = user.ia_suspenso_ate
+    user.ia_ban_reason = data.get("motivo") or "Suspensão temporária aplicada pela moderação AERON."
 
     db.session.commit()
 
@@ -7074,6 +7114,8 @@ def ban_ia(user_identifier):
     # 🔴 BAN PERMANENTE
     user.ia_banido = True
     user.ia_suspenso_ate = None
+    user.suspenso_ate = None
+    user.ia_ban_reason = data.get("motivo") or "Banimento permanente aplicado pela administração."
 
     db.session.commit()
 
@@ -7235,7 +7277,7 @@ def listar_admins_admin():
             avaliacoes = int(rating[1] or 0) if rating else 0
             codigo = escape(str(getattr(admin, "admin_code", None) or "—"))
             username = escape(str(admin.username or "Sem nome"))
-            profile_url = escape(_aeron_profile_url(admin), quote=True)
+            profile_url = escape(_aeron_profile_url(admin))
             linhas.append(
                 f"<tr><td>#{escape(str(_aeron_public_id(admin) or admin.id))}</td><td>{username}</td><td>{codigo}</td>"
                 f"<td>{total_tickets}</td><td>{media:.2f} / 5 ({avaliacoes})</td>"
@@ -7683,11 +7725,6 @@ def google_callback():
 
     session_token = None
     next_url = session.get("google_next", "/desktop/home")
-
-    if user:
-        restriction = _aeron_account_restriction(user)
-        if restriction:
-            return _aeron_restriction_html(restriction), 403
 
     if user and user.username:
 
@@ -8812,7 +8849,7 @@ def aeron_admin_action_screen(action):
     elif extra_name == "role":
         extra_html = '<label>Cargo<select name="extra"><option value="user">Utilizador</option><option value="moderator">Moderador</option><option value="admin">Administrador</option><option value="verificado">Verificado</option><option value="patrocinador">Patrocinador</option></select></label>'
     input_label = "ID da publicação" if field_kind == "post" else "ID do comentário" if field_kind == "comment" else "ID público do utilizador"
-    return render_template_string(r"""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{ title }} · AERON</title><style>*{box-sizing:border-box}body{margin:0;background:#080d18;color:#eef4ff;font:15px Arial;padding:22px}.wrap{max-width:620px;margin:6vh auto}.card{padding:25px;background:#101d30;border:1px solid #d6ad42;border-radius:18px}.muted{color:#a9bad1;line-height:1.6}label{display:block;margin:14px 0;color:#e7c96d;font-weight:700}input,textarea{display:block;width:100%;margin-top:7px;padding:12px;background:#081322;color:white;border:1px solid #405776;border-radius:9px;font:inherit}textarea{min-height:100px;resize:vertical}.btn{border:0;border-radius:9px;padding:12px 18px;background:#d7b85f;color:#101827;font-weight:900;cursor:pointer}.secondary{display:inline-block;color:#e7c96d;margin-left:10px;text-decoration:none}</style><main class="wrap"><a href="/admin/dashboard" style="color:#e7c96d">← Voltar ao painel</a><section class="card"><img src="/static/LOGO/AERON.png" style="width:58px" alt="AERON"><h1>{{ title }}</h1><p class="muted">{{ description }}</p><form id="action-form"><label>{{ input_label }}<input name="identifier" required placeholder="Ex.: 02, 10001 ou #2"></label>{{ extra_html|safe }}<button class="btn">Confirmar ação</button><a class="secondary" href="/admin/dashboard">Cancelar</a></form><p id="result" class="muted" aria-live="polite"></p></section></main><script>
+    return render_template_string(r"""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{ title }} · AERON</title><style>*{box-sizing:border-box}body{margin:0;background:#080d18;color:#eef4ff;font:15px Arial;padding:22px}.wrap{max-width:620px;margin:6vh auto}.card{padding:25px;background:#101d30;border:1px solid #d6ad42;border-radius:18px}.muted{color:#a9bad1;line-height:1.6}label{display:block;margin:14px 0;color:#e7c96d;font-weight:700}input,textarea{display:block;width:100%;margin-top:7px;padding:12px;background:#081322;color:white;border:1px solid #405776;border-radius:9px;font:inherit}textarea{min-height:100px;resize:vertical}.btn{border:0;border-radius:9px;padding:12px 18px;background:#d7b85f;color:#101827;font-weight:900;cursor:pointer}.secondary{display:inline-block;color:#e7c96d;margin-left:10px;text-decoration:none}</style><main class="wrap"><a href="/admin/dashboard" style="color:#e7c96d">← Voltar ao painel</a><section class="card"><img src="/static/LOGO/AERON.png" style="width:58px" alt="AERON"><h1>{{ title }}</h1><p class="muted">{{ description }} Usa sempre o ID público apresentado no perfil (não o ID interno da base de dados).</p><form id="action-form"><label>{{ input_label }}<input name="identifier" required placeholder="Ex.: 02, 10001 ou #2"></label>{{ extra_html|safe }}<button class="btn">Confirmar ação</button><a class="secondary" href="/admin/dashboard">Cancelar</a></form><p id="result" class="muted" aria-live="polite"></p></section></main><script>
 const action={{ action|tojson }}, adminId={{ admin_id|tojson }};
 document.getElementById('action-form').addEventListener('submit',async e=>{e.preventDefault();const f=new FormData(e.target),id=String(f.get('identifier')||'').trim(),extra=String(f.get('extra')||'').trim(),out=document.getElementById('result');let url='',method='POST',data={};
 if(action==='ban'){url='/admin/ban/'+encodeURIComponent(id);data={admin_id:adminId,motivo:extra||'Violação das regras'}}
@@ -25827,7 +25864,8 @@ def _aeron_enforce_authorization():
             if session_user:
                 restriction = _aeron_account_restriction(session_user)
                 if restriction:
-                    session.clear()
+                    # Mantém a sessão: quando a suspensão expirar, o contador recarrega
+                    # a página e o utilizador recupera o acesso sem novo login.
                     return _aeron_restriction_html(restriction), 403
 
     user = _aeron_current_user()
