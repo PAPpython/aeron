@@ -23731,36 +23731,7 @@ def aeron_desktop_home():
     html = html.replace('window.location.replace("/mobile");', 'window.location.replace("/desktop");')
     html = html.replace('Queres guardar a tua conta neste telemóvel?', 'Pretende guardar a sua conta neste PC?')
     html = html.replace('Podes abrir a AERON Web neste telemóvel.', 'Podes abrir a AERON no seu PC.')
-    desktop_menu_links = """
-    <div class="aeron-desktop-more-info">
-      <a href="/share-aeron">↗ Partilhar AERON</a>
-      <a href="/voice-rooms">🎙️ Salas de voz</a>
-      <a href="/group-invites">👥 Convites para grupos</a>
-      <details class="aeron-desktop-info-details">
-        <summary>Mais informações</summary>
-        <a href="/desktop/info">Site informativo AERON</a>
-        <a href="/desktop/terms">Termos e Condições</a>
-        <a href="/desktop/community-rules">Regras da Comunidade</a>
-        <a href="/desktop/ai-terms">Regras e Termos AI</a>
-      </details>
-    </div>
-    <style>
-      .aeron-desktop-more-info{border-top:1px solid #334155;margin-top:8px;padding-top:8px}
-      .aeron-desktop-more-info>a,.aeron-desktop-info-details>summary,.aeron-desktop-info-details>a{display:block;width:100%;box-sizing:border-box;background:transparent;color:#edf4ff;text-align:left;padding:11px 14px;border:0;border-radius:9px;text-decoration:none;cursor:pointer;font-size:13px;font-weight:700}
-      .aeron-desktop-more-info>a:hover,.aeron-desktop-info-details>summary:hover,.aeron-desktop-info-details>a:hover{background:#263d5b;color:#f2d77e}
-      .aeron-desktop-info-details{margin:2px 0}
-      .aeron-desktop-info-details>summary{list-style:none}
-      .aeron-desktop-info-details>summary::-webkit-details-marker{display:none}
-      .aeron-desktop-info-details>a{padding-left:28px;font-weight:500}
-    </style>
-    """
-    # A opção única fica no fim do menu, depois das ações normais já existentes.
-    html = html.replace('</div>\n', '</div>\n', 1)
-    menu_close = html.find('</div>', html.find('<div class="menu" id="menu">'))
-    if menu_close != -1:
-        html = html[:menu_close] + desktop_menu_links + html[menu_close:]
-    # No desktop, a secção "Mais informação" da versão móvel não é apresentada.
-    html = re.sub(r'<details class="aeron-more-info-mobile">.*?</details>', '', html, count=1, flags=re.DOTALL)
+    # O menu ☰ do desktop não inclui atalhos nem a secção "Mais informações".
 
     # Cabeçalho desktop: dois controlos compactos, como no layout de referência.
     html = html.replace(
