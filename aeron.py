@@ -7100,6 +7100,8 @@ def toggle_public_admin():
         return jsonify(error="Sem permissão"), 403
 
     user.mostrar_publicamente = visible
+    user.mostrar_jpublicamente = visible
+    user.perfil_privado = not visible
 
     db.session.commit()
 
@@ -7432,11 +7434,7 @@ def aeron_setup_full_reset():
                 app.logger.exception("A base de dados foi reiniciada, mas alguns ficheiros enviados não puderam ser removidos.")
 
         session.clear()
-        return (
-            "<h1>Base de dados AERON reiniciada.</h1>"
-            "<p>Todas as contas e todos os dados foram apagados. O próximo registo será ID 1 e receberá automaticamente permissões de administrador.</p>"
-            "<p>Remove agora AERON_FULL_RESET_KEY das variáveis de ambiente do Render antes de voltares a abrir o registo.</p>", 200
-        )
+        return render_template_string(r"""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Novo começo</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#080d18;color:#eef4ff;font:15px Arial;padding:22px}.card{width:min(650px,100%);padding:36px;text-align:center;background:#101d30;border:1px solid #d6ad42;border-radius:22px;box-shadow:0 20px 60px #0008}.logo{width:120px;height:120px;object-fit:contain}.gold{color:#e7c96d}.muted{color:#b4c2d5;line-height:1.8}a{display:inline-block;margin-top:18px;padding:12px 18px;border-radius:10px;background:#d7b85f;color:#101827;text-decoration:none;font-weight:900}</style><main class="card"><img class="logo" src="/static/LOGO/AERON.png" alt="AERON"><h1 class="gold">Um novo começo para a AERON</h1><p class="muted">Foi bom viver esta história, mas será ainda melhor recomeçar.</p><p class="muted">A reposição foi concluída e os dados da base de dados foram apagados. Remove agora a variável <strong>AERON_FULL_RESET_KEY</strong> do Render antes de reabrir o registo.</p><a href="/desktop">Voltar ao início</a></main></html>""", 200)
     except Exception:
         db.session.rollback()
         app.logger.exception("Falha na reinicialização total da base de dados AERON.")
@@ -8683,6 +8681,62 @@ def edit_user(user_identifier):
 
 
 
+@app.route("/admin/action/<action>", methods=["GET"])
+def aeron_admin_action_screen(action):
+    admin = _aeron_current_user()
+    if not _aeron_is_admin(admin):
+        return "Acesso reservado à administração.", 403
+    definitions = {
+        "ban": ("Banir utilizador", "Indica o ID público e o motivo do banimento.", "user", "Motivo", "reason"),
+        "unban": ("Desbanir utilizador", "Indica o ID público da conta a desbloquear do banimento.", "user", "", ""),
+        "warning": ("Enviar aviso", "Indica o ID público e a mensagem que será enviada ao utilizador.", "user", "Aviso", "reason"),
+        "delete-post": ("Apagar publicação", "Indica o identificador da publicação que pretendes apagar.", "post", "", ""),
+        "delete-comment": ("Apagar comentário", "Indica o identificador do comentário que pretendes apagar.", "comment", "", ""),
+        "block": ("Bloquear utilizador", "Indica o ID público e a duração do bloqueio em dias.", "days", "Dias", "days"),
+        "unblock": ("Desbloquear utilizador", "Indica o ID público da conta a desbloquear.", "user", "", ""),
+        "suspend-ia": ("Suspender AERON AI", "Indica o ID público e a duração da suspensão (ex.: 3 horas, 2 dias).", "duration", "Duração", "duration"),
+        "ban-ia": ("Banir AERON AI", "Indica o ID público da conta a banir permanentemente da IA.", "user", "", ""),
+        "promote": ("Promover administrador", "Indica o ID público da conta que receberá permissões administrativas.", "user", "", ""),
+        "demote": ("Remover administrador", "Indica o ID público da conta a retirar da administração.", "user", "", ""),
+        "delete-user": ("Apagar conta", "Indica o ID público. Esta ação é permanente e remove a conta.", "user", "", ""),
+        "verified": ("Atribuir ou remover verificado", "Indica o ID público da conta e escolhe a operação.", "verified", "Operação", "verified"),
+        "role": ("Alterar cargo do perfil", "Indica o ID público e o cargo a atribuir.", "role", "Cargo", "role"),
+    }
+    if action not in definitions:
+        return "Ação administrativa não encontrada.", 404
+    title, description, field_kind, extra_label, extra_name = definitions[action]
+    extra_html = ""
+    if extra_name == "reason":
+        extra_html = f'<label>{escape(extra_label)}<textarea name="extra" required maxlength="1000"></textarea></label>'
+    elif extra_name == "days":
+        extra_html = '<label>Duração em dias<input name="extra" type="number" min="1" max="3650" value="7" required></label>'
+    elif extra_name == "duration":
+        extra_html = '<label>Duração<input name="extra" required placeholder="3 horas"></label>'
+    elif extra_name == "verified":
+        extra_html = '<label>Operação<select name="extra"><option value="true">Atribuir selo</option><option value="false">Remover selo</option></select></label>'
+    elif extra_name == "role":
+        extra_html = '<label>Cargo<select name="extra"><option value="user">Utilizador</option><option value="moderator">Moderador</option><option value="admin">Administrador</option><option value="verificado">Verificado</option><option value="patrocinador">Patrocinador</option></select></label>'
+    input_label = "ID da publicação" if field_kind == "post" else "ID do comentário" if field_kind == "comment" else "ID público do utilizador"
+    return render_template_string(r"""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{ title }} · AERON</title><style>*{box-sizing:border-box}body{margin:0;background:#080d18;color:#eef4ff;font:15px Arial;padding:22px}.wrap{max-width:620px;margin:6vh auto}.card{padding:25px;background:#101d30;border:1px solid #d6ad42;border-radius:18px}.muted{color:#a9bad1;line-height:1.6}label{display:block;margin:14px 0;color:#e7c96d;font-weight:700}input,textarea{display:block;width:100%;margin-top:7px;padding:12px;background:#081322;color:white;border:1px solid #405776;border-radius:9px;font:inherit}textarea{min-height:100px;resize:vertical}.btn{border:0;border-radius:9px;padding:12px 18px;background:#d7b85f;color:#101827;font-weight:900;cursor:pointer}.secondary{display:inline-block;color:#e7c96d;margin-left:10px;text-decoration:none}</style><main class="wrap"><a href="/admin/dashboard" style="color:#e7c96d">← Voltar ao painel</a><section class="card"><img src="/static/LOGO/AERON.png" style="width:58px" alt="AERON"><h1>{{ title }}</h1><p class="muted">{{ description }}</p><form id="action-form"><label>{{ input_label }}<input name="identifier" required placeholder="Ex.: 02, 10001 ou #2"></label>{{ extra_html|safe }}<button class="btn">Confirmar ação</button><a class="secondary" href="/admin/dashboard">Cancelar</a></form><p id="result" class="muted" aria-live="polite"></p></section></main><script>
+const action={{ action|tojson }}, adminId={{ admin_id|tojson }};
+document.getElementById('action-form').addEventListener('submit',async e=>{e.preventDefault();const f=new FormData(e.target),id=String(f.get('identifier')||'').trim(),extra=String(f.get('extra')||'').trim(),out=document.getElementById('result');let url='',method='POST',data={};
+if(action==='ban'){url='/admin/ban/'+encodeURIComponent(id);data={admin_id:adminId,motivo:extra||'Violação das regras'}}
+else if(action==='unban'){url='/admin/unban/'+encodeURIComponent(id);data={admin_id:adminId}}
+else if(action==='warning'){url='/admin/avisar-user';data={user_id:id,motivo:extra}}
+else if(action==='block'){url='/admin/block/'+encodeURIComponent(id);data={admin_id:adminId,dias:Number(extra)}}
+else if(action==='unblock'){url='/admin/unblock/'+encodeURIComponent(id);data={admin_id:adminId}}
+else if(action==='suspend-ia'){url='/admin/suspend-ia/'+encodeURIComponent(id);data={admin_id:adminId,horas:extra}}
+else if(action==='ban-ia'){url='/admin/ban-ia/'+encodeURIComponent(id);data={admin_id:adminId}}
+else if(action==='promote'){url='/admin/promote';data={admin_id:adminId,user_id:id}}
+else if(action==='demote'){url='/admin/demote';data={admin_id:adminId,user_id:id}}
+else if(action==='delete-user'){if(!confirm('Apagar permanentemente esta conta?'))return;url='/admin/delete-user/'+encodeURIComponent(id);method='DELETE';data={}}
+else if(action==='delete-post'){url='/admin/posts/'+encodeURIComponent(id);method='DELETE';data={admin_id:adminId}}
+else if(action==='delete-comment'){url='/admin/comments/'+encodeURIComponent(id);method='DELETE';data={admin_id:adminId}}
+else if(action==='verified'){url='/admin/verified/'+encodeURIComponent(id);data={verified:extra==='true'}}
+else if(action==='role'){url='/admin/profile-role';data={user_id:id,role:extra}}
+try{const r=await fetch(url,{method,credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});let d={};try{d=await r.json()}catch(_){}if(!r.ok)throw Error(d.error||d.msg||'A ação foi recusada.');out.textContent='Ação concluída com sucesso.';e.target.reset()}catch(x){out.textContent='Não foi possível concluir: '+x.message}
+});</script></html>""", title=title, description=description, input_label=input_label, extra_html=extra_html, action=action, admin_id=admin.id)
+
 @app.route("/admin")
 @app.route("/admin/dashboard")
 def aeron_admin_dashboard():
@@ -8690,6 +8744,7 @@ def aeron_admin_dashboard():
     if not user or not _aeron_is_admin(user):
         return redirect("/desktop" if not user else "/desktop/home")
     nome = escape(user.username or "Administrador")
+    admin_public_checked = "checked" if bool(getattr(user, "mostrar_jpublicamente", True)) and bool(getattr(user, "mostrar_publicamente", True)) and not bool(getattr(user, "perfil_privado", False)) else ""
     return f'''<!doctype html>
 <html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>AERON · Painel Admin</title><style>
@@ -8703,8 +8758,9 @@ h1{{font-size:clamp(25px,4vw,34px);color:#ef4444;margin:8px 0}}.muted{{color:#9c
 .admin-action{{padding:12px;border:1px solid #475569;border-radius:9px;background:#1e293b;color:#f8fafc;font-weight:800;cursor:pointer}}.notice{{margin-top:22px;color:#cbd5e1;font-size:13px;min-height:20px}}@media(max-width:760px){{.grid{{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}}}}
 @media(max-width:430px){{.grid{{grid-template-columns:1fr}}body{{padding:18px 12px}}}}
 </style></head><body><main><div class="top"><div><div class="muted">AERON · FERRAMENTAS DO SISTEMA</div><h1>🛡 PAINEL ADMIN</h1><p class="muted">Sessão de administrador: <b>{nome}</b></p></div><a class="back" href="/desktop/home">← Voltar à AERON</a></div>
+<section style="margin-top:22px;padding:18px;border:1px solid #806b35;border-radius:14px;background:#111827"><h2 style="margin:0 0 8px;color:#e7c96d">🔐 Privacidade do meu perfil de administrador</h2><p class="muted">Escolhe se o teu perfil pode ser visto publicamente. Quando estiver privado, os visitantes verão a página institucional de proteção dos administradores.</p><label style="display:flex;gap:10px;align-items:center"><input id="admin-public-toggle" type="checkbox" {admin_public_checked}> Mostrar o meu perfil publicamente</label><div id="admin-public-result" class="muted" aria-live="polite"></div></section>
 <section style="margin-top:22px;padding:18px;border:1px solid #806b35;border-radius:14px;background:#111827"><h2 style="margin:0 0 8px;color:#e7c96d">🪙 Administração · Adicionar moedas</h2><p class="muted">Introduz o ID do utilizador e a quantidade de moedas a adicionar.</p><form id="admin-coins-form" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px"><label>ID público do utilizador<input name="user_id" type="text" placeholder="Ex.: 02, 10001 ou #2" required style="display:block;width:100%;padding:11px;margin-top:6px;border-radius:8px;background:#0b1423;color:white;border:1px solid #475569"></label><label>Quantidade de moedas<input name="moedas" type="number" min="1" max="100000000" required style="display:block;width:100%;padding:11px;margin-top:6px;border-radius:8px;background:#0b1423;color:white;border:1px solid #475569"></label><button style="align-self:end;padding:12px;border:0;border-radius:9px;background:#d7b85f;color:#111827;font-weight:900;cursor:pointer">Adicionar moedas</button></form><div id="admin-coins-result" class="muted" aria-live="polite"></div></section>
-<section style="margin-top:16px;padding:18px;border:1px solid #334155;border-radius:14px;background:#111827"><h2 style="margin:0 0 12px;color:#e7c96d">🏅 Verificação e cargos</h2><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px"><button class="admin-action" onclick="perfilAdmin('verified')">Atribuir/remover verificado</button><button class="admin-action" onclick="perfilAdmin('role')">Alterar cargo do perfil</button></div><div id="admin-profile-result" class="muted" style="margin-top:10px"></div></section>
+<section style="margin-top:16px;padding:18px;border:1px solid #334155;border-radius:14px;background:#111827"><h2 style="margin:0 0 12px;color:#e7c96d">🏅 Verificação e cargos</h2><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px"><button class="admin-action" onclick="acao('verified')">Atribuir/remover verificado</button><button class="admin-action" onclick="acao('role')">Alterar cargo do perfil</button></div><div id="admin-profile-result" class="muted" style="margin-top:10px"></div></section>
 <section style="margin-top:16px;padding:18px;border:1px solid #806b35;border-radius:14px;background:#111827"><h2 style="margin:0 0 8px;color:#e7c96d">⭐ Gestão de patrocinadores</h2><p class="muted">Atribui um cargo temporário (24 horas) ou permanente, altera o tipo ou remove o cargo. Usa o ID público da conta.</p><form id="admin-sponsor-form" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;align-items:end"><label>ID público<input name="user_id" required placeholder="Ex.: 02, #1, 10001" style="display:block;width:100%;padding:11px;margin-top:6px;border-radius:8px;background:#0b1423;color:white;border:1px solid #475569"></label><label>Tipo de patrocinador<select name="kind" style="display:block;width:100%;padding:11px;margin-top:6px;border-radius:8px;background:#0b1423;color:white;border:1px solid #475569"><option value="temporary">Temporário · 24 horas</option><option value="permanent">Permanente</option></select></label><label>Ação<select name="action" style="display:block;width:100%;padding:11px;margin-top:6px;border-radius:8px;background:#0b1423;color:white;border:1px solid #475569"><option value="assign">Adicionar / alterar</option><option value="remove">Retirar patrocinador</option></select></label><button style="padding:12px;border:0;border-radius:9px;background:#d7b85f;color:#111827;font-weight:900;cursor:pointer">Guardar patrocinador</button></form><div id="admin-sponsor-result" class="muted" style="margin-top:10px" aria-live="polite"></div></section>
 <div class="grid">
 <div class="card"><button onclick="acao('ban')">🚫
@@ -8752,27 +8808,8 @@ async function enviar(url, method, dados){{
  if(!r.ok)throw new Error(d.error||d.msg||('Pedido recusado (HTTP '+r.status+').'));
  return d;
 }}
-async function acao(tipo){{
- const n=document.getElementById('notice');let id,extra={{}};
- try{{
-  if(['ban','unban','warning','block','unblock','suspend-ia','ban-ia','promote','demote','delete-user'].includes(tipo)){{
-   id=prompt('Indica o ID do utilizador:');if(!id)return;id=id.trim();
-  }}
-  if(tipo==='ban'){{extra.motivo=prompt('Motivo do banimento:')||'Violação das regras';await enviar('/admin/ban/'+encodeURIComponent(id),'POST',{{admin_id:{user.id},...extra}})}}
-  else if(tipo==='unban')await enviar('/admin/unban/'+encodeURIComponent(id),'POST',{{admin_id:{user.id}}});
-  else if(tipo==='warning'){{extra.motivo=prompt('Escreve o aviso:');if(!extra.motivo)return;await enviar('/admin/avisar-user','POST',{{user_id:id,...extra}})}}
-  else if(tipo==='block'){{let dias=prompt('Durante quantos dias?','7');if(!dias)return;await enviar('/admin/block/'+encodeURIComponent(id),'POST',{{admin_id:{user.id},dias:Number(dias)}})}}
-  else if(tipo==='unblock')await enviar('/admin/unblock/'+encodeURIComponent(id),'POST',{{admin_id:{user.id}}});
-  else if(tipo==='suspend-ia'){{let horas=prompt('Duração (ex.: 3 horas, 2 dias ou 1 semana):','3 horas');if(!horas)return;await enviar('/admin/suspend-ia/'+encodeURIComponent(id),'POST',{{admin_id:{user.id},horas}})}}
-  else if(tipo==='ban-ia')await enviar('/admin/ban-ia/'+encodeURIComponent(id),'POST',{{}});
-  else if(tipo==='promote')await enviar('/admin/promote','POST',{{admin_id:{user.id},user_id:id}});
-  else if(tipo==='demote')await enviar('/admin/demote','POST',{{admin_id:{user.id},user_id:id}});
-  else if(tipo==='delete-user'){{if(['1','01'].includes(id))throw new Error('A conta principal de administração está protegida.');if(!confirm('ATENÇÃO: vais apagar permanentemente a conta ID '+id+' e os respetivos dados associados. Continuar?'))return;await enviar('/admin/delete-user/'+encodeURIComponent(id),'DELETE',{{}})}}
-  else if(tipo==='delete-post'){{id=prompt('ID do post a apagar:');if(!id)return;await enviar('/admin/posts/'+encodeURIComponent(id),'DELETE',{{admin_id:{user.id}}})}}
-  else if(tipo==='delete-comment'){{id=prompt('ID do comentário a apagar:');if(!id)return;await enviar('/admin/comments/'+encodeURIComponent(id),'DELETE',{{admin_id:{user.id}}})}}
-  n.textContent='Operação concluída com sucesso.';
- }}catch(e){{n.textContent='Não foi possível concluir: '+e.message;}}
-}}
+function acao(tipo){{location.href='/admin/action/'+encodeURIComponent(tipo)}}
+const adminPublicToggle=document.getElementById('admin-public-toggle');if(adminPublicToggle)adminPublicToggle.addEventListener('change',async()=>{{const out=document.getElementById('admin-public-result');try{{const r=await fetch('/admin/toggle-public',{{method:'POST',credentials:'same-origin',headers:{{'Content-Type':'application/json'}},body:JSON.stringify({{visible:adminPublicToggle.checked}})}});const d=await r.json();if(!r.ok)throw Error(d.error||'Não foi possível guardar.');out.textContent=d.visible?'O teu perfil está público.':'O teu perfil está protegido.'}}catch(e){{adminPublicToggle.checked=!adminPublicToggle.checked;out.textContent=e.message}}}});
 const coinsForm=document.getElementById('admin-coins-form');if(coinsForm)coinsForm.addEventListener('submit',async e=>{{e.preventDefault();const f=new FormData(e.target);const out=document.getElementById('admin-coins-result');try{{const d=await enviar('/admin/add-moedas','POST',{{user_id:String(f.get('user_id')||'').trim(),moedas:Number(f.get('moedas'))}});out.textContent='Moedas adicionadas. Novo saldo: '+d.moedas;e.target.reset()}}catch(x){{out.textContent=x.message}}}});
 const sponsorForm=document.getElementById('admin-sponsor-form');if(sponsorForm)sponsorForm.addEventListener('submit',async e=>{{e.preventDefault();const f=new FormData(e.target);const out=document.getElementById('admin-sponsor-result');try{{const d=await enviar('/admin/sponsors','POST',{{user_id:String(f.get('user_id')||'').trim(),kind:String(f.get('kind')||'temporary'),action:String(f.get('action')||'assign')}});out.textContent=d.message||'Patrocinador atualizado.';}}catch(x){{out.textContent=x.message}}}});
 async function perfilAdmin(tipo){{const out=document.getElementById('admin-profile-result');let id=prompt('ID público do utilizador (ex.: 02, 10001 ou #2):');if(!id)return;id=id.trim();try{{if(tipo==='verified'){{const valor=confirm('OK = atribuir selo verificado; Cancelar = remover selo.');const d=await enviar('/admin/verified/'+encodeURIComponent(id),'POST',{{verified:valor}});out.textContent=d.message;}}else{{const cargo=prompt('Cargo: user, moderator, admin, verificado ou patrocinador','user');if(!cargo)return;const d=await enviar('/admin/profile-role','POST',{{user_id:String(id),role:cargo.toLowerCase()}});out.textContent=d.message;}}}}catch(e){{out.textContent=e.message}}}}
@@ -23599,25 +23636,9 @@ def aeron_mobile_home():
             // LOGOUT
             // =============================================
 
-            async function terminarSessao() {
-
-                if (!confirm(
-                    "Queres terminar a sessão da AERON neste telemóvel?"
-                )) {
-                    return;
-                }
-
-                try {
-
-                    await fetch("/mobile/logout", {
-                        method: "POST",
-                        credentials: "same-origin"
-                    });
-
-                } finally {
-
-                    window.location.replace("/mobile");
-                }
+            function terminarSessao() {
+                // A confirmação e o encerramento passam por uma página AERON própria.
+                window.location.href = "/desktop/logout";
             }
 
 
@@ -23798,17 +23819,23 @@ def aeron_desktop_home():
            para que todas as opções, incluindo Terminar sessão, sejam acessíveis. */
         body.aeron-desktop .menu {
           position:fixed !important;
-          right:max(24px,calc((100vw - 1180px)/2));
+          right:max(24px,calc((100vw - 1180px)/2)) !important;
           top:76px !important;
-          bottom:auto !important;
-          max-height:calc(100vh - 92px) !important;
-          max-height:calc(100dvh - 92px) !important;
-          overflow-y:auto !important;
+          /* Termina antes da barra de navegação inferior, sem ficar por baixo dela. */
+          bottom:105px !important;
+          height:auto !important;
+          max-height:none !important;
+          max-height:calc(100dvh - 181px) !important;
+          box-sizing:border-box !important;
+          overflow-y:scroll !important;
           overflow-x:hidden !important;
           overscroll-behavior:contain;
           -webkit-overflow-scrolling:touch;
           scrollbar-width:thin;
           scrollbar-color:#d6b65b #172033;
+          z-index:10020 !important;
+          padding-bottom:18px !important;
+          scroll-padding-bottom:18px;
         }
         body.aeron-desktop .menu::-webkit-scrollbar { width:8px; }
         body.aeron-desktop .menu::-webkit-scrollbar-track { background:#172033; border-radius:8px; }
@@ -23846,6 +23873,30 @@ def aeron_desktop_home():
 # =====================================================
 # TERMINAR SESSÃO MOBILE
 # =====================================================
+
+
+@app.route("/desktop/logout", methods=["GET", "POST"])
+def aeron_desktop_logout_page():
+    if request.method == "GET":
+        if not session.get("user_id"):
+            return redirect("/desktop")
+        return render_template_string(r"""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Terminar sessão</title><style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#080d18;color:#eef4ff;font:15px Arial;padding:20px}.card{width:min(460px,100%);padding:30px;text-align:center;background:#101d30;border:1px solid #d6ad42;border-radius:20px;box-shadow:0 18px 55px #0008}.logo{width:88px;height:88px;object-fit:contain}.muted{color:#a9bad1;line-height:1.6}.actions{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:22px}button,a{border:0;border-radius:10px;padding:12px 18px;font-weight:800;text-decoration:none;cursor:pointer}.gold{background:#d7b85f;color:#101827}.secondary{background:#263d5b;color:#eef4ff}</style><main class="card"><img class="logo" src="/static/LOGO/AERON.png" alt="AERON"><h1>Terminar sessão?</h1><p class="muted">Queres terminar a tua sessão na AERON neste dispositivo?</p><form method="post" class="actions"><button class="gold" type="submit">↪ Sim, terminar sessão</button><a class="secondary" href="/desktop/home">Cancelar</a></form></main></html>""")
+    # POST: encerra apenas a sessão autenticada atual e invalida o token no servidor.
+    user_id = session.get("user_id")
+    token = session.get("session_token")
+    if token and user_id:
+        try:
+            row = UserSession.query.filter_by(session_token=token, user_id=user_id, active=True).first()
+            if row:
+                row.active = False
+                if hasattr(row, "terminated_at"):
+                    row.terminated_at = datetime.utcnow()
+                db.session.commit()
+        except Exception:
+            db.session.rollback()
+            app.logger.exception("Erro ao terminar sessão desktop AERON.")
+    session.clear()
+    return render_template_string(r"""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sessão terminada · AERON</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#080d18;color:#eef4ff;font:15px Arial;padding:20px}.card{width:min(440px,100%);padding:30px;text-align:center;background:#101d30;border:1px solid #d6ad42;border-radius:20px}.card img{width:88px}.muted{color:#a9bad1;line-height:1.6}a{display:inline-block;margin-top:16px;padding:12px 20px;background:#d7b85f;color:#101827;border-radius:10px;text-decoration:none;font-weight:900}</style><main class="card"><img src="/static/LOGO/AERON.png" alt="AERON"><h1>Sessão terminada</h1><p class="muted">A tua sessão foi encerrada com segurança.</p><a href="/desktop">Voltar ao início de sessão</a></main></html>""")
 
 @app.route("/mobile/logout", methods=["POST"])
 
@@ -25903,8 +25954,11 @@ def aeron_desktop_public_profile(identifier):
     if not target:
         return "Perfil não encontrado.", 404
 
-    if (target.id == 1 or str(getattr(target, "role", "") or "").lower() in ("admin", "administrator")) and viewer.id != target.id and not _aeron_is_admin(viewer):
-        return "Este perfil não está disponível.", 404
+    target_is_admin = bool(target.id == 1 or str(getattr(target, "role", "") or "").lower() in ("admin", "administrator"))
+    if target_is_admin and viewer.id != target.id and not _aeron_is_admin(viewer):
+        admin_profile_public = bool(getattr(target, "mostrar_jpublicamente", True)) and bool(getattr(target, "mostrar_publicamente", True)) and not bool(getattr(target, "perfil_privado", False))
+        if not admin_profile_public:
+            return render_template_string(r"""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Conta de administrador</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#080d18;color:#eef4ff;font:15px Arial;padding:22px}.card{width:min(650px,100%);padding:34px;text-align:center;background:#101d30;border:1px solid #d6ad42;border-radius:22px;box-shadow:0 20px 60px #0008}.logo{width:115px;height:115px;object-fit:contain}.muted{color:#b4c2d5;line-height:1.8}.tag{color:#e7c96d;font-weight:900;letter-spacing:2px;font-size:12px}a{display:inline-block;margin-top:20px;padding:12px 18px;border-radius:10px;background:#d7b85f;color:#101827;text-decoration:none;font-weight:900}</style><main class="card"><img class="logo" src="/static/LOGO/AERON.png" alt="Logótipo AERON"><div class="tag">AERON · PRIVACIDADE</div><h1>Conta de administrador</h1><p class="muted">Essa conta não poderá ser mostrada publicamente, para proteger os dados dos administradores e criadores do AERON.</p><a href="/desktop/home">Voltar à AERON</a></main></html>""")
 
     # O perfil do bot é deliberadamente minimalista: sem ID, conteúdo ou ações.
     if _aeron_is_bot_account(target):
@@ -26046,8 +26100,9 @@ def aeron_desktop_public_profile(identifier):
     if avatar_is_default:
         avatar_raw = "/static/avatars/default.png"
     avatar = escape(avatar_raw if avatar_raw.startswith(("/", "http://", "https://")) else "/avatar/" + os.path.basename(avatar_raw))
-    banner = escape(str(getattr(target, "banner", "") or ""))
-    banner_html = f'<div style="height:170px;background:center/cover url(\'/banner/{banner}\');border-radius:14px"></div>' if banner else ""
+    banner_value = "bannerdefault" if target_is_admin else str(getattr(target, "banner", "") or "bannerdefault")
+    banner = escape(banner_value)
+    banner_html = f'<div style="height:170px;background:center/cover url(\'/banner/{banner}\');border-radius:14px"></div>' 
     extra = UserProfileExtra.query.filter_by(user_id=target.id).first()
     verified = bool(AeronVerifiedBadge.query.filter_by(user_id=target.id).first()) or _aeron_atualizar_selo_verificado(target)
     sponsor_grant = AeronSponsorRole.query.filter_by(user_id=target.id).filter(
@@ -28678,13 +28733,13 @@ def aeron_special_message_group_page():
     if not _aeron_special_group_eligible(user) or not group or not _aeron_group_member(group.id, user.id):
         return "Este grupo é reservado a contas verificadas, administradores e patrocinadores.", 403
     return render_template_string(r"""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Grupo especial</title>
-<style>body{margin:0;background:#080d18;color:#edf4ff;font:15px Arial;padding:18px}.wrap{max-width:900px;margin:auto}.panel{background:#101d30;border:1px solid #3b5270;border-radius:16px;padding:16px}.messages{height:min(65vh,650px);overflow:auto;padding:10px;background:#081322;border-radius:12px}.msg{padding:10px 12px;margin:8px 0;background:#172a43;border-radius:12px;white-space:pre-wrap;overflow-wrap:anywhere}.meta{color:#a8b8cf;font-size:12px;margin-bottom:5px}.form{display:flex;gap:8px;margin-top:12px}.form input{flex:1;min-width:0;background:#081322;color:white;border:1px solid #405776;border-radius:9px;padding:12px}.form button{background:#d7b85f;color:#101827;border:0;border-radius:9px;padding:12px 18px;font-weight:bold;cursor:pointer}.muted{color:#9eafc7}</style>
-<main class="wrap"><p><a href="/desktop/home" style="color:#e7c96d">← Voltar à AERON</a> · <a href="/desktop/home?open_messages=1" style="color:#e7c96d">Mensagens</a></p><section class="panel"><h1>⭐ Verificados · Administradores · Patrocinadores</h1><p class="muted">Grupo permanente. As contas elegíveis são adicionadas automaticamente.</p><div id="messages" class="messages">A carregar mensagens...</div><form id="send" class="form"><input id="body" maxlength="4000" autocomplete="off" placeholder="Escreve uma mensagem..." required><button>Enviar</button></form><p id="status" class="muted"></p></section></main>
+<style>body{margin:0;background:#080d18;color:#edf4ff;font:15px Arial;padding:18px}.wrap{max-width:900px;margin:auto}.panel{background:#101d30;border:1px solid #3b5270;border-radius:16px;padding:16px}.messages{height:min(65vh,650px);overflow:auto;padding:10px;background:#081322;border-radius:12px}.msg{padding:10px 12px;margin:8px 0;background:#172a43;border-radius:12px;white-space:pre-wrap;overflow-wrap:anywhere}.meta{color:#a8b8cf;font-size:12px;margin-bottom:5px}.form{display:flex;gap:8px;margin-top:12px}.form input{flex:1;min-width:0;background:#081322;color:white;border:1px solid #405776;border-radius:9px;padding:12px}.form button{background:#d7b85f;color:#101827;border:0;border-radius:9px;padding:12px 18px;font-weight:bold;cursor:pointer}.tool{display:inline-flex;align-items:center;background:#263d5b;color:#eef4ff;border:1px solid #405776;border-radius:9px;padding:10px 12px;text-decoration:none;cursor:pointer}.muted{color:#9eafc7}</style>
+<main class="wrap"><p><a href="/desktop/home" style="color:#e7c96d">← Voltar à AERON</a> · <a href="/desktop/home?open_messages=1" style="color:#e7c96d">Mensagens</a></p><section class="panel"><h1>⭐ Verificados · Administradores · Patrocinadores</h1><p class="muted">Grupo permanente. As contas elegíveis são adicionadas automaticamente.</p><div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0"><a class="tool" href="/voice-rooms?group_id=" id="group-voice-link">🎙️ Chamada de voz do grupo</a><button class="tool" type="button" id="group-video-call">📹 Videochamada do grupo</button></div><div id="messages" class="messages">A carregar mensagens...</div><form id="send" class="form"><input id="body" maxlength="4000" autocomplete="off" placeholder="Escreve uma mensagem..."><label class="tool" for="group-file">📎 Anexar</label><input id="group-file" type="file" hidden accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip"><button>Enviar</button></form><p id="status" class="muted"></p></section></main>
 <script>
-const GROUP_ID="""+str(group.id)+r""";const box=document.getElementById('messages'),statusBox=document.getElementById('status');
+const GROUP_ID="""+str(group.id)+r""";const box=document.getElementById('messages'),statusBox=document.getElementById('status');document.getElementById('group-voice-link').href='/voice-rooms?group_id='+GROUP_ID;document.getElementById('group-video-call').onclick=()=>location.href='/voice-rooms?group_id='+GROUP_ID+'&video=1';
 async function api(url,opts={}){const r=await fetch(url,{credentials:'same-origin',cache:'no-store',...opts,headers:{'Content-Type':'application/json',...(opts.headers||{})}});const d=await r.json();if(!r.ok)throw Error(d.error||d.msg||'Não foi possível concluir.');return d}
-async function load(){try{const d=await api('/api/aeron/groups/'+GROUP_ID);box.innerHTML='';(d.messages||[]).forEach(m=>{const el=document.createElement('article');el.className='msg';const meta=document.createElement('div');meta.className='meta';meta.textContent=(m.name||m.username||'Utilizador')+' · '+new Date(m.created_at).toLocaleString('pt-PT');const body=document.createElement('div');body.textContent=m.body||'';el.append(meta,body);if(m.image_url){const image=document.createElement('img');image.src=m.image_url;image.alt='Anexo';image.style.cssText='max-width:100%;max-height:300px;border-radius:9px;margin-top:8px';el.appendChild(image)}box.appendChild(el)});if(!box.children.length)box.textContent='Ainda não existem mensagens. Começa a conversa!';box.scrollTop=box.scrollHeight}catch(e){box.textContent=e.message}}
-document.getElementById('send').addEventListener('submit',async e=>{e.preventDefault();const input=document.getElementById('body');const body=input.value.trim();if(!body)return;const button=e.submitter;button.disabled=true;try{await api('/api/aeron/groups/'+GROUP_ID+'/messages',{method:'POST',body:JSON.stringify({body})});input.value='';statusBox.textContent='Mensagem enviada.';await load()}catch(x){statusBox.textContent=x.message}finally{button.disabled=false}});
+async function load(){try{const d=await api('/api/aeron/groups/'+GROUP_ID);box.innerHTML='';(d.messages||[]).forEach(m=>{const el=document.createElement('article');el.className='msg';const meta=document.createElement('div');meta.className='meta';meta.textContent=(m.name||m.username||'Utilizador')+' · '+new Date(m.created_at).toLocaleString('pt-PT');const body=document.createElement('div');body.textContent=m.body||'';el.append(meta,body);if(m.image_url){const url=m.image_url,ext=(url.split('?')[0].split('.').pop()||'').toLowerCase();let media;if(['mp4','webm','mov'].includes(ext)){media=document.createElement('video');media.controls=true}else if(['mp3','wav','ogg','m4a'].includes(ext)){media=document.createElement('audio');media.controls=true}else if(['png','jpg','jpeg','webp','gif'].includes(ext)){media=document.createElement('img');media.alt='Imagem anexada'}else{media=document.createElement('a');media.textContent='📎 Abrir / descarregar anexo';media.href=url;media.target='_blank';media.rel='noopener'}media.src=url;media.style.cssText='display:block;max-width:100%;max-height:320px;border-radius:9px;margin-top:8px';el.appendChild(media)}if(m.can_delete){const del=document.createElement('button');del.className='tool';del.textContent='🗑 Apagar';del.style.marginTop='8px';del.onclick=async()=>{if(!confirm('Apagar esta mensagem?'))return;try{await api('/api/aeron/groups/'+GROUP_ID+'/messages/'+m.id,{method:'DELETE'});await load()}catch(e){statusBox.textContent=e.message}};el.appendChild(del)}box.appendChild(el)});if(!box.children.length)box.textContent='Ainda não existem mensagens. Começa a conversa!';box.scrollTop=box.scrollHeight}catch(e){box.textContent=e.message}}
+document.getElementById('send').addEventListener('submit',async e=>{e.preventDefault();const input=document.getElementById('body'),fileInput=document.getElementById('group-file');let mediaUrl='';const body=input.value.trim();const button=e.submitter;button.disabled=true;try{if(fileInput.files[0]){const fd=new FormData();fd.append('file',fileInput.files[0]);const up=await fetch('/api/aeron/groups/'+GROUP_ID+'/attachments',{method:'POST',credentials:'same-origin',body:fd});const ud=await up.json();if(!up.ok)throw Error(ud.error||ud.msg||'Não foi possível enviar o anexo.');mediaUrl=ud.url}if(!body&&!mediaUrl)throw Error('Escreve uma mensagem ou escolhe um anexo.');await api('/api/aeron/groups/'+GROUP_ID+'/messages',{method:'POST',body:JSON.stringify({body,image_url:mediaUrl})});input.value='';fileInput.value='';statusBox.textContent='Mensagem enviada.';await load()}catch(x){statusBox.textContent=x.message}finally{button.disabled=false}});
 load();setInterval(load,5000);
 </script></html>""")
 
@@ -28864,6 +28919,36 @@ def aeron_api_group_leave(group_id):
         db.session.delete(m);db.session.commit()
     return jsonify(status="ok",joined=False)
 
+
+@app.route("/api/aeron/groups/<int:group_id>/attachments", methods=["POST"])
+def aeron_api_group_attachment(group_id):
+    user = _aeron_auto_user()
+    if not user:
+        return _aeron_auto_json_error("Inicia sessão para continuar.", 401)
+    group = db.session.get(AeronCommunityGroup, group_id)
+    if not group or not _aeron_group_member(group_id, user.id):
+        return _aeron_auto_json_error("Só os membros podem enviar anexos.", 403)
+    uploaded = request.files.get("file")
+    if not uploaded or not uploaded.filename:
+        return _aeron_auto_json_error("Seleciona um ficheiro.")
+    from werkzeug.utils import secure_filename
+    filename = secure_filename(uploaded.filename)
+    ext = os.path.splitext(filename)[1].lower()
+    allowed = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".webm", ".mov", ".mp3", ".wav", ".ogg", ".m4a", ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".txt", ".csv", ".zip"}
+    if ext not in allowed:
+        return _aeron_auto_json_error("Formato de ficheiro não permitido.", 415)
+    uploaded.stream.seek(0, os.SEEK_END)
+    size = uploaded.stream.tell()
+    uploaded.stream.seek(0)
+    if size > 30 * 1024 * 1024:
+        return _aeron_auto_json_error("O ficheiro não pode ultrapassar 30 MB.", 413)
+    folder = os.path.join(app.static_folder or "static", "uploads", "aeron_group_messages")
+    os.makedirs(folder, exist_ok=True)
+    stored = secrets.token_hex(16) + ext
+    uploaded.save(os.path.join(folder, stored))
+    url = "/static/uploads/aeron_group_messages/" + stored
+    return jsonify(status="ok", url=url, name=filename, extension=ext, size=size), 201
+
 @app.route("/api/aeron/groups/<int:group_id>/messages",methods=["POST"])
 def aeron_api_group_message(group_id):
     user=_aeron_auto_user()
@@ -28871,8 +28956,10 @@ def aeron_api_group_message(group_id):
     g=db.session.get(AeronCommunityGroup,group_id)
     if not g:return _aeron_auto_json_error("Grupo não encontrado.",404)
     if not _aeron_group_member(g.id,user.id):return _aeron_auto_json_error("Só os membros podem participar.",403)
-    data=request.get_json(silent=True) or {};body=str(data.get("body") or "").strip()[:5000];image=_aeron_auto_valid_url(data.get("image_url"))
-    if not body and not image:return _aeron_auto_json_error("Escreve uma mensagem ou indica uma imagem.")
+    data=request.get_json(silent=True) or {};body=str(data.get("body") or "").strip()[:5000]
+    raw_media=str(data.get("image_url") or "").strip()
+    image = raw_media if raw_media.startswith("/static/uploads/aeron_group_messages/") and ".." not in raw_media else _aeron_auto_valid_url(raw_media)
+    if not body and not image:return _aeron_auto_json_error("Escreve uma mensagem ou anexa um ficheiro.")
     decisao = _aeron_moderar_conteudo(user, body, "mensagem de grupo") if body else {"allowed": True}
     if not decisao.get("allowed", True):
         return _aeron_auto_json_error(decisao.get("message", "Conteúdo bloqueado pela moderação AERON."), 422)
@@ -29821,7 +29908,7 @@ def aeron_voice_rooms_page():
     user = _aeron_current_user()
     if not user: return redirect("/login")
     return render_template_string(r'''<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Salas de voz</title><style>body{margin:0;background:#080d18;color:#eef4ff;font:15px Arial;padding:20px}.wrap{max-width:850px;margin:auto}.panel,.room{background:#101d30;border:1px solid #2d4361;border-radius:15px;padding:16px;margin:12px 0}.btn{background:#e4c46a;color:#111827;border:0;border-radius:9px;padding:11px 15px;cursor:pointer;font-weight:bold}.field{padding:11px;background:#081322;color:white;border:1px solid #405776;border-radius:9px}.muted{color:#a9bad1}</style><main class="wrap"><a href="/desktop/home" style="color:#e7c96d">← Voltar</a><h1>Salas de voz</h1><section class="panel"><input id="title" class="field" placeholder="Nome da sala"><select id="visibility" class="field"><option value="public">Pública</option><option value="friends" selected>Amigos</option><option value="private">Privada</option><option value="club">Membros de clube</option><option value="group">Membros de grupo</option></select><input id="target-id" class="field" type="number" min="1" placeholder="ID do clube ou grupo (se aplicável)"><button class="btn" id="create">Criar sala</button></section><div id="rooms" class="muted">A carregar salas...</div><section id="inside" class="panel" hidden><h2 id="room-title"></h2><p id="room-state" class="muted">A ligar...</p><p id="participants" class="muted">Participantes: a carregar...</p><video id="local-preview" autoplay playsinline muted style="display:none;width:min(260px,100%);max-height:190px;object-fit:cover;border-radius:12px;background:#020617"></video><div id="audio" style="display:flex;flex-wrap:wrap;gap:10px"></div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn" id="mute" type="button">🎙️ Mutar microfone</button><button class="btn" id="camera" type="button">📷 Ligar câmara</button><button class="btn" id="leave" type="button">☎️ Desligar / Sair</button></div></section></main><script>
-let roomId=null,pc=new Map(),stream=null,cameraStream=null,pollTimer=null,participantTimer=null,micMuted=false,cameraEnabled=false,speakingNow=false,speakerMeter=null,speakerTimer=null,speakingPeers=new Set(),knownPeers=new Set();const $=id=>document.getElementById(id);function playRoomEndTone(){try{const C=window.AudioContext||window.webkitAudioContext;if(!C)return;const c=new C(),o=c.createOscillator(),g=c.createGain();o.frequency.value=425;g.gain.setValueAtTime(.08,c.currentTime);g.gain.exponentialRampToValueAtTime(.0001,c.currentTime+.38);o.connect(g);g.connect(c.destination);o.start();o.stop(c.currentTime+.4);o.onended=()=>c.close()}catch(e){}}async function api(url,opts={}){const r=await fetch(url,{credentials:'same-origin',...opts,headers:{'Content-Type':'application/json',...(opts.headers||{})}});const d=await r.json();if(!r.ok)throw Error(d.error||d.msg||'Erro');return d}async function load(){try{const d=await api('/api/aeron/voice-rooms');$('rooms').innerHTML='';(d.rooms||[]).forEach(x=>{const el=document.createElement('article');el.className='room';const t=document.createElement('b');t.textContent=x.title+' · '+x.participants+' participante(s)';const b=document.createElement('button');b.className='btn';b.textContent='Entrar';b.onclick=()=>join(x.id,x.title);el.append(t,b);if(Number(x.owner_id)===CURRENT_USER_ID){const del=document.createElement('button');del.className='btn';del.style.cssText='margin-left:8px;background:#a83232;color:white';del.textContent='Apagar sala';del.onclick=async()=>{if(!confirm('Queres mesmo apagar esta sala?'))return;try{await api('/api/aeron/voice-rooms/'+encodeURIComponent(x.id),{method:'DELETE'});await load()}catch(e){alert(e.message)}};el.append(del)}$('rooms').append(el)})}catch(e){$('rooms').textContent=e.message}}async function send(to,type,payload){return api('/api/aeron/voice-rooms/'+roomId+'/signals',{method:'POST',body:JSON.stringify({to_user_id:to,type,payload})})}async function peer(id,offer){if(pc.has(id))return pc.get(id);const c=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});pc.set(id,c);stream.getTracks().forEach(t=>c.addTrack(t,stream));if(cameraStream)cameraStream.getVideoTracks().forEach(t=>c.addTrack(t,cameraStream));c.onicecandidate=e=>{if(e.candidate)send(id,'ice',e.candidate.toJSON()).catch(()=>{})};c.ontrack=e=>{if(e.streams&&e.streams[0])monitorRemoteSpeaker(id,e.streams[0]);let v=document.getElementById('remote-'+id);if(!v){v=document.createElement('video');v.id='remote-'+id;v.autoplay=true;v.playsInline=true;v.controls=true;v.style.cssText='width:min(280px,100%);max-height:210px;object-fit:cover;border-radius:12px;background:#020617';$('audio').append(v)}v.srcObject=e.streams[0]};if(offer){const o=await c.createOffer();await c.setLocalDescription(o);await send(id,'offer',o)}return c}async function join(id,title){try{roomId=id;await api('/api/aeron/voice-rooms/'+id+'/join',{method:'POST',body:'{}'});stream=await navigator.mediaDevices.getUserMedia({audio:true,video:false});startLocalSpeakerMeter(stream);$('inside').hidden=false;$('room-title').textContent=title;$('room-state').textContent='Ligado. Microfone ativo.';await syncPeers();participantTimer=setInterval(syncPeers,2000);pollTimer=setInterval(pollSignals,700);load()}catch(e){$('room-state').textContent=e.message}}async function syncPeers(){if(!roomId)return;try{const d=await api('/api/aeron/voice-rooms/'+roomId+'/participants');$('participants').textContent='Presentes: '+d.participants.map(p=>p.username+((Number(p.id)===CURRENT_USER_ID&&speakingNow)||speakingPeers.has(Number(p.id))?' · 🔊 A falar':'')).join(', ');const active=new Set(d.participants.map(p=>Number(p.id)).filter(id=>id!==CURRENT_USER_ID));for(const id of [...pc.keys()]){if(!active.has(Number(id))){pc.get(id).close();pc.delete(id);const v=document.getElementById('remote-'+id);if(v)v.remove();knownPeers.delete(Number(id));playRoomEndTone()}}for(const p of d.participants){if(p.id!==CURRENT_USER_ID&&!pc.has(p.id)&&CURRENT_USER_ID<p.id)await peer(p.id,true);if(p.id!==CURRENT_USER_ID)knownPeers.add(Number(p.id))}}catch(e){$('room-state').textContent=e.message;if(String(e.message).toLowerCase().includes('indisponível')||String(e.message).toLowerCase().includes('não encontrada')){playRoomEndTone();$('room-state').textContent='A sala foi encerrada pelo proprietário.';leaveRoomLocal()}}}async function pollSignals(){if(!roomId)return;try{const d=await api('/api/aeron/voice-rooms/'+roomId+'/signals');for(const s of d.signals){let c=pc.get(s.from_user_id);if(s.type==='offer'){c=await peer(s.from_user_id,false);await c.setRemoteDescription(s.payload);const a=await c.createAnswer();await c.setLocalDescription(a);await send(s.from_user_id,'answer',a)}else if(s.type==='answer'&&c){await c.setRemoteDescription(s.payload)}else if(s.type==='ice'&&c){try{await c.addIceCandidate(s.payload)}catch(e){}}}}catch(e){}}$('create').onclick=async()=>{try{const vis=$('visibility').value;const target=Number($('target-id').value)||null;const d=await api('/api/aeron/voice-rooms',{method:'POST',body:JSON.stringify({title:$('title').value,visibility:vis,club_id:vis==='club'?target:null,group_id:vis==='group'?target:null})});await load();await join(d.room_id,$('title').value)}catch(e){alert(e.message)}};$('mute').onclick=()=>{micMuted=!micMuted;if(stream)stream.getAudioTracks().forEach(t=>t.enabled=!micMuted);$('mute').textContent=micMuted?'🔇 Ativar microfone':'🎙️ Mutar microfone'};$('camera').onclick=async()=>{try{if(!cameraEnabled){cameraStream=await navigator.mediaDevices.getUserMedia({video:true,audio:false});cameraEnabled=true;$('local-preview').srcObject=cameraStream;$('local-preview').style.display='block';for(const [id,c] of pc){for(const track of cameraStream.getVideoTracks())c.addTrack(track,cameraStream);const offer=await c.createOffer();await c.setLocalDescription(offer);await send(id,'offer',offer)}}else{cameraEnabled=false;if(cameraStream){cameraStream.getTracks().forEach(t=>t.stop());cameraStream=null}$('local-preview').srcObject=null;$('local-preview').style.display='none';for(const [id,c] of pc){const sender=c.getSenders().find(x=>x.track&&x.track.kind==='video');if(sender)await sender.replaceTrack(null);const offer=await c.createOffer();await c.setLocalDescription(offer);await send(id,'offer',offer)}}$('camera').textContent=cameraEnabled?'📷 Desligar câmara':'📷 Ligar câmara'}catch(e){alert('Não foi possível aceder à câmara: '+e.message)}};function startLocalSpeakerMeter(s){try{const C=window.AudioContext||window.webkitAudioContext;if(!C)return;const ctx=new C(),an=ctx.createAnalyser();an.fftSize=512;ctx.createMediaStreamSource(s).connect(an);const data=new Uint8Array(an.fftSize);speakerMeter={ctx,an,data};speakerTimer=setInterval(()=>{if(!speakerMeter)return;an.getByteTimeDomainData(data);let sum=0;for(const x of data){const v=(x-128)/128;sum+=v*v}speakingNow=Math.sqrt(sum/data.length)>.045;},180)}catch(e){}}function monitorRemoteSpeaker(id,s){try{const C=window.AudioContext||window.webkitAudioContext;if(!C)return;const ctx=new C(),an=ctx.createAnalyser();an.fftSize=512;ctx.createMediaStreamSource(s).connect(an);const data=new Uint8Array(an.fftSize);const timer=setInterval(()=>{an.getByteTimeDomainData(data);let sum=0;for(const x of data){const v=(x-128)/128;sum+=v*v}const active=Math.sqrt(sum/data.length)>.045;if(active)speakingPeers.add(Number(id));else speakingPeers.delete(Number(id));const v=document.getElementById('remote-'+id);if(v)v.style.outline=active?'3px solid #39d98a':'none';},180);s.getTracks().forEach(t=>t.addEventListener('ended',()=>clearInterval(timer),{once:true}))}catch(e){}}async function leaveRoomLocal(){clearInterval(pollTimer);clearInterval(participantTimer);if(speakerTimer)clearInterval(speakerTimer);if(speakerMeter){speakerMeter.ctx.close().catch(()=>{});speakerMeter=null;}speakingNow=false;speakingPeers.clear();knownPeers.clear();pc.forEach(c=>c.close());pc.clear();if(stream)stream.getTracks().forEach(t=>t.stop());if(cameraStream)cameraStream.getTracks().forEach(t=>t.stop());roomId=null;stream=null;cameraStream=null;cameraEnabled=false;micMuted=false;$('inside').hidden=true;$('audio').innerHTML='';$('local-preview').style.display='none';load()}$('leave').onclick=async()=>{const old=roomId;if(old)await api('/api/aeron/voice-rooms/'+old+'/leave',{method:'POST',body:'{}'}).catch(()=>{});await leaveRoomLocal()};const CURRENT_USER_ID=Number(document.documentElement.dataset.userId||0);load();setInterval(()=>{if(!roomId)load()},8000);</script></html>'''.replace('<html lang="pt">','<html lang="pt" data-user-id="'+str(user.id)+'">'))
+let roomId=null,pc=new Map(),stream=null,cameraStream=null,pollTimer=null,participantTimer=null,micMuted=false,cameraEnabled=false,speakingNow=false,speakerMeter=null,speakerTimer=null,speakingPeers=new Set(),knownPeers=new Set();const $=id=>document.getElementById(id);function playRoomEndTone(){try{const C=window.AudioContext||window.webkitAudioContext;if(!C)return;const c=new C(),o=c.createOscillator(),g=c.createGain();o.frequency.value=425;g.gain.setValueAtTime(.08,c.currentTime);g.gain.exponentialRampToValueAtTime(.0001,c.currentTime+.38);o.connect(g);g.connect(c.destination);o.start();o.stop(c.currentTime+.4);o.onended=()=>c.close()}catch(e){}}async function api(url,opts={}){const r=await fetch(url,{credentials:'same-origin',...opts,headers:{'Content-Type':'application/json',...(opts.headers||{})}});const d=await r.json();if(!r.ok)throw Error(d.error||d.msg||'Erro');return d}async function load(){try{const d=await api('/api/aeron/voice-rooms');$('rooms').innerHTML='';(d.rooms||[]).forEach(x=>{const el=document.createElement('article');el.className='room';const t=document.createElement('b');t.textContent=x.title+' · '+x.participants+' participante(s)';const b=document.createElement('button');b.className='btn';b.textContent='Entrar';b.onclick=()=>join(x.id,x.title);el.append(t,b);if(Number(x.owner_id)===CURRENT_USER_ID){const del=document.createElement('button');del.className='btn';del.style.cssText='margin-left:8px;background:#a83232;color:white';del.textContent='Apagar sala';del.onclick=async()=>{if(!confirm('Queres mesmo apagar esta sala?'))return;try{await api('/api/aeron/voice-rooms/'+encodeURIComponent(x.id),{method:'DELETE'});await load()}catch(e){alert(e.message)}};el.append(del)}$('rooms').append(el)})}catch(e){$('rooms').textContent=e.message}}async function send(to,type,payload){return api('/api/aeron/voice-rooms/'+roomId+'/signals',{method:'POST',body:JSON.stringify({to_user_id:to,type,payload})})}async function peer(id,offer){if(pc.has(id))return pc.get(id);const c=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});pc.set(id,c);stream.getTracks().forEach(t=>c.addTrack(t,stream));if(cameraStream)cameraStream.getVideoTracks().forEach(t=>c.addTrack(t,cameraStream));c.onicecandidate=e=>{if(e.candidate)send(id,'ice',e.candidate.toJSON()).catch(()=>{})};c.ontrack=e=>{if(e.streams&&e.streams[0])monitorRemoteSpeaker(id,e.streams[0]);let v=document.getElementById('remote-'+id);if(!v){v=document.createElement('video');v.id='remote-'+id;v.autoplay=true;v.playsInline=true;v.controls=true;v.style.cssText='width:min(280px,100%);max-height:210px;object-fit:cover;border-radius:12px;background:#020617';$('audio').append(v)}v.srcObject=e.streams[0]};if(offer){const o=await c.createOffer();await c.setLocalDescription(o);await send(id,'offer',o)}return c}async function join(id,title){try{roomId=id;await api('/api/aeron/voice-rooms/'+id+'/join',{method:'POST',body:'{}'});stream=await navigator.mediaDevices.getUserMedia({audio:true,video:false});startLocalSpeakerMeter(stream);$('inside').hidden=false;$('room-title').textContent=title;$('room-state').textContent='Ligado. Microfone ativo.';await syncPeers();participantTimer=setInterval(syncPeers,2000);pollTimer=setInterval(pollSignals,700);load()}catch(e){$('room-state').textContent=e.message}}async function syncPeers(){if(!roomId)return;try{const d=await api('/api/aeron/voice-rooms/'+roomId+'/participants');$('participants').textContent='Presentes: '+d.participants.map(p=>p.username+((Number(p.id)===CURRENT_USER_ID&&speakingNow)||speakingPeers.has(Number(p.id))?' · 🔊 A falar':'')).join(', ');const active=new Set(d.participants.map(p=>Number(p.id)).filter(id=>id!==CURRENT_USER_ID));for(const id of [...pc.keys()]){if(!active.has(Number(id))){pc.get(id).close();pc.delete(id);const v=document.getElementById('remote-'+id);if(v)v.remove();knownPeers.delete(Number(id));playRoomEndTone()}}for(const p of d.participants){if(p.id!==CURRENT_USER_ID&&!pc.has(p.id)&&CURRENT_USER_ID<p.id)await peer(p.id,true);if(p.id!==CURRENT_USER_ID)knownPeers.add(Number(p.id))}}catch(e){$('room-state').textContent=e.message;if(String(e.message).toLowerCase().includes('indisponível')||String(e.message).toLowerCase().includes('não encontrada')){playRoomEndTone();$('room-state').textContent='A sala foi encerrada pelo proprietário.';leaveRoomLocal()}}}async function pollSignals(){if(!roomId)return;try{const d=await api('/api/aeron/voice-rooms/'+roomId+'/signals');for(const s of d.signals){let c=pc.get(s.from_user_id);if(s.type==='offer'){c=await peer(s.from_user_id,false);await c.setRemoteDescription(s.payload);const a=await c.createAnswer();await c.setLocalDescription(a);await send(s.from_user_id,'answer',a)}else if(s.type==='answer'&&c){await c.setRemoteDescription(s.payload)}else if(s.type==='ice'&&c){try{await c.addIceCandidate(s.payload)}catch(e){}}}}catch(e){}}const callParams=new URLSearchParams(location.search);if(callParams.get('group_id')){$('visibility').value='group';$('target-id').value=callParams.get('group_id');$('title').value='AERON · Chamada do grupo';$('title').placeholder='Nome da chamada de grupo';if(callParams.get('video')==='1')$('camera').dataset.autovideo='1'}$('create').onclick=async()=>{try{const vis=$('visibility').value;const target=Number($('target-id').value)||null;const d=await api('/api/aeron/voice-rooms',{method:'POST',body:JSON.stringify({title:$('title').value,visibility:vis,club_id:vis==='club'?target:null,group_id:vis==='group'?target:null})});await load();await join(d.room_id,$('title').value);if($('camera').dataset.autovideo==='1')$('camera').click()}catch(e){alert(e.message)}};$('mute').onclick=()=>{micMuted=!micMuted;if(stream)stream.getAudioTracks().forEach(t=>t.enabled=!micMuted);$('mute').textContent=micMuted?'🔇 Ativar microfone':'🎙️ Mutar microfone'};$('camera').onclick=async()=>{try{if(!cameraEnabled){cameraStream=await navigator.mediaDevices.getUserMedia({video:true,audio:false});cameraEnabled=true;$('local-preview').srcObject=cameraStream;$('local-preview').style.display='block';for(const [id,c] of pc){for(const track of cameraStream.getVideoTracks())c.addTrack(track,cameraStream);const offer=await c.createOffer();await c.setLocalDescription(offer);await send(id,'offer',offer)}}else{cameraEnabled=false;if(cameraStream){cameraStream.getTracks().forEach(t=>t.stop());cameraStream=null}$('local-preview').srcObject=null;$('local-preview').style.display='none';for(const [id,c] of pc){const sender=c.getSenders().find(x=>x.track&&x.track.kind==='video');if(sender)await sender.replaceTrack(null);const offer=await c.createOffer();await c.setLocalDescription(offer);await send(id,'offer',offer)}}$('camera').textContent=cameraEnabled?'📷 Desligar câmara':'📷 Ligar câmara'}catch(e){alert('Não foi possível aceder à câmara: '+e.message)}};function startLocalSpeakerMeter(s){try{const C=window.AudioContext||window.webkitAudioContext;if(!C)return;const ctx=new C(),an=ctx.createAnalyser();an.fftSize=512;ctx.createMediaStreamSource(s).connect(an);const data=new Uint8Array(an.fftSize);speakerMeter={ctx,an,data};speakerTimer=setInterval(()=>{if(!speakerMeter)return;an.getByteTimeDomainData(data);let sum=0;for(const x of data){const v=(x-128)/128;sum+=v*v}speakingNow=Math.sqrt(sum/data.length)>.045;},180)}catch(e){}}function monitorRemoteSpeaker(id,s){try{const C=window.AudioContext||window.webkitAudioContext;if(!C)return;const ctx=new C(),an=ctx.createAnalyser();an.fftSize=512;ctx.createMediaStreamSource(s).connect(an);const data=new Uint8Array(an.fftSize);const timer=setInterval(()=>{an.getByteTimeDomainData(data);let sum=0;for(const x of data){const v=(x-128)/128;sum+=v*v}const active=Math.sqrt(sum/data.length)>.045;if(active)speakingPeers.add(Number(id));else speakingPeers.delete(Number(id));const v=document.getElementById('remote-'+id);if(v)v.style.outline=active?'3px solid #39d98a':'none';},180);s.getTracks().forEach(t=>t.addEventListener('ended',()=>clearInterval(timer),{once:true}))}catch(e){}}async function leaveRoomLocal(){clearInterval(pollTimer);clearInterval(participantTimer);if(speakerTimer)clearInterval(speakerTimer);if(speakerMeter){speakerMeter.ctx.close().catch(()=>{});speakerMeter=null;}speakingNow=false;speakingPeers.clear();knownPeers.clear();pc.forEach(c=>c.close());pc.clear();if(stream)stream.getTracks().forEach(t=>t.stop());if(cameraStream)cameraStream.getTracks().forEach(t=>t.stop());roomId=null;stream=null;cameraStream=null;cameraEnabled=false;micMuted=false;$('inside').hidden=true;$('audio').innerHTML='';$('local-preview').style.display='none';load()}$('leave').onclick=async()=>{const old=roomId;if(old)await api('/api/aeron/voice-rooms/'+old+'/leave',{method:'POST',body:'{}'}).catch(()=>{});await leaveRoomLocal()};const CURRENT_USER_ID=Number(document.documentElement.dataset.userId||0);load();setInterval(()=>{if(!roomId)load()},8000);</script></html>'''.replace('<html lang="pt">','<html lang="pt" data-user-id="'+str(user.id)+'">'))
 
 # Chamadas privadas de voz/vídeo entre duas contas AERON (WebRTC peer-to-peer).
 @app.route("/api/aeron/private-calls", methods=["POST"])
