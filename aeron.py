@@ -628,50 +628,87 @@ def _aeron_next_public_number(excluded_ids=()):
     return max(usados, default=0) + 1
 
 
+def _aeron_public_category(user, requested=None):
+    if not user:
+        return "user"
+    if user.id == 1:
+        return "admin"
+    if str(getattr(user, "role", "") or "").strip().lower() == "bot" or user.id == 2:
+        return "bot"
+    role = str(requested or getattr(user, "role", "user") or "user").strip().lower()
+    if role in ("admin", "administrator", "administrador"):
+        return "admin"
+    extra_model = globals().get("UserProfileExtra")
+    extra = extra_model.query.filter_by(user_id=user.id).first() if extra_model else None
+    public_role = str(getattr(extra, "public_role", "") or "").strip().lower() if extra else ""
+    if role in ("patrocinador", "sponsor") or public_role in ("patrocinador", "sponsor"):
+        return "sponsor"
+    badge_model = globals().get("AeronVerifiedBadge")
+    verified = bool(badge_model.query.filter_by(user_id=user.id).first()) if badge_model else False
+    if role in ("verificado", "verified") or public_role in ("verificado", "verified") or verified:
+        return "verified"
+    return "user"
+
+
 def _aeron_assign_public_id(user, category=None):
-    """Atribui um ID público sem alterar User.id nem relações internas."""
+    """Atribui um identificador público sem alterar a chave interna User.id."""
     if not user:
         return None
-    categoria = str(category or getattr(user, "role", "user") or "user").strip().lower()
-    if user.id == 1:
-        value = "1"
-    elif categoria == "bot" or user.id == 2:
+    categoria = _aeron_public_category(user, category)
+    atual = str(getattr(user, "public_id", "") or "")
+    if categoria == "admin":
+        if user.id == 1:
+            value = "1"
+        elif atual.isdigit() and int(atual) >= 3 and atual == str(int(atual)):
+            value = atual
+        else:
+            usados = [
+                int(str(c.public_id)) for c in User.query.all()
+                if c.id != user.id
+                and _aeron_public_category(c) == "admin"
+                and str(getattr(c, "public_id", "") or "").isdigit()
+                and int(str(c.public_id)) >= 3
+            ]
+            value = str(max(usados, default=2) + 1)
+    elif categoria == "bot":
         value = "2"
-    elif categoria in ("admin", "administrator", "administrador"):
-        admins = []
-        for conta in User.query.filter(User.role.in_(("admin", "administrator"))).all():
-            if conta.id in (1, 2) or conta.id == user.id:
-                continue
-            atual = str(getattr(conta, "public_id", "") or "")
-            if atual.isdigit() and int(atual) >= 3:
-                admins.append(int(atual))
-        value = str(max(admins, default=2) + 1)
-    elif categoria in ("verificado", "verified"):
-        verified = []
-        for conta in User.query.all():
-            atual = str(getattr(conta, "public_id", "") or "")
-            if atual.isdigit() and int(atual) >= 10001:
-                verified.append(int(atual))
-        value = str(max(verified, default=10000) + 1)
-    elif categoria in ("patrocinador", "sponsor"):
-        sponsors = []
-        for conta in User.query.all():
-            atual = str(getattr(conta, "public_id", "") or "")
-            match = re.fullmatch(r"Patrocinador #([0-9]+)", atual, re.I)
-            if match:
-                sponsors.append(int(match.group(1)))
-        value = f"Patrocinador #{max(sponsors, default=0) + 1}"
+    elif categoria == "verified":
+        if atual.isdigit() and int(atual) >= 10001:
+            value = atual
+        else:
+            usados = [
+                int(str(c.public_id)) for c in User.query.all()
+                if c.id != user.id
+                and _aeron_public_category(c) == "verified"
+                and str(getattr(c, "public_id", "") or "").isdigit()
+                and int(str(c.public_id)) >= 10001
+            ]
+            value = str(max(usados, default=10000) + 1)
+    elif categoria == "sponsor":
+        match_atual = re.fullmatch(r"Patrocinador #([0-9]+)", atual, re.I)
+        if match_atual:
+            value = f"Patrocinador #{int(match_atual.group(1))}"
+        else:
+            usados = []
+            for c in User.query.all():
+                if c.id == user.id or _aeron_public_category(c) != "sponsor":
+                    continue
+                match = re.fullmatch(r"Patrocinador #([0-9]+)", str(getattr(c, "public_id", "") or ""), re.I)
+                if match:
+                    usados.append(int(match.group(1)))
+            value = f"Patrocinador #{max(usados, default=0) + 1}"
     else:
-        normal_ids = []
-        for conta in User.query.all():
-            if conta.id in (1, 2) or conta.id == user.id:
-                continue
-            if str(getattr(conta, "role", "") or "").lower() in ("admin", "administrator", "bot"):
-                continue
-            atual = str(getattr(conta, "public_id", "") or "")
-            if atual.isdigit() and 1 <= int(atual) < 10000:
-                normal_ids.append(int(atual))
-        value = f"{max(normal_ids, default=0) + 1:02d}"
+        if atual.isdigit() and 1 <= int(atual) < 10000 and atual == f"{int(atual):02d}":
+            value = atual
+        else:
+            usados = []
+            for c in User.query.all():
+                if c.id == user.id or _aeron_public_category(c) != "user":
+                    continue
+                valor = str(getattr(c, "public_id", "") or "")
+                if valor.isdigit() and 1 <= int(valor) < 10000:
+                    usados.append(int(valor))
+            value = f"{max(usados, default=0) + 1:02d}"
     user.public_id = value
     return value
 
@@ -679,9 +716,6 @@ def _aeron_assign_public_id(user, category=None):
 def _aeron_public_id(user):
     if not user:
         return None
-    value = getattr(user, "public_id", None)
-    if value:
-        return str(value)
     return _aeron_assign_public_id(user)
 
 
@@ -2035,20 +2069,6 @@ with app.app_context():
     except Exception:
         app.logger.exception("Falha ao inicializar IDs públicos AERON.")
 
-    # O ID 9 deixou de ter privilégios administrativos reservados.
-    # Se ainda estiver marcado como administrador, regressa a utilizador normal.
-    try:
-        conta_id9 = db.session.get(User, 9)
-        if conta_id9 is not None and str(getattr(conta_id9, "role", "")).lower() in ("admin", "administrator"):
-            conta_id9.role = "user"
-            extra_id9 = UserProfileExtra.query.filter_by(user_id=9).first() if "UserProfileExtra" in globals() else None
-            if extra_id9 and str(getattr(extra_id9, "public_role", "")).lower() in ("admin", "administrador"):
-                extra_id9.public_role = None
-            db.session.commit()
-            app.logger.warning("AERON: privilégios administrativos removidos da conta ID 9.")
-    except Exception:
-        db.session.rollback()
-        app.logger.exception("Não foi possível remover os privilégios administrativos da conta ID 9.")
 
 # Migração compatível: acrescenta apenas a coluna de data da avaliação,
 # preservando todos os tickets e avaliações já existentes.
@@ -2414,12 +2434,17 @@ def admin_ticket_required(func):
 
 def friend_zone_user_json(user):
     return {
+        # id é interno e serve apenas para as operações autenticadas do cliente.
         "id": user.id,
         "public_id": _aeron_public_id(user),
         "username": getattr(user, "username", None),
         "nome": getattr(user, "nome", None),
         "apelido": getattr(user, "apelido", None),
-        "avatar": getattr(user, "avatar", None)
+        "avatar": getattr(user, "avatar", None),
+        "role": getattr(user, "role", "user"),
+        "is_private": bool(getattr(user, "perfil_privado", False)) or not bool(
+            user.mostrar_jpublicamente if user.mostrar_jpublicamente is not None else True
+        )
     }
 
 
@@ -4136,6 +4161,9 @@ def like(post_id):
     post = db.session.get(Post, post_id)
     if not post:
         return jsonify(error="Publicação não encontrada."), 404
+    autor_post = db.session.get(User, post.autor_id)
+    if _aeron_is_bot_account(autor_post):
+        return jsonify(error="A conta AERON BOT não permite interações."), 403
     if existe_bloqueio(user.id, post.autor_id):
         return jsonify(error="Não podes interagir com esta publicação."), 403
     real_id = post.original_post_id or post.id
@@ -4169,6 +4197,9 @@ def aeron_post_reaction(post_id):
     post = db.session.get(Post, post_id)
     if not post:
         return jsonify(error="Publicação não encontrada."), 404
+    autor_post = db.session.get(User, post.autor_id)
+    if _aeron_is_bot_account(autor_post):
+        return jsonify(error="A conta AERON BOT não permite interações."), 403
     if existe_bloqueio(user.id, post.autor_id):
         return jsonify(error="Não podes interagir com esta publicação."), 403
     data = request.get_json(silent=True) or {}
@@ -4206,6 +4237,9 @@ def aeron_post_reaction_remove(post_id):
     post = db.session.get(Post, post_id)
     if not post:
         return jsonify(error="Publicação não encontrada."), 404
+    autor_post = db.session.get(User, post.autor_id)
+    if _aeron_is_bot_account(autor_post):
+        return jsonify(error="A conta AERON BOT não permite interações."), 403
     real_id = post.original_post_id or post.id
     PostReaction.query.filter_by(post_id=real_id, user_id=user.id).delete(synchronize_session=False)
     db.session.commit()
@@ -4263,6 +4297,8 @@ def share_post(post_id):
 
     if not destinatario:
         return jsonify(error="Destinatário não encontrado"), 404
+    if _aeron_is_bot_account(user) or _aeron_is_bot_account(destinatario):
+        return jsonify(error="A conta AERON BOT não permite partilhas nem interações."), 403
 
     if from_user == to_user:
         return jsonify(
@@ -4431,6 +4467,11 @@ def like_comment(comment_id):
     if not comment:
         return jsonify(error="Comentário não encontrado"), 404
 
+    autor_comentario = db.session.get(User, comment.autor_id)
+    post_comentario = db.session.get(Post, comment.post_id)
+    autor_publicacao = db.session.get(User, post_comentario.autor_id) if post_comentario else None
+    if _aeron_is_bot_account(autor_comentario) or _aeron_is_bot_account(autor_publicacao):
+        return jsonify(error="A conta AERON BOT não permite interações."), 403
     if existe_bloqueio(user_id, comment.autor_id):
         return jsonify(error="Não podes curtir este comentário"), 403
 
@@ -4598,6 +4639,8 @@ def report_user(user_id):
     reported = db.session.get(User, user_id)
     if not reported or getattr(reported, "apagado", False):
         return jsonify(error="Utilizador não encontrado."), 404
+    if _aeron_is_bot_account(reported):
+        return jsonify(error="A conta AERON BOT não recebe denúncias nem interações de utilizadores."), 403
     if reporter.id == reported.id:
         return jsonify(error="Não podes denunciar a tua própria conta."), 400
 
@@ -4674,6 +4717,8 @@ def follow_user(user_id):
 
     if _aeron_is_bot_account(followed) or _aeron_is_bot_account(follower):
         return jsonify(error="A conta AERON BOT não permite interações."), 403
+    if _aeron_is_admin(followed) and not _aeron_is_admin(follower):
+        return jsonify(error="As contas de administração não estão disponíveis para utilizadores normais."), 403
 
     if (
         not follower.ativo
@@ -4704,6 +4749,22 @@ def follow_user(user_id):
     # ==========================================
     if existe_bloqueio(follower_id, followed_id):
         return jsonify(error="Não podes seguir este utilizador"), 403
+
+    # Se já segue a conta, o clique tem sempre de permitir deixar de seguir,
+    # inclusive quando o perfil passou a privado depois do seguimento.
+    existente_previo = Follow.query.filter_by(
+        follower_id=follower_id, followed_id=followed_id
+    ).first()
+    if existente_previo:
+        try:
+            db.session.delete(existente_previo)
+            db.session.commit()
+            return jsonify({"following": False, "pending": False,
+                            "moedas": follower.moedas or 0}), 200
+        except Exception:
+            db.session.rollback()
+            app.logger.exception("Erro ao deixar de seguir utilizador")
+            return jsonify(error="Não foi possível deixar de seguir este utilizador."), 500
 
     # Contas privadas recebem pedido de seguimento, não um Follow direto.
     mostrar_publicamente = getattr(followed, "mostrar_jpublicamente", None)
@@ -4760,7 +4821,7 @@ def follow_user(user_id):
     if _aeron_is_verified_or_sponsor(followed):
         total_amigos = Follow.query.filter_by(followed_id=followed_id).count()
         if total_amigos >= 100:
-            return jsonify(error="Esta conta atingiu o limite de 100 amigos."), 403
+            return jsonify(error="Esta conta atingiu o limite de 100 amigos.", limit=100), 403
 
     # ==========================================
     # COMEÇAR A SEGUIR + NOTIFICAR
@@ -4818,8 +4879,11 @@ def block_user(user_id):
         return jsonify(error="Inicia sessão para bloquear utilizadores."), 401
     if int(autenticado.id) != blocker_id:
         return jsonify(error="Não podes bloquear em nome de outro utilizador."), 403
-    if not db.session.get(User, target_id):
+    target_user = db.session.get(User, target_id)
+    if not target_user:
         return jsonify(error="Utilizador não encontrado."), 404
+    if _aeron_is_bot_account(target_user):
+        return jsonify(error="A conta AERON BOT não permite interações."), 403
 
     # Não pode bloquear a si próprio.
     if blocker_id == target_id:
@@ -4956,6 +5020,9 @@ def listar_comentarios(post_id):
         post = db.session.get(Post, post_id)
         if not post:
             return jsonify(error="Publicação não encontrada."), 404
+        autor_post = db.session.get(User, post.autor_id)
+        if _aeron_is_bot_account(autor_post):
+            return jsonify(error="A conta AERON BOT não permite interações."), 403
         if existe_bloqueio(user.id, post.autor_id):
             return jsonify(error="Não podes comentar esta publicação."), 403
         dados = request.get_json(silent=True) or {}
@@ -5136,13 +5203,28 @@ def marcar_notificacao_lida(notif_id):
 def perfil_completo(user_id):
 
     viewer_id = request.args.get("viewer_id", type=int)
+    viewer = mobile_user_atual() if "mobile_user_atual" in globals() else None
+    if not viewer:
+        return jsonify(error="Inicia sessão para consultar perfis."), 401
+    if viewer_id != viewer.id:
+        return jsonify(error="Não podes consultar um perfil em nome de outra conta."), 403
 
     user = User.query.get(user_id)
 
     if not user or user.apagado:
-        return jsonify(
-            error="Utilizador não encontrado"
-        ), 404
+        return jsonify(error="Utilizador não encontrado"), 404
+
+    if user.id in (1, 2) and viewer.id != user.id and not _aeron_is_admin(viewer):
+        return jsonify(error="Este perfil não está disponível."), 404
+    if str(getattr(user, "role", "") or "").lower() in ("admin", "administrator") and viewer.id != user.id and not _aeron_is_admin(viewer):
+        return jsonify(error="Este perfil não está disponível."), 404
+
+    # O bot só pode ser consultado como página institucional, sem ID, posts,
+    # garagem, lista de desejos ou qualquer ação social.
+    if _aeron_is_bot_account(user):
+        return jsonify(status="ok", bot=True, nome="AERON BOT", username="aeron.bot",
+                       avatar=user.avatar, bio="Conta oficial AERON",
+                       verified=False, garage=[], wishlist=[]), 200
 
     # ================= VERIFICAR BLOQUEIO =================
 
@@ -5232,6 +5314,7 @@ def perfil_completo(user_id):
 
     return jsonify({
         "id": user.id,
+        "public_id": _aeron_public_id(user),
         "nome": user.nome,
         "username": user.username,
         "avatar": user.avatar,
@@ -5268,15 +5351,18 @@ def perfil_completo(user_id):
 def posts_perfil(user_id):
 
     viewer_id = request.args.get("viewer_id", type=int)
+    viewer = mobile_user_atual() if "mobile_user_atual" in globals() else None
+    if not viewer or viewer_id != viewer.id:
+        return jsonify(error="Sessão inválida."), 401
 
     # ================= VERIFICAR UTILIZADOR =================
 
     user = User.query.get(user_id)
 
-    if not user or user.apagado:
-        return jsonify(
-            error="Utilizador não encontrado"
-        ), 404
+    if not user or user.apagado or _aeron_is_bot_account(user):
+        return jsonify(error="Publicações indisponíveis."), 404
+    if (user.id == 1 or str(getattr(user, "role", "") or "").lower() in ("admin", "administrator")) and not _aeron_is_admin(viewer) and viewer.id != user.id:
+        return jsonify(error="Este perfil não está disponível."), 404
 
     # ================= VERIFICAR BLOQUEIO =================
 
@@ -8611,7 +8697,9 @@ def aeron_admin_toggle_verified(user_id):
         db.session.delete(badge)
         extra = UserProfileExtra.query.filter_by(user_id=user_id).first()
         role = str(getattr(extra, "public_role", "") or "").lower() if extra else ""
-        _aeron_assign_public_id(target, "patrocinador" if role == "patrocinador" else "user")
+        if extra and role in ("verificado", "verified"):
+            extra.public_role = None
+        _aeron_assign_public_id(target, "patrocinador" if role in ("patrocinador", "sponsor") else "user")
     db.session.commit()
     return jsonify(status="ok", verified=verified, message=("Selo de verificado atribuído." if verified else "Selo de verificado removido."))
 
@@ -10702,6 +10790,10 @@ def follow_request():
 
     if not sender or not receiver:
         return jsonify(error="Utilizador não encontrado"), 404
+    if _aeron_is_bot_account(sender) or _aeron_is_bot_account(receiver):
+        return jsonify(error="A conta AERON BOT não permite pedidos de seguimento nem interações."), 403
+    if _aeron_is_admin(receiver) and not _aeron_is_admin(sender):
+        return jsonify(error="As contas de administração não estão disponíveis para utilizadores normais."), 403
 
     # Não permitir pedidos entre utilizadores bloqueados.
     if existe_bloqueio(from_user, to_user):
@@ -13197,7 +13289,9 @@ def listar_conversas(user_id):
             "apelido": getattr(outro, "apelido", None),
             "avatar": mobile_url_avatar(avatar_escolhido),
             "banner": mobile_url_banner(getattr(outro, "banner", None)),
-            "google_picture": outro.google_picture
+            "google_picture": outro.google_picture,
+            "public_id": _aeron_public_id(outro),
+            "role": getattr(outro, "role", "user") or "user"
         }
 
         conversas[outro_id] = {
@@ -13797,24 +13891,31 @@ def friend_zone_pesquisar():
 
     # Pesquisa pelo ID público exato ou pelo username.
     if termo.isdigit():
-        query = query.filter(
-            db.or_(
-                User.public_id == termo,
-                User.username.ilike(f"%{termo}%")
-            )
-        )
+        # Uma pesquisa numérica procura o ID público exato (01, 02, 10001...).
+        # As contas internas 1/2 e administradores já estão excluídos acima.
+        ids_publicos = {termo}
+        if 1 <= int(termo) < 10000:
+            ids_publicos.add(f"{int(termo):02d}")
+        query = query.filter(User.public_id.in_(ids_publicos))
     else:
-        query = query.filter(
-            User.username.ilike(f"%{termo}%")
-        )
+        query = query.filter(db.or_(User.public_id.ilike(termo), User.username.ilike(f"%{termo}%")))
 
-    utilizadores = query.order_by(User.username.asc()).limit(50).all()
+    utilizadores = query.order_by(User.username.asc()).limit(100).all()
 
-    resultados = [
-        friend_zone_user_json(user)
-        for user in utilizadores
-        if int(user.id) not in bloqueados
-    ]
+    resultados = []
+    for user in utilizadores:
+        if int(user.id) in bloqueados:
+            continue
+        pessoa = friend_zone_user_json(user)
+        pessoa["seguindo_este_user"] = Follow.query.filter_by(
+            follower_id=requester_id, followed_id=user.id
+        ).first() is not None
+        pedido = FollowRequest.query.filter_by(
+            sender_id=requester_id, receiver_id=user.id, status="pending"
+        ).first()
+        pessoa["pending_request"] = bool(pedido)
+        pessoa["pedido_enviado"] = bool(pedido)
+        resultados.append(pessoa)
 
     return jsonify(users=resultados), 200
 
@@ -14187,6 +14288,10 @@ def reagir_a_mensagem(message_id):
         return jsonify(
             error="Não podes reagir a uma mensagem desta conversa."
         ), 403
+    remetente_msg = db.session.get(User, mensagem.from_user_id)
+    destinatario_msg = db.session.get(User, mensagem.to_user_id)
+    if _aeron_is_bot_account(remetente_msg) or _aeron_is_bot_account(destinatario_msg):
+        return jsonify(error="A conta AERON BOT não permite reações nem interações."), 403
 
     if MessageDeletedForEveryone.query.filter_by(
         message_id=message_id
@@ -14254,6 +14359,7 @@ def listar_seguidores(user_id):
                 Follow.followed_id == user_id
             )
             .order_by(User.id.asc())
+            .limit(100 if _aeron_is_verified_or_sponsor(utilizador) else 500)
             .all()
         )
 
@@ -14303,6 +14409,7 @@ def listar_seguindo(user_id):
                 Follow.follower_id == user_id
             )
             .order_by(User.id.asc())
+            .limit(100 if _aeron_is_verified_or_sponsor(utilizador) else 500)
             .all()
         )
 
@@ -17050,6 +17157,7 @@ def mobile_me():
     return jsonify({
         "status": "ok",
         "id": user.id,
+        "public_id": _aeron_public_id(user),
         "username": user.username,
         "nome": getattr(user, "nome", "") or "",
         "apelido": getattr(user, "nome", "") or "",
@@ -17093,6 +17201,7 @@ def qr_login_preview(token):
         request_id=pedido.id,
         account={
             "id": user.id,
+            "public_id": _aeron_public_id(user),
             "username": user.username,
             "nome": getattr(user, "nome", "") or user.username,
             "avatar": mobile_url_avatar(user.avatar)
@@ -20785,7 +20894,7 @@ def aeron_mobile_home():
                         nome;
 
                     document.getElementById("profile-identifier").textContent =
-                        username;
+                        "ID " + (utilizador.public_id || username);
 
                     document.getElementById("profile-coins").textContent =
                         "🪙 " + moedas;
@@ -21714,7 +21823,7 @@ def aeron_mobile_home():
                                 perfilBtn.className = "like-button";
                                 perfilBtn.style.cssText = "margin-left:auto;background:#263d5b;color:white";
                                 perfilBtn.textContent = "Ver perfil";
-                                perfilBtn.onclick = () => { window.location.href = "https://aeron-9vtn.onrender.com/desktop/profile/" + encodeURIComponent(n.from); };
+                                perfilBtn.onclick = () => { window.location.href = "/desktop/profile/" + encodeURIComponent(n.from); };
                                 acoesNotificacao.appendChild(perfilBtn);
                             }
                         }
@@ -22058,9 +22167,12 @@ def aeron_mobile_home():
                         if (Number(c.unread_count)>0) { const unread=document.createElement("span"); unread.className="aeron-inbox-count"; unread.textContent=String(c.unread_count); meta.appendChild(unread); }
                         main.append(name,last,meta);
                         card.append(avatarLink,main);
-                        const dots = document.createElement("button"); dots.type="button"; dots.className="aeron-inbox-dots"; dots.textContent="⋮"; dots.title="Opções da conversa";
-                        dots.onclick = ev => { ev.stopPropagation(); menuConversaPessoa(pessoa); };
-                        card.appendChild(dots);
+                        const isBotPessoa = String(pessoa.role || "").toLowerCase() === "bot" || Number(pessoa.id) === 2;
+                        if (!isBotPessoa) {
+                            const dots = document.createElement("button"); dots.type="button"; dots.className="aeron-inbox-dots"; dots.textContent="⋮"; dots.title="Opções da conversa";
+                            dots.onclick = ev => { ev.stopPropagation(); menuConversaPessoa(pessoa); };
+                            card.appendChild(dots);
+                        }
                         if (tipo === "requests") {
                             const aceitar = document.createElement("button");
                             aceitar.className = "publish-button"; aceitar.style.marginTop = "10px"; aceitar.textContent = "Aceitar pedido";
@@ -22077,6 +22189,33 @@ def aeron_mobile_home():
                         }
                         lista.appendChild(card);
                     });
+                    if (tipo === "accepted") {
+                        try {
+                            const gr = await fetch("/api/aeron/special-group", {credentials:"same-origin", cache:"no-store"});
+                            const gd = await gr.json();
+                            if (gr.ok && gd.member && gd.id) {
+                                const pinned = document.createElement("div");
+                                pinned.className = "aeron-inbox-card";
+                                pinned.style.cssText = "border:1px solid #d6ad42;background:linear-gradient(135deg,#182943,#101d30);cursor:pointer;margin-bottom:12px";
+                                const icon = document.createElement("div");
+                                icon.textContent = "⭐";
+                                icon.style.cssText = "width:48px;height:48px;display:grid;place-items:center;border-radius:50%;background:#60430b;font-size:23px";
+                                const content = document.createElement("div");
+                                content.className = "aeron-inbox-main";
+                                const title = document.createElement("strong");
+                                title.textContent = "Verificados · Administradores · Patrocinadores";
+                                const subtitle = document.createElement("div");
+                                subtitle.className = "aeron-inbox-last";
+                                subtitle.textContent = "Grupo permanente AERON";
+                                content.append(title, subtitle);
+                                pinned.append(icon, content);
+                                pinned.onclick = () => { window.location.href = "/messages/verified-sponsors"; };
+                                lista.prepend(pinned);
+                            }
+                        } catch (groupError) {
+                            console.debug("Grupo especial AERON indisponível", groupError);
+                        }
+                    }
                     if (!lista.children.length) lista.innerHTML = tipo === "requests" ? '<div class="empty">Não tens pedidos de mensagem pendentes.</div>' : '<div class="empty">Ainda não tens conversas aceites.</div>';
                 } catch (e) { lista.textContent = e.message || "Erro de ligação."; }
             }
@@ -22099,10 +22238,18 @@ def aeron_mobile_home():
                 document.getElementById("message-chat").style.display = "block";
                 const chatForm=document.getElementById("chat-form");
                 const chatHeader=document.querySelector("#message-chat > div:first-child > div:last-child");
-                if(chatHeader && !document.getElementById("aeron-private-call-buttons")){
-                    const callBar=document.createElement("div");callBar.id="aeron-private-call-buttons";callBar.style.cssText="display:flex;gap:6px;align-items:center;flex-wrap:wrap";
-                    [["📞","voice","Chamada de voz"],["📹","video","Videochamada"]].forEach(([label,mode,title])=>{const btn=document.createElement("button");btn.type="button";btn.className="publish-button";btn.title=title;btn.setAttribute("aria-label",title);btn.style.cssText="background:#263b57;color:#f5d77e;padding:9px 11px;min-width:40px";btn.textContent=label;btn.onclick=async()=>{try{const r=await fetch("/api/aeron/private-calls",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({to_user_id:conversaAtual.id,mode})});const d=await r.json();if(!r.ok)throw Error(d.error||"Não foi possível iniciar a chamada.");window.open(d.url,"_blank","noopener");}catch(e){alert(e.message)}};callBar.appendChild(btn)});
-                    chatHeader.insertBefore(callBar,chatHeader.firstChild);
+                const isBotConversation = String(pessoa.role || "").toLowerCase() === "bot" || Number(pessoa.id) === 2;
+                let callBar = document.getElementById("aeron-private-call-buttons");
+                if (isBotConversation) {
+                    if (callBar) callBar.remove();
+                    if (chatForm) chatForm.style.display = "none";
+                } else {
+                    if (chatForm) chatForm.style.display = "";
+                    if (chatHeader && !callBar) {
+                        callBar=document.createElement("div");callBar.id="aeron-private-call-buttons";callBar.style.cssText="display:flex;gap:6px;align-items:center;flex-wrap:wrap";
+                        [["📞","voice","Chamada de voz"],["📹","video","Videochamada"]].forEach(([label,mode,title])=>{const btn=document.createElement("button");btn.type="button";btn.className="publish-button";btn.title=title;btn.setAttribute("aria-label",title);btn.style.cssText="background:#263b57;color:#f5d77e;padding:9px 11px;min-width:40px";btn.textContent=label;btn.onclick=async()=>{try{const r=await fetch("/api/aeron/private-calls",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({to_user_id:conversaAtual.id,mode})});const d=await r.json();if(!r.ok)throw Error(d.error||"Não foi possível iniciar a chamada.");window.open(d.url,"_blank","noopener");}catch(e){alert(e.message)}};callBar.appendChild(btn)});
+                        chatHeader.insertBefore(callBar,chatHeader.firstChild);
+                    }
                 }
                 document.getElementById("chat-title").textContent = pessoa.nome || pessoa.username || "Conversa";
                 document.getElementById("chat-username").textContent = "@" + (pessoa.username || "");
@@ -22168,7 +22315,8 @@ def aeron_mobile_home():
                             const actions=document.createElement("div");actions.className="aeron-message-actions";
                             if(m.texto){const copy=document.createElement("button");copy.type="button";copy.className="aeron-message-action";copy.textContent="📋";copy.title="Copiar mensagem";copy.setAttribute("aria-label","Copiar mensagem");copy.onclick=()=>navigator.clipboard?.writeText(m.texto).catch(()=>{});actions.appendChild(copy);}
                             const react=document.createElement("button");react.type="button";react.className="aeron-message-action";react.textContent="☺+";react.title="Adicionar ou retirar reação";react.setAttribute("aria-label","Reagir à mensagem");react.onclick=()=>alternarSeletorReacao(m.id,actions,m.my_reaction||"");actions.appendChild(react);
-                            const del=document.createElement("button");del.type="button";del.className="aeron-message-action";del.textContent="🗑️";del.title="Apagar mensagem";del.setAttribute("aria-label","Apagar mensagem");del.onclick=()=>alternarOpcoesApagar(m.id,minha,actions);actions.appendChild(del);bubble.appendChild(actions);
+                            const del=document.createElement("button");del.type="button";del.className="aeron-message-action";del.textContent="🗑️";del.title="Apagar mensagem";del.setAttribute("aria-label","Apagar mensagem");del.onclick=()=>alternarOpcoesApagar(m.id,minha,actions);actions.appendChild(del);
+                            if (!(conversaAtual && (String(conversaAtual.role || "").toLowerCase() === "bot" || Number(conversaAtual.id) === 2))) bubble.appendChild(actions);
                         }
                         box.appendChild(bubble);
                     });
@@ -22321,7 +22469,7 @@ def aeron_mobile_home():
                         const card = document.createElement("div"); card.className = "post";
                         const row = document.createElement("div"); row.style.cssText = "display:flex;align-items:center;gap:10px;flex-wrap:wrap";
                         const img = document.createElement("img"); img.className = "post-avatar"; aplicarAvatar(img,p.avatar);
-                        const name = document.createElement("strong"); name.textContent = (p.nome || p.username || "Utilizador") + " (@" + p.username + ") · ID " + p.id;
+                        const name = document.createElement("strong"); name.textContent = (p.nome || p.username || "Utilizador") + " (@" + p.username + ") · ID " + (p.public_id || p.id);
                         const follow = document.createElement("button"); follow.className = "publish-button"; follow.style.marginLeft = "auto";
                         const pedidoPendente = !!(p.pending_request || p.pedido_enviado);
                         follow.textContent = pedidoPendente ? "Pedido enviado" : (p.seguindo_este_user ? "Deixar de seguir" : (p.is_private ? "Pedir para seguir" : "Seguir"));
@@ -22329,7 +22477,7 @@ def aeron_mobile_home():
                         follow.style.background = p.seguindo_este_user ? "#64748b" : "#d8b64e";
                         follow.style.color = p.seguindo_este_user ? "#ffffff" : "#111827";
                         follow.onclick = () => seguirPessoa(p, follow);
-                        const perfil = document.createElement("button"); perfil.className = "publish-button"; perfil.style.background = "#334155"; perfil.style.color = "white"; perfil.textContent = "Ver perfil"; perfil.onclick = () => { window.location.href = "https://recuperar-conta-app-uza0.onrender.com/desktop/profile/" + encodeURIComponent(p.id); };
+                        const perfil = document.createElement("button"); perfil.className = "publish-button"; perfil.style.background = "#334155"; perfil.style.color = "white"; perfil.textContent = "Ver perfil"; perfil.onclick = () => { window.location.href = "/desktop/profile/" + encodeURIComponent(p.id); };
                         row.append(img,name,follow,perfil); card.appendChild(row); box.appendChild(card);
                     });
                     if (!box.children.length) box.innerHTML = '<div class="empty">Não foram encontrados utilizadores.</div>';
@@ -22343,14 +22491,14 @@ def aeron_mobile_home():
                     }
                     if (!p || !p.id) throw new Error("Não foi possível identificar este utilizador.");
                     let r, body;
-                    if (p.is_private) {
+                    if (p.is_private && !p.seguindo_este_user) {
                         r = await fetch("/follow/request", {method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({from:utilizador.id,to:p.id})});
                     } else {
                         r = await fetch("/users/" + encodeURIComponent(p.id) + "/follow", {method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({user_id:utilizador.id})});
                     }
                     body = await r.json();
                     if (!r.ok) throw new Error(body.error || "Não foi possível seguir.");
-                    if (p.is_private) {
+                    if (p.is_private && !p.seguindo_este_user) {
                         p.pending_request = !!body.pending;
                         p.pedido_enviado = !!body.pending;
                         if (botao) { botao.textContent = body.pending ? "Pedido enviado" : "Pedir para seguir"; botao.disabled = !!body.pending; }
@@ -22361,6 +22509,7 @@ def aeron_mobile_home():
                             botao.textContent = body.following ? "Deixar de seguir" : "Seguir";
                             botao.style.background = body.following ? "#64748b" : "#d8b64e";
                             botao.style.color = body.following ? "#ffffff" : "#111827";
+                            botao.disabled = false;
                         }
                     }
                     carregarListaAmigos();
@@ -22589,7 +22738,7 @@ def aeron_mobile_home():
                     card.innerHTML = "";
                     const img = document.createElement("img"); img.className = "profile-avatar"; aplicarAvatar(img,p.avatar);
                     const nome = document.createElement("h2"); nome.textContent = p.nome || p.username;
-                    const username = document.createElement("p"); username.style.color = "#d4af37"; username.textContent = "@" + p.username + " · ID " + p.id;
+                    const username = document.createElement("p"); username.style.color = "#d4af37"; username.textContent = "@" + p.username + (p.public_id ? " · ID " + p.public_id : "");
                     const bio = document.createElement("p"); bio.style.cssText = "margin-top:12px;line-height:1.6;color:#cbd5e1"; bio.textContent = "";
                     const stats = document.createElement("p"); stats.style.cssText = "margin-top:12px;color:#94a3b8"; stats.textContent = (p.seguidores || 0) + " seguidores · " + (p.seguindo || 0) + " a seguir";
                     const aboutDetails = document.createElement("details"); aboutDetails.style.cssText = "margin-top:12px;padding:12px;background:#0b1728;border:1px solid #334155;border-radius:12px";
@@ -22851,7 +23000,7 @@ def aeron_mobile_home():
                     const d = await r.json();
                     if (!r.ok || d.status !== "ok") throw new Error(d.msg || "Pedido QR indisponível.");
                     document.getElementById("qr-request-name").textContent = d.account.nome || d.account.username;
-                    document.getElementById("qr-request-username").textContent = "@" + d.account.username + " · ID " + d.account.id;
+                    document.getElementById("qr-request-username").textContent = "@" + d.account.username + " · ID " + (d.account.public_id || d.account.id);
                     aplicarAvatar(document.getElementById("qr-request-avatar"), d.account.avatar);
                     card.style.display = "block";
                     result.textContent = "Pedido válido. Confirma se reconheces a tua conta antes de autorizar.";
@@ -25267,9 +25416,11 @@ def _aeron_current_user():
     return user
 
 def _aeron_is_admin(user):
-    # A primeira conta (ID 1) é admin por defeito; administradores promovidos
-    # também mantêm acesso. Nenhum ID é reservado para bots.
-    return bool(user and (user.id == 1 or str(getattr(user, "role", "")).lower() == "admin"))
+    # A primeira conta é a administração principal; as restantes dependem do cargo real.
+    return bool(user and (
+        user.id == 1 or
+        str(getattr(user, "role", "") or "").strip().lower() in ("admin", "administrator", "administrador")
+    ))
 
 def _aeron_public_badges(user):
     """Devolve cargos reais da conta para apresentar no feed e no perfil."""
@@ -25293,13 +25444,19 @@ def _aeron_public_badges(user):
         badges.append({"label": "MOD", "kind": "moderator"})
     try:
         sponsor_model = globals().get("AeronSponsoredPost")
+        is_sponsor = public_role in ("patrocinador", "sponsor")
         if sponsor_model and sponsor_model.query.filter_by(user_id=user.id).filter(sponsor_model.expires_at > datetime.utcnow()).first():
+            is_sponsor = True
+        if is_sponsor:
             badges.append({"label": "PATROCINADOR", "kind": "sponsor"})
     except Exception:
         db.session.rollback()
     try:
         badge_model = globals().get("AeronVerifiedBadge")
+        is_verified = public_role in ("verificado", "verified")
         if badge_model and badge_model.query.filter_by(user_id=user.id).first():
+            is_verified = True
+        if is_verified:
             badges.append({"label": "VERIFICADO", "kind": "verified", "icon_url": "https://cdn-icons-png.flaticon.com/512/7641/7641727.png"})
     except Exception:
         db.session.rollback()
@@ -25545,6 +25702,9 @@ def aeron_desktop_public_profile(user_id):
     if not target:
         return "Perfil não encontrado.", 404
 
+    if (target.id == 1 or str(getattr(target, "role", "") or "").lower() in ("admin", "administrator")) and viewer.id != target.id and not _aeron_is_admin(viewer):
+        return "Este perfil não está disponível.", 404
+
     # O perfil do bot é deliberadamente minimalista: sem ID, conteúdo ou ações.
     if _aeron_is_bot_account(target):
         from markupsafe import escape
@@ -25689,7 +25849,7 @@ def aeron_desktop_public_profile(user_id):
     banner_html = f'<div style="height:170px;background:center/cover url(\'/banner/{banner}\');border-radius:14px"></div>' if banner else ""
     extra = UserProfileExtra.query.filter_by(user_id=target.id).first()
     verified = bool(AeronVerifiedBadge.query.filter_by(user_id=target.id).first()) or _aeron_atualizar_selo_verificado(target)
-    role_label = (extra.public_role if extra else None) or ("Conta oficial AERON" if str(target.role).lower() == "bot" else "Administrador" if target.role == "admin" else "Moderador" if target.role == "moderator" else "Utilizador")
+    role_label = (extra.public_role if extra and extra.public_role else None) or ("Conta oficial AERON" if str(target.role).lower() == "bot" else "Administrador" if target.role in ("admin", "administrator") else "Moderador" if target.role in ("moderator", "moderador") else "Utilizador")
     links=[]
     try: links=json.loads(extra.external_links_json or "[]")[:3] if extra else []
     except Exception: links=[]
@@ -25733,12 +25893,15 @@ def aeron_desktop_public_profile(user_id):
     if target_is_public:
         followers = (User.query.join(Follow, User.id == Follow.follower_id)
                      .filter(Follow.followed_id == target.id)
-                     .order_by(User.username.asc()).limit(50).all())
+                     .order_by(User.username.asc()).limit(100).all())
         following = (User.query.join(Follow, User.id == Follow.followed_id)
                      .filter(Follow.follower_id == target.id)
-                     .order_by(User.username.asc()).limit(50).all())
+                     .order_by(User.username.asc()).limit(100).all())
         followers_count = Follow.query.filter_by(followed_id=target.id).count()
         following_count = Follow.query.filter_by(follower_id=target.id).count()
+        if _aeron_is_verified_or_sponsor(target):
+            followers_count = min(followers_count, 100)
+            following_count = min(following_count, 100)
         followers_links = "".join(
             f'<a href="/desktop/profile/{person.id}" style="color:#e7c96d;text-decoration:none;margin:4px 8px 4px 0;display:inline-block">@{escape(person.username)}</a>'
             for person in followers
@@ -28135,6 +28298,169 @@ def _aeron_group_can_manage(group, user):
     return bool(member and member.role == "moderator")
 
 
+AERON_SPECIAL_MESSAGE_GROUP_NAME = "AERON · Verificados, Administradores e Patrocinadores"
+
+
+_aeron_public_ids_reconciled = False
+
+
+@app.before_request
+def _aeron_reconcile_public_ids_once():
+    """Normaliza IDs públicos antigos em sequência sem tocar nos IDs internos."""
+    global _aeron_public_ids_reconciled
+    if _aeron_public_ids_reconciled:
+        return None
+    try:
+        contas = User.query.order_by(User.id.asc()).all()
+        if not contas:
+            return None
+        if _aeron_public_ids_reconciled:
+            novos = [u for u in contas if not str(getattr(u, "public_id", "") or "").strip()]
+            for u in novos:
+                _aeron_assign_public_id(u)
+            if novos:
+                db.session.commit()
+            return None
+        admins = [u for u in contas if u.id != 1 and _aeron_public_category(u) == "admin"]
+        verified = [u for u in contas if _aeron_public_category(u) == "verified"]
+        sponsors = [u for u in contas if _aeron_public_category(u) == "sponsor"]
+        normais = [u for u in contas if _aeron_public_category(u) == "user"]
+        alterado = False
+
+        def set_id(conta, valor):
+            nonlocal alterado
+            valor = str(valor)
+            if str(getattr(conta, "public_id", "") or "") != valor:
+                conta.public_id = valor
+                alterado = True
+
+        for u in contas:
+            if u.id == 1:
+                set_id(u, "1")
+            elif u.id == 2 or str(getattr(u, "role", "") or "").lower() == "bot":
+                set_id(u, "2")
+
+        for numero, u in enumerate(admins, start=3):
+            set_id(u, str(numero))
+        for numero, u in enumerate(verified, start=10001):
+            set_id(u, str(numero))
+        for numero, u in enumerate(sponsors, start=1):
+            set_id(u, f"Patrocinador #{numero}")
+        for numero, u in enumerate(normais, start=1):
+            set_id(u, f"{numero:02d}")
+
+        if alterado:
+            db.session.commit()
+        _aeron_public_ids_reconciled = True
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Não foi possível normalizar os IDs públicos AERON.")
+    return None
+
+
+def _aeron_special_group_eligible(user):
+    return bool(user and not _aeron_is_bot_account(user)
+                and (_aeron_is_admin(user) or _aeron_is_verified_or_sponsor(user)))
+
+
+def _aeron_special_group():
+    return AeronCommunityGroup.query.filter_by(name=AERON_SPECIAL_MESSAGE_GROUP_NAME).first()
+
+
+def _aeron_sync_special_message_group():
+    """Mantém um grupo permanente e sincroniza automaticamente os membros elegíveis."""
+    try:
+        owner = User.query.filter(User.id == 1).first()
+        if owner is None:
+            owner = User.query.filter(db.func.lower(User.role).in_(("admin", "administrator"))).order_by(User.id.asc()).first()
+        if owner is None:
+            return None
+        group = _aeron_special_group()
+        if group is None:
+            group = AeronCommunityGroup(
+                name=AERON_SPECIAL_MESSAGE_GROUP_NAME,
+                description="Grupo permanente de mensagens reservado a contas verificadas, administradores e patrocinadores AERON.",
+                visibility="private",
+                owner_id=owner.id
+            )
+            db.session.add(group)
+            db.session.flush()
+        else:
+            group.visibility = "private"
+            group.description = "Grupo permanente de mensagens reservado a contas verificadas, administradores e patrocinadores AERON."
+            if not db.session.get(User, group.owner_id):
+                group.owner_id = owner.id
+
+        eligible = [u for u in User.query.all() if _aeron_special_group_eligible(u)]
+        eligible_ids = {int(u.id) for u in eligible}
+        members = AeronCommunityGroupMember.query.filter_by(group_id=group.id).all()
+        by_user = {int(m.user_id): m for m in members}
+        changed = False
+        for u in eligible:
+            member = by_user.get(int(u.id))
+            if member is None:
+                db.session.add(AeronCommunityGroupMember(
+                    group_id=group.id, user_id=u.id,
+                    role="owner" if u.id == group.owner_id else "member",
+                    status="member"
+                ))
+                changed = True
+            elif member.status != "member":
+                member.status = "member"
+                changed = True
+        for member in members:
+            if int(member.user_id) not in eligible_ids:
+                db.session.delete(member)
+                changed = True
+        if changed or db.session.is_modified(group):
+            db.session.commit()
+        return group
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Não foi possível sincronizar o grupo permanente de mensagens AERON.")
+        return None
+
+
+@app.before_request
+def _aeron_keep_special_message_group_synced():
+    # A sincronização é aditiva e não interfere nas restantes comunidades.
+    if "AeronCommunityGroup" in globals() and "AeronCommunityGroupMember" in globals():
+        _aeron_sync_special_message_group()
+
+
+@app.route("/api/aeron/special-group", methods=["GET"])
+def aeron_special_message_group_info():
+    user = _aeron_auto_user()
+    if not user:
+        return _aeron_auto_json_error("Inicia sessão para continuar.", 401)
+    if not _aeron_special_group_eligible(user):
+        return jsonify(status="ok", member=False), 200
+    group = _aeron_special_group()
+    if not group or not _aeron_group_member(group.id, user.id):
+        return _aeron_auto_json_error("O grupo ainda não está disponível.", 503)
+    return jsonify(status="ok", member=True, id=group.id, name=group.name), 200
+
+
+@app.route("/messages/verified-sponsors", methods=["GET"])
+def aeron_special_message_group_page():
+    user = _aeron_auto_user()
+    if not user:
+        return redirect("/desktop")
+    group = _aeron_special_group()
+    if not _aeron_special_group_eligible(user) or not group or not _aeron_group_member(group.id, user.id):
+        return "Este grupo é reservado a contas verificadas, administradores e patrocinadores.", 403
+    return render_template_string(r"""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Grupo especial</title>
+<style>body{margin:0;background:#080d18;color:#edf4ff;font:15px Arial;padding:18px}.wrap{max-width:900px;margin:auto}.panel{background:#101d30;border:1px solid #3b5270;border-radius:16px;padding:16px}.messages{height:min(65vh,650px);overflow:auto;padding:10px;background:#081322;border-radius:12px}.msg{padding:10px 12px;margin:8px 0;background:#172a43;border-radius:12px;white-space:pre-wrap;overflow-wrap:anywhere}.meta{color:#a8b8cf;font-size:12px;margin-bottom:5px}.form{display:flex;gap:8px;margin-top:12px}.form input{flex:1;min-width:0;background:#081322;color:white;border:1px solid #405776;border-radius:9px;padding:12px}.form button{background:#d7b85f;color:#101827;border:0;border-radius:9px;padding:12px 18px;font-weight:bold;cursor:pointer}.muted{color:#9eafc7}</style>
+<main class="wrap"><p><a href="/desktop/home" style="color:#e7c96d">← Voltar à AERON</a> · <a href="/desktop/home?open_messages=1" style="color:#e7c96d">Mensagens</a></p><section class="panel"><h1>⭐ Verificados · Administradores · Patrocinadores</h1><p class="muted">Grupo permanente. As contas elegíveis são adicionadas automaticamente.</p><div id="messages" class="messages">A carregar mensagens...</div><form id="send" class="form"><input id="body" maxlength="4000" autocomplete="off" placeholder="Escreve uma mensagem..." required><button>Enviar</button></form><p id="status" class="muted"></p></section></main>
+<script>
+const GROUP_ID="""+str(group.id)+r""";const box=document.getElementById('messages'),statusBox=document.getElementById('status');
+async function api(url,opts={}){const r=await fetch(url,{credentials:'same-origin',cache:'no-store',...opts,headers:{'Content-Type':'application/json',...(opts.headers||{})}});const d=await r.json();if(!r.ok)throw Error(d.error||d.msg||'Não foi possível concluir.');return d}
+async function load(){try{const d=await api('/api/aeron/groups/'+GROUP_ID);box.innerHTML='';(d.messages||[]).forEach(m=>{const el=document.createElement('article');el.className='msg';const meta=document.createElement('div');meta.className='meta';meta.textContent=(m.name||m.username||'Utilizador')+' · '+new Date(m.created_at).toLocaleString('pt-PT');const body=document.createElement('div');body.textContent=m.body||'';el.append(meta,body);if(m.image_url){const image=document.createElement('img');image.src=m.image_url;image.alt='Anexo';image.style.cssText='max-width:100%;max-height:300px;border-radius:9px;margin-top:8px';el.appendChild(image)}box.appendChild(el)});if(!box.children.length)box.textContent='Ainda não existem mensagens. Começa a conversa!';box.scrollTop=box.scrollHeight}catch(e){box.textContent=e.message}}
+document.getElementById('send').addEventListener('submit',async e=>{e.preventDefault();const input=document.getElementById('body');const body=input.value.trim();if(!body)return;const button=e.submitter;button.disabled=true;try{await api('/api/aeron/groups/'+GROUP_ID+'/messages',{method:'POST',body:JSON.stringify({body})});input.value='';statusBox.textContent='Mensagem enviada.';await load()}catch(x){statusBox.textContent=x.message}finally{button.disabled=false}});
+load();setInterval(load,5000);
+</script></html>""")
+
+
 def _aeron_group_log(group_id, actor_id, activity_type, details="", target_user_id=None):
     db.session.add(AeronCommunityGroupActivity(
         group_id=group_id, actor_id=actor_id, target_user_id=target_user_id,
@@ -28150,6 +28476,8 @@ def aeron_api_groups():
         items=[]
         for g in groups:
             member=_aeron_group_member(g.id,user.id)
+            if g.name == AERON_SPECIAL_MESSAGE_GROUP_NAME and not _aeron_special_group_eligible(user):
+                continue
             pending=AeronCommunityGroupMember.query.filter_by(group_id=g.id,user_id=user.id,status="pending").first()
             if g.visibility == "private" and not member and not _aeron_group_can_manage(g,user):
                 # Nome/descrição são listados para permitir pedido de entrada; mensagens ficam protegidas.
@@ -28171,6 +28499,8 @@ def aeron_api_group_detail(group_id):
     g=db.session.get(AeronCommunityGroup,group_id)
     if not g: return _aeron_auto_json_error("Grupo não encontrado.",404)
     member=_aeron_group_member(g.id,user.id)
+    if g.name == AERON_SPECIAL_MESSAGE_GROUP_NAME and request.method in ("DELETE", "PATCH"):
+        return _aeron_auto_json_error("O grupo permanente AERON não pode ser alterado ou apagado manualmente.", 403)
     if request.method=="DELETE":
         if not _aeron_group_can_manage(g,user) or (g.owner_id != user.id and not _aeron_is_admin(user)):
             return _aeron_auto_json_error("Só o proprietário ou um administrador pode apagar o grupo.",403)
@@ -28296,6 +28626,8 @@ def aeron_api_group_leave(group_id):
     if not user:return _aeron_auto_json_error("Inicia sessão para continuar.",401)
     g=db.session.get(AeronCommunityGroup,group_id)
     if not g:return _aeron_auto_json_error("Grupo não encontrado.",404)
+    if g.name == AERON_SPECIAL_MESSAGE_GROUP_NAME:
+        return _aeron_auto_json_error("Este grupo é permanente e não podes sair dele enquanto mantiveres o cargo elegível.",403)
     m=AeronCommunityGroupMember.query.filter_by(group_id=g.id,user_id=user.id).first()
     if m and m.role=="owner":return _aeron_auto_json_error("O proprietário deve apagar o grupo ou transferir a propriedade.",409)
     if m:
@@ -28444,7 +28776,12 @@ def aeron_api_group_invite_create(group_id):
     data=request.get_json(silent=True) or {}
     try: invitee_id=int(data.get("user_id"))
     except (TypeError,ValueError): return _aeron_auto_json_error("Utilizador inválido.")
-    if invitee_id==user.id or not db.session.get(User,invitee_id): return _aeron_auto_json_error("Utilizador inválido.")
+    invitee = db.session.get(User, invitee_id)
+    if invitee_id==user.id or not invitee: return _aeron_auto_json_error("Utilizador inválido.")
+    if _aeron_is_bot_account(invitee):
+        return _aeron_auto_json_error("A conta AERON BOT não pode receber convites ou interações.",403)
+    if group.name == AERON_SPECIAL_MESSAGE_GROUP_NAME and not _aeron_special_group_eligible(invitee):
+        return _aeron_auto_json_error("Só contas verificadas, administradores e patrocinadores podem pertencer a este grupo.",403)
     if _aeron_group_member(group_id,invitee_id): return _aeron_auto_json_error("Este utilizador já é membro.")
     pending=AeronCommunityGroupInvite.query.filter_by(group_id=group_id,invitee_id=invitee_id,status="pending").first()
     if pending: return _aeron_auto_json_error("Já existe um convite pendente.")
@@ -28468,6 +28805,11 @@ def aeron_api_group_invite_respond(invite_id):
     data=request.get_json(silent=True) or {}; action=data.get("action")
     group=db.session.get(AeronCommunityGroup,invite.group_id)
     if not group: return _aeron_auto_json_error("Grupo não encontrado.",404)
+    if group.name == AERON_SPECIAL_MESSAGE_GROUP_NAME and not _aeron_special_group_eligible(user):
+        invite.status = "rejected"
+        invite.answered_at = datetime.utcnow()
+        db.session.commit()
+        return _aeron_auto_json_error("Este grupo é reservado a contas verificadas, administradores e patrocinadores.",403)
     invite.status="accepted" if action=="accept" else "rejected" if action=="reject" else invite.status
     if invite.status=="pending": return _aeron_auto_json_error("Ação inválida.")
     invite.answered_at=datetime.utcnow()
@@ -29174,6 +29516,11 @@ def aeron_group_share_invite(group_id):
     data = request.get_json(silent=True) or {}
     try: target_id = int(data.get("user_id"))
     except (TypeError, ValueError): return _aeron_auto_json_error("Amigo inválido.")
+    target_user = db.session.get(User, target_id)
+    if not target_user or _aeron_is_bot_account(target_user):
+        return _aeron_auto_json_error("A conta AERON BOT não pode receber convites ou interações.",403)
+    if group.name == AERON_SPECIAL_MESSAGE_GROUP_NAME and not _aeron_special_group_eligible(target_user):
+        return _aeron_auto_json_error("Só contas verificadas, administradores e patrocinadores podem pertencer a este grupo.",403)
     low, high = _aeron_pair_ids(user.id, target_id)
     friendship = AeronFriendship.query.filter_by(user_low_id=low, user_high_id=high, status="accepted").first()
     follows_either_way = (Follow.query.filter_by(follower_id=user.id, followed_id=target_id).first()
