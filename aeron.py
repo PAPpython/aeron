@@ -796,6 +796,14 @@ def _aeron_resolve_public_user(identifier):
         user = User.query.filter(db.func.lower(User.public_id) == normalized.lower()).first()
         if user:
             return user
+
+    # Compatibilidade com o painel antigo: só tenta o ID interno se não existir
+    # nenhum ID público correspondente. O ID público tem sempre prioridade.
+    if raw.isdigit():
+        try:
+            return db.session.get(User, int(raw))
+        except (TypeError, ValueError):
+            return None
     return None
 
 
@@ -2989,17 +2997,9 @@ def login():
 
     # ================= ESTADO DA CONTA =================
 
-    if user.apagado:
-        return jsonify(
-            status="error", code="ACCOUNT_DELETED",
-            msg="Essa conta foi apagada. Não é possível fazer login."
-        ), 403
-
-    if user.banido:
-        return jsonify(
-            status="error", code="ACCOUNT_BANNED",
-            msg="Esta conta está suspensa e não pode iniciar sessão."
-        ), 403
+    restriction_response = _aeron_restriction_response(user)
+    if restriction_response:
+        return restriction_response
 
     # Credenciais válidas: limpar contadores partilhados entre PC, telemóvel e Tkinter.
     _login_success(identificador)
@@ -6509,6 +6509,77 @@ class AdminLog(db.Model):
 # SISTEMA IA
 # =========================================================
 
+def _aeron_account_restriction(user):
+    """Estado unificado de banimento/suspensão, com expiração automática."""
+    if not user:
+        return None
+    if getattr(user, "apagado", False):
+        return {"status": "apagada", "message": "Esta conta foi apagada."}
+    if getattr(user, "banido", False):
+        return {"status": "banida", "message": "Conta banida permanentemente.", "reason": getattr(user, "ban_reason", None)}
+    if getattr(user, "ia_banido", False):
+        return {"status": "banida", "message": "Conta banida permanentemente pela moderação AERON.", "reason": getattr(user, "ia_ban_reason", None)}
+
+    now = datetime.utcnow()
+    for field, label in (
+        ("suspenso_ate", "Conta suspensa"),
+        ("bloqueado_ate", "Conta suspensa"),
+        ("ia_suspenso_ate", "Conta suspensa pela moderação AERON"),
+    ):
+        until = getattr(user, field, None)
+        if until:
+            remaining = (until - now).total_seconds()
+            if remaining > 0:
+                seconds = int(remaining)
+                days, rem = divmod(seconds, 86400)
+                hours, rem = divmod(rem, 3600)
+                minutes, secs = divmod(rem, 60)
+                parts = []
+                if days: parts.append(f"{days} dia(s)")
+                if hours: parts.append(f"{hours} hora(s)")
+                if minutes and not days: parts.append(f"{minutes} minuto(s)")
+                if not parts: parts.append(f"{max(1, secs)} segundo(s)")
+                return {
+                    "status": "suspensa",
+                    "message": f"{label}. Tempo restante: " + ", ".join(parts) + ".",
+                    "remaining": seconds,
+                    "until": until.isoformat(),
+                }
+            setattr(user, field, None)
+            if field == "bloqueado_ate":
+                user.bloqueado = False
+            db.session.commit()
+
+    if getattr(user, "bloqueado", False):
+        return {"status": "suspensa", "message": "Conta bloqueada pela administração."}
+    return None
+
+
+def _aeron_restriction_response(user):
+    restriction = _aeron_account_restriction(user)
+    if not restriction:
+        return None
+    code = "ACCOUNT_BANNED" if restriction["status"] == "banida" else "ACCOUNT_SUSPENDED"
+    return jsonify(
+        status="error", code=code, msg=restriction["message"],
+        reason=restriction.get("reason"),
+        remaining=restriction.get("remaining"),
+        suspended_until=restriction.get("until"),
+    ), 403
+
+
+def _aeron_restriction_html(restriction):
+    title = "Conta banida" if restriction["status"] == "banida" else "Conta suspensa"
+    return render_template_string(
+        """<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <title>AERON · {{ title }}</title>
+        <style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#080d18;color:#eef4ff;font:16px Arial;padding:20px;box-sizing:border-box}.card{max-width:560px;width:100%;padding:28px;border:1px solid #633b45;border-radius:18px;background:#111827;text-align:center}h1{color:#f87171}p{line-height:1.6;color:#cbd5e1}.reason{color:#fbbf24}a{display:inline-block;margin-top:12px;color:#e7c96d}</style>
+        <main class="card"><h1>{{ title }}</h1><p>{{ message }}</p>{% if reason %}<p class="reason">Motivo: {{ reason }}</p>{% endif %}<a href="/guest/exit">Terminar sessão</a></main></html>""",
+        title=title, message=restriction.get("message", title),
+        reason=restriction.get("reason") or "",
+    )
+
+
 IA_SUSPENSOES = {
     1: timedelta(hours=3),
     2: timedelta(hours=12),
@@ -6662,6 +6733,9 @@ def admin_ban_user(user_identifier):
     user.banido = True
     user.email_banido = True
     user.ban_reason = motivo
+    user.suspenso_ate = None
+    user.bloqueado = False
+    user.bloqueado_ate = None
 
     # =========================================
     # APAGAR POSTS
@@ -6775,6 +6849,7 @@ def admin_unban_user(user_identifier):
     user.banido = False
     user.email_banido = False
     user.ban_reason = None
+    user.suspenso_ate = None
 
     db.session.commit()
 
@@ -6911,6 +6986,7 @@ def suspend_ia(user_identifier):
     if horas == -1:
         user.ia_banido = True
         user.ia_suspenso_ate = None
+        user.suspenso_ate = None
 
         db.session.commit()
         
@@ -6927,6 +7003,7 @@ def suspend_ia(user_identifier):
     # ⏳ suspensão normal
     user.ia_banido = False
     user.ia_suspenso_ate = datetime.utcnow() + timedelta(hours=horas)
+    user.suspenso_ate = user.ia_suspenso_ate
 
     db.session.commit()
 
@@ -6963,6 +7040,7 @@ def admin_unsuspend_ia(user_identifier):
         return jsonify(error="User não encontrado"), 404
 
     user.ia_suspenso_ate = None
+    user.suspenso_ate = None
 
     db.session.commit()
 
@@ -7029,6 +7107,8 @@ def admin_unban_ia(user_identifier):
         return jsonify(error="User não encontrado"), 404
 
     user.ia_banido = False
+    user.ia_suspenso_ate = None
+    user.suspenso_ate = None
     user.warning_count = 0
     user.ia_ban_reason = None
 
@@ -7155,14 +7235,16 @@ def listar_admins_admin():
             avaliacoes = int(rating[1] or 0) if rating else 0
             codigo = escape(str(getattr(admin, "admin_code", None) or "—"))
             username = escape(str(admin.username or "Sem nome"))
+            profile_url = escape(_aeron_profile_url(admin), quote=True)
             linhas.append(
-                f"<tr><td>#{admin.id}</td><td>{username}</td><td>{codigo}</td>"
+                f"<tr><td>#{escape(str(_aeron_public_id(admin) or admin.id))}</td><td>{username}</td><td>{codigo}</td>"
                 f"<td>{total_tickets}</td><td>{media:.2f} / 5 ({avaliacoes})</td>"
-                f"<td><a href='/admin/stats?admin_id={admin.id}'>Ver estatísticas</a></td></tr>"
+                f"<td><a href='{profile_url}'>Ver perfil</a> · "
+                f"<a href='/admin/stats?admin_id={admin.id}'>Ver estatísticas</a></td></tr>"
             )
         tabela = "".join(linhas) or "<tr><td colspan='6'>Ainda não existem administradores.</td></tr>"
         return f'''<!doctype html><html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Administradores</title>
-<style>*{{box-sizing:border-box}}body{{margin:0;padding:28px;background:#0f172a;color:#e5e7eb;font-family:Arial}}main{{max-width:1100px;margin:auto}}h1{{color:#f87171}}.panel{{background:#111827;border:1px solid #334155;border-radius:16px;padding:20px;overflow:auto}}table{{width:100%;border-collapse:collapse;min-width:650px}}th,td{{padding:13px;text-align:left;border-bottom:1px solid #334155}}th{{color:#fca5a5}}a{{color:#fbbf24}}.back{{display:inline-block;margin-bottom:20px}}</style></head><body><main><a class="back" href="/admin">← Voltar ao painel</a><h1>👮 Administradores AERON</h1><p>Olá, {escape(str(requester.username or 'Administrador'))}. Esta lista utiliza a tua sessão autenticada.</p><div class="panel"><table><thead><tr><th>ID</th><th>Utilizador</th><th>Código</th><th>Tickets</th><th>Avaliação</th><th>Detalhes</th></tr></thead><tbody>{tabela}</tbody></table></div></main></body></html>'''
+<style>*{{box-sizing:border-box}}body{{margin:0;padding:28px;background:#0f172a;color:#e5e7eb;font-family:Arial}}main{{max-width:1100px;margin:auto}}h1{{color:#f87171}}.panel{{background:#111827;border:1px solid #334155;border-radius:16px;padding:20px;overflow:auto}}table{{width:100%;border-collapse:collapse;min-width:650px}}th,td{{padding:13px;text-align:left;border-bottom:1px solid #334155}}th{{color:#fca5a5}}a{{color:#fbbf24}}.back{{display:inline-block;margin-bottom:20px}}</style></head><body><main><a class="back" href="/admin">← Voltar ao painel</a><h1>👮 Administradores AERON</h1><p>Olá, {escape(str(requester.username or 'Administrador'))}. Esta lista utiliza a tua sessão autenticada.</p><div class="panel"><table><thead><tr><th>ID público</th><th>Utilizador</th><th>Código</th><th>Tickets</th><th>Avaliação</th><th>Detalhes</th></tr></thead><tbody>{tabela}</tbody></table></div></main></body></html>'''
     except Exception as exc:
         app.logger.exception("Erro ao abrir /admin/admins")
         return "Não foi possível carregar os administradores. Consulta os logs do servidor.", 500
@@ -7180,6 +7262,8 @@ def listar_admins_publico():
     for u in admins:
         res.append({
             "id": u.id,
+            "public_id": _aeron_public_id(u),
+            "profile_url": _aeron_profile_url(u),
             "username": u.username,
             "nome": u.nome,
             "avatar": u.avatar,
@@ -7600,8 +7684,10 @@ def google_callback():
     session_token = None
     next_url = session.get("google_next", "/desktop/home")
 
-    if user and (user.apagado or user.banido):
-        return "Esta conta não pode iniciar sessão.", 403
+    if user:
+        restriction = _aeron_account_restriction(user)
+        if restriction:
+            return _aeron_restriction_html(restriction), 403
 
     if user and user.username:
 
@@ -25657,8 +25743,7 @@ def _aeron_current_user():
         return None
     if not user:
         return None
-    if (getattr(user, "apagado", False) or getattr(user, "banido", False)
-            or getattr(user, "bloqueado", False)
+    if (_aeron_account_restriction(user)
             or not getattr(user, "ativo", True)
             or getattr(user, "desativado_em", None) is not None):
         return None
@@ -25729,6 +25814,22 @@ def _aeron_ticket_access(ticket_id, user):
 @app.before_request
 def _aeron_enforce_authorization():
     path = request.path or ""
+
+    # Termina também sessões que já estavam abertas quando a punição foi aplicada.
+    exempt_paths = ("/login", "/auth/google/callback", "/logout", "/guest/exit")
+    if path not in exempt_paths and not path.startswith("/static/"):
+        session_uid = session.get("user_id")
+        if session_uid:
+            try:
+                session_user = db.session.get(User, int(session_uid))
+            except (TypeError, ValueError):
+                session_user = None
+            if session_user:
+                restriction = _aeron_account_restriction(session_user)
+                if restriction:
+                    session.clear()
+                    return _aeron_restriction_html(restriction), 403
+
     user = _aeron_current_user()
 
     # Páginas e APIs administrativas: não basta esconder os botões no frontend.
