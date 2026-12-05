@@ -719,6 +719,54 @@ def _aeron_public_id(user):
     return _aeron_assign_public_id(user)
 
 
+def _aeron_normalize_public_identifier(identifier):
+    """Normaliza IDs escritos no painel, sem confundir ID público com User.id."""
+    raw = str(identifier or "").strip()
+    if not raw:
+        return ""
+    raw = re.sub(r"\s+", " ", raw)
+    sponsor = re.fullmatch(r"patrocinador\s*#?\s*([0-9]+)", raw, re.I)
+    if sponsor:
+        return f"Patrocinador #{int(sponsor.group(1))}"
+    if raw.isdigit():
+        number = int(raw)
+        # IDs de utilizador são sempre apresentados com dois dígitos.
+        if 1 <= number < 10000:
+            return f"{number:02d}"
+        return str(number)
+    return raw
+
+
+def _aeron_resolve_public_user(identifier):
+    """Resolve exclusivamente pelo ID público; nunca interpreta 02 como User.id=2."""
+    raw = re.sub(r"\s+", " ", str(identifier or "").strip())
+    if not raw:
+        return None
+    # Primeiro procurar o texto exatamente como foi escrito: "3" é o ID público
+    # do administrador 3, enquanto "03" é o ID público do utilizador normal.
+    user = User.query.filter(db.func.lower(User.public_id) == raw.lower()).first()
+    if user:
+        return user
+    normalized = _aeron_normalize_public_identifier(raw)
+    if normalized and normalized.lower() != raw.lower():
+        user = User.query.filter(db.func.lower(User.public_id) == normalized.lower()).first()
+        if user:
+            return user
+    return None
+
+
+def _aeron_profile_identifier(user):
+    """Segmento seguro e estável para URLs públicas de perfil."""
+    public_id = str(_aeron_public_id(user) or "").strip()
+    if public_id.lower().startswith("patrocinador #"):
+        return "patrocinador-" + public_id.rsplit("#", 1)[-1]
+    return public_id
+
+
+def _aeron_profile_url(user):
+    return f"/desktop/profile/{_aeron_profile_identifier(user)}" if user else "/desktop/home"
+
+
 class PostImage(db.Model):
 
     __tablename__ = "post_images"
@@ -3486,6 +3534,7 @@ def listar_posts():
 
             "autor": {
                 "id": autor.id,
+                "public_id": _aeron_public_id(autor),
                 "username": autor.username,
                 "nome": getattr(autor, "nome", None) or autor.username,
                 "avatar": autor.avatar,
@@ -4018,6 +4067,7 @@ def criar_post():
         "sponsored": sponsored_requested,
         "autor": {
             "id": user.id,
+            "public_id": _aeron_public_id(user),
             "username": user.username,
             "avatar": user.avatar
         }
@@ -5094,6 +5144,7 @@ def listar_comentarios(post_id):
 
             "autor": {
                 "id": autor.id,
+                "public_id": _aeron_public_id(autor),
                 "username": autor.username,
                 "avatar": autor.avatar
             }
@@ -5411,7 +5462,7 @@ def posts_perfil(user_id):
         res.append({
             "id": p.id,
             "autor_id": user.id,
-            "autor": {"id": user.id, "username": user.username, "avatar": user.avatar, "nome": user.nome},
+            "autor": {"id": user.id, "public_id": _aeron_public_id(user), "username": user.username, "avatar": user.avatar, "nome": user.nome},
             "texto": p.texto,
             "formatacao": p.formatacao or [],
             "imagem": p.imagem,
@@ -6313,13 +6364,10 @@ def promote_user():
     if not is_admin(admin_id):
         return jsonify(error="Sem permissão"), 403
 
-    # 🔥 FORÇAR INT SEMPRE
-    try:
-        user_id = int(target)
-    except:
-        return jsonify(error="ID inválido"), 400
-
-    user = User.query.get(user_id)
+    user = _aeron_resolve_public_user(target)
+    if not user:
+        return jsonify(error="Utilizador não encontrado pelo ID público indicado."), 404
+    user_id = user.id
 
     if not user:
         return jsonify(error="User não encontrado"), 404
@@ -6353,7 +6401,7 @@ def demote_user():
     if not is_admin(admin_id):
         return jsonify(error="Sem permissão"), 403
 
-    user = User.query.get(target_id)
+    user = _aeron_resolve_public_user(target_id)
 
     if not user:
         return jsonify(error="User não encontrado"), 404
@@ -6365,6 +6413,7 @@ def demote_user():
         ), 403
 
     user.role = "user"
+    _aeron_assign_public_id(user, "user")
     
     db.session.commit()
     
@@ -6527,8 +6576,8 @@ def admin_delete_comment(comment_id):
 # BANIR USER
 # =========================================================
 
-@app.route("/admin/ban/<int:user_id>", methods=["POST"])
-def admin_ban_user(user_id):
+@app.route("/admin/ban/<path:user_identifier>", methods=["POST"])
+def admin_ban_user(user_identifier):
 
     data = request.get_json(force=True)
 
@@ -6538,7 +6587,7 @@ def admin_ban_user(user_id):
     if not is_admin(admin_id):
         return jsonify(error="Sem permissão"), 403
 
-    user = User.query.get(user_id)
+    user = _aeron_resolve_public_user(user_identifier)
 
     if not user:
         return jsonify(error="User não encontrado"), 404
@@ -6651,8 +6700,8 @@ def admin_ban_user(user_id):
 # DESBANIR USER
 # =========================================================
 
-@app.route("/admin/unban/<int:user_id>", methods=["POST"])
-def admin_unban_user(user_id):
+@app.route("/admin/unban/<path:user_identifier>", methods=["POST"])
+def admin_unban_user(user_identifier):
 
     data = request.get_json(force=True)
 
@@ -6661,7 +6710,7 @@ def admin_unban_user(user_id):
     if not is_admin(admin_id):
         return jsonify(error="Sem permissão"), 403
 
-    user = User.query.get(user_id)
+    user = _aeron_resolve_public_user(user_identifier)
 
     if not user:
         return jsonify(error="User não encontrado"), 404
@@ -6686,8 +6735,8 @@ def admin_unban_user(user_id):
 # BLOQUEAR USER
 # =========================================================
 
-@app.route("/admin/block/<int:user_id>", methods=["POST"])
-def admin_block_user(user_id):
+@app.route("/admin/block/<path:user_identifier>", methods=["POST"])
+def admin_block_user(user_identifier):
 
     data = request.get_json(force=True)
 
@@ -6697,7 +6746,7 @@ def admin_block_user(user_id):
     if not is_admin(admin_id):
         return jsonify(error="Sem permissão"), 403
 
-    user = User.query.get(user_id)
+    user = _aeron_resolve_public_user(user_identifier)
 
     if not user:
         return jsonify(error="User não encontrado"), 404
@@ -6723,8 +6772,8 @@ def admin_block_user(user_id):
 # DESBLOQUEAR USER
 # =========================================================
 
-@app.route("/admin/unblock/<int:user_id>", methods=["POST"])
-def admin_unblock_user(user_id):
+@app.route("/admin/unblock/<path:user_identifier>", methods=["POST"])
+def admin_unblock_user(user_identifier):
 
     data = request.get_json(force=True)
 
@@ -6733,7 +6782,7 @@ def admin_unblock_user(user_id):
     if not is_admin(admin_id):
         return jsonify(error="Sem permissão"), 403
 
-    user = User.query.get(user_id)
+    user = _aeron_resolve_public_user(user_identifier)
 
     if not user:
         return jsonify(error="User não encontrado"), 404
@@ -6757,8 +6806,8 @@ def admin_unblock_user(user_id):
 # SUSPENDER IA
 # =========================================================
 
-@app.route("/admin/suspend-ia/<int:user_id>", methods=["POST"])
-def suspend_ia(user_id):
+@app.route("/admin/suspend-ia/<path:user_identifier>", methods=["POST"])
+def suspend_ia(user_identifier):
 
     data = request.get_json(force=True)
 
@@ -6768,7 +6817,7 @@ def suspend_ia(user_id):
     if not is_admin(admin_id):
         return jsonify(error="Sem permissão"), 403
 
-    user = User.query.get(user_id)
+    user = _aeron_resolve_public_user(user_identifier)
 
     if not user:
         return jsonify(error="User não encontrado"), 404
@@ -6841,8 +6890,8 @@ def suspend_ia(user_id):
 # DESSUSPENDER IA
 # =========================================================
 
-@app.route("/admin/unsuspend-ia/<int:user_id>", methods=["POST"])
-def admin_unsuspend_ia(user_id):
+@app.route("/admin/unsuspend-ia/<path:user_identifier>", methods=["POST"])
+def admin_unsuspend_ia(user_identifier):
 
     data = request.get_json(force=True)
 
@@ -6851,7 +6900,7 @@ def admin_unsuspend_ia(user_id):
     if not is_admin(admin_id):
         return jsonify(error="Sem permissão"), 403
 
-    user = User.query.get(user_id)
+    user = _aeron_resolve_public_user(user_identifier)
 
     if not user:
         return jsonify(error="User não encontrado"), 404
@@ -6873,8 +6922,8 @@ def admin_unsuspend_ia(user_id):
 # =========================================================
 # BANIR IA PERMANENTE
 # =========================================================
-@app.route("/admin/ban-ia/<int:user_id>", methods=["POST"])
-def ban_ia(user_id):
+@app.route("/admin/ban-ia/<path:user_identifier>", methods=["POST"])
+def ban_ia(user_identifier):
 
     data = request.get_json(force=True)
     admin_id = session.get("user_id")
@@ -6882,7 +6931,7 @@ def ban_ia(user_id):
     if not is_admin(admin_id):
         return jsonify(error="Sem permissão"), 403
 
-    user = User.query.get(user_id)
+    user = _aeron_resolve_public_user(user_identifier)
 
     if not user:
         return jsonify(error="User não encontrado"), 404
@@ -6907,8 +6956,8 @@ def ban_ia(user_id):
 # DESBANIR IA
 # =========================================================
 
-@app.route("/admin/unban-ia/<int:user_id>", methods=["POST"])
-def admin_unban_ia(user_id):
+@app.route("/admin/unban-ia/<path:user_identifier>", methods=["POST"])
+def admin_unban_ia(user_identifier):
 
     data = request.get_json(force=True)
 
@@ -6917,7 +6966,7 @@ def admin_unban_ia(user_id):
     if not is_admin(admin_id):
         return jsonify(error="Sem permissão"), 403
 
-    user = User.query.get(user_id)
+    user = _aeron_resolve_public_user(user_identifier)
 
     if not user:
         return jsonify(error="User não encontrado"), 404
@@ -6947,7 +6996,6 @@ def admin_add_moedas():
     user_id = data.get("user_id")
     try:
         moedas = int(data.get("moedas", 0))
-        user_id = int(user_id)
     except (TypeError, ValueError):
         return jsonify(error="Indica um ID e uma quantidade de moedas válidos"), 400
     if moedas <= 0 or moedas > 100000000:
@@ -6956,10 +7004,10 @@ def admin_add_moedas():
     if not is_admin(admin_id):
         return jsonify(error="Sem permissão"), 403
 
-    user = User.query.get(user_id)
+    user = _aeron_resolve_public_user(user_id)
 
     if not user:
-        return jsonify(error="User não encontrado"), 404
+        return jsonify(error="Utilizador não encontrado pelo ID público indicado."), 404
 
     user.moedas += moedas
 
@@ -7016,6 +7064,7 @@ def listar_users():
 
         res.append({
             "id": u.id,
+            "public_id": _aeron_public_id(u),
             "username": u.username,
             "avatar": u.avatar,
             "role": u.role
@@ -7165,20 +7214,19 @@ def _aeron_delete_user_dependencies(user_id):
     return True
 
 
-@app.route("/admin/delete-user/<int:user_id>", methods=["DELETE"])
-def admin_delete_user(user_id):
+@app.route("/admin/delete-user/<path:user_identifier>", methods=["DELETE"])
+def admin_delete_user(user_identifier):
     admin_id = session.get("user_id")
 
     if not is_admin(admin_id):
         return jsonify(error="Sem permissão"), 403
 
-    # As contas principais de administração ficam protegidas contra eliminação.
-    if user_id == 1:
+    user = _aeron_resolve_public_user(user_identifier)
+    if user and user.id == 1:
         return jsonify(error="A conta principal de administração está protegida."), 403
 
-    user = db.session.get(User, user_id)
     if not user:
-        return jsonify(error=f"A conta com o ID {user_id} não existe."), 404
+        return jsonify(error=f"A conta com o identificador público {user_identifier} não existe."), 404
     if str(getattr(user, "role", "")).lower() == "bot" or getattr(user, "username", "") in ("aeron.bot", "aeron.oficial.bot"):
         return jsonify(error="A conta oficial AERON BOT está protegida e não pode ser eliminada."), 403
 
@@ -7200,6 +7248,7 @@ def admin_delete_user(user_id):
             user.recovery_token = None
         db.session.flush()
 
+        user_id = user.id
         if not _aeron_delete_user_dependencies(user_id):
             db.session.rollback()
             return jsonify(error="Não foi possível localizar a conta para apagar."), 404
@@ -7356,10 +7405,10 @@ def avisar_user():
     if not is_admin(admin_id):
         return jsonify(error="Sem permissão"), 403
 
-    user = User.query.get(user_id)
+    user = _aeron_resolve_public_user(user_id)
 
     if not user:
-        return jsonify(error="User não encontrado"), 404
+        return jsonify(error="Utilizador não encontrado pelo ID público indicado."), 404
 
     if not motivo:
         return jsonify(error="Motivo obrigatório"), 400
@@ -8353,15 +8402,15 @@ def confirm_data(user_id):
     </html>
     """
 
-@app.route("/admin/user/<int:user_id>/edit", methods=["GET", "POST"])
+@app.route("/admin/user/<path:user_identifier>/edit", methods=["GET", "POST"])
 
 # ============================================================================
 # PAINEL DE ADMINISTRAÇÃO E SUPORTE
 # ============================================================================
 
-def edit_user(user_id):
+def edit_user(user_identifier):
 
-    user = User.query.get(user_id)
+    user = _aeron_resolve_public_user(user_identifier)
     if not user:
         return "User not found", 404
 
@@ -8597,7 +8646,7 @@ h1{{font-size:clamp(25px,4vw,34px);color:#ef4444;margin:8px 0}}.muted{{color:#9c
 .admin-action{{padding:12px;border:1px solid #475569;border-radius:9px;background:#1e293b;color:#f8fafc;font-weight:800;cursor:pointer}}.notice{{margin-top:22px;color:#cbd5e1;font-size:13px;min-height:20px}}@media(max-width:760px){{.grid{{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}}}}
 @media(max-width:430px){{.grid{{grid-template-columns:1fr}}body{{padding:18px 12px}}}}
 </style></head><body><main><div class="top"><div><div class="muted">AERON · FERRAMENTAS DO SISTEMA</div><h1>🛡 PAINEL ADMIN</h1><p class="muted">Sessão de administrador: <b>{nome}</b></p></div><a class="back" href="/desktop/home">← Voltar à AERON</a></div>
-<section style="margin-top:22px;padding:18px;border:1px solid #806b35;border-radius:14px;background:#111827"><h2 style="margin:0 0 8px;color:#e7c96d">🪙 Administração · Adicionar moedas</h2><p class="muted">Introduz o ID do utilizador e a quantidade de moedas a adicionar.</p><form id="admin-coins-form" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px"><label>ID do utilizador<input name="user_id" type="number" min="1" required style="display:block;width:100%;padding:11px;margin-top:6px;border-radius:8px;background:#0b1423;color:white;border:1px solid #475569"></label><label>Quantidade de moedas<input name="moedas" type="number" min="1" max="100000000" required style="display:block;width:100%;padding:11px;margin-top:6px;border-radius:8px;background:#0b1423;color:white;border:1px solid #475569"></label><button style="align-self:end;padding:12px;border:0;border-radius:9px;background:#d7b85f;color:#111827;font-weight:900;cursor:pointer">Adicionar moedas</button></form><div id="admin-coins-result" class="muted" aria-live="polite"></div></section>
+<section style="margin-top:22px;padding:18px;border:1px solid #806b35;border-radius:14px;background:#111827"><h2 style="margin:0 0 8px;color:#e7c96d">🪙 Administração · Adicionar moedas</h2><p class="muted">Introduz o ID do utilizador e a quantidade de moedas a adicionar.</p><form id="admin-coins-form" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px"><label>ID público do utilizador<input name="user_id" type="text" placeholder="Ex.: 02, 10001 ou Patrocinador 2" required style="display:block;width:100%;padding:11px;margin-top:6px;border-radius:8px;background:#0b1423;color:white;border:1px solid #475569"></label><label>Quantidade de moedas<input name="moedas" type="number" min="1" max="100000000" required style="display:block;width:100%;padding:11px;margin-top:6px;border-radius:8px;background:#0b1423;color:white;border:1px solid #475569"></label><button style="align-self:end;padding:12px;border:0;border-radius:9px;background:#d7b85f;color:#111827;font-weight:900;cursor:pointer">Adicionar moedas</button></form><div id="admin-coins-result" class="muted" aria-live="polite"></div></section>
 <section style="margin-top:16px;padding:18px;border:1px solid #334155;border-radius:14px;background:#111827"><h2 style="margin:0 0 12px;color:#e7c96d">🏅 Verificação e cargos</h2><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px"><button class="admin-action" onclick="perfilAdmin('verified')">Atribuir/remover verificado</button><button class="admin-action" onclick="perfilAdmin('role')">Alterar cargo do perfil</button></div><div id="admin-profile-result" class="muted" style="margin-top:10px"></div></section>
 <div class="grid">
 <div class="card"><button onclick="acao('ban')">🚫
@@ -8649,25 +8698,25 @@ async function acao(tipo){{
  const n=document.getElementById('notice');let id,extra={{}};
  try{{
   if(['ban','unban','warning','block','unblock','suspend-ia','ban-ia','promote','demote','delete-user'].includes(tipo)){{
-   id=prompt('Indica o ID do utilizador:');if(!id)return;if(!/^[0-9]+$/.test(id))throw new Error('ID inválido.');
+   id=prompt('Indica o ID do utilizador:');if(!id)return;id=id.trim();
   }}
-  if(tipo==='ban'){{extra.motivo=prompt('Motivo do banimento:')||'Violação das regras';await enviar('/admin/ban/'+id,'POST',{{admin_id:{user.id},...extra}})}}
-  else if(tipo==='unban')await enviar('/admin/unban/'+id,'POST',{{admin_id:{user.id}}});
+  if(tipo==='ban'){{extra.motivo=prompt('Motivo do banimento:')||'Violação das regras';await enviar('/admin/ban/'+encodeURIComponent(id),'POST',{{admin_id:{user.id},...extra}})}}
+  else if(tipo==='unban')await enviar('/admin/unban/'+encodeURIComponent(id),'POST',{{admin_id:{user.id}}});
   else if(tipo==='warning'){{extra.motivo=prompt('Escreve o aviso:');if(!extra.motivo)return;await enviar('/admin/avisar-user','POST',{{user_id:id,...extra}})}}
-  else if(tipo==='block'){{let dias=prompt('Durante quantos dias?','7');if(!dias)return;await enviar('/admin/block/'+id,'POST',{{admin_id:{user.id},dias:Number(dias)}})}}
-  else if(tipo==='unblock')await enviar('/admin/unblock/'+id,'POST',{{admin_id:{user.id}}});
-  else if(tipo==='suspend-ia'){{let horas=prompt('Duração (ex.: 3 horas, 2 dias ou 1 semana):','3 horas');if(!horas)return;await enviar('/admin/suspend-ia/'+id,'POST',{{admin_id:{user.id},horas}})}}
-  else if(tipo==='ban-ia')await enviar('/admin/ban-ia/'+id,'POST',{{}});
+  else if(tipo==='block'){{let dias=prompt('Durante quantos dias?','7');if(!dias)return;await enviar('/admin/block/'+encodeURIComponent(id),'POST',{{admin_id:{user.id},dias:Number(dias)}})}}
+  else if(tipo==='unblock')await enviar('/admin/unblock/'+encodeURIComponent(id),'POST',{{admin_id:{user.id}}});
+  else if(tipo==='suspend-ia'){{let horas=prompt('Duração (ex.: 3 horas, 2 dias ou 1 semana):','3 horas');if(!horas)return;await enviar('/admin/suspend-ia/'+encodeURIComponent(id),'POST',{{admin_id:{user.id},horas}})}}
+  else if(tipo==='ban-ia')await enviar('/admin/ban-ia/'+encodeURIComponent(id),'POST',{{}});
   else if(tipo==='promote')await enviar('/admin/promote','POST',{{admin_id:{user.id},user_id:id}});
   else if(tipo==='demote')await enviar('/admin/demote','POST',{{admin_id:{user.id},user_id:id}});
-  else if(tipo==='delete-user'){{if(id==='1')throw new Error('A conta 1 (administrador) está protegida.');if(!confirm('ATENÇÃO: vais apagar permanentemente a conta ID '+id+' e os respetivos dados associados. Continuar?'))return;await enviar('/admin/delete-user/'+id,'DELETE',{{}})}}
+  else if(tipo==='delete-user'){{if(['1','01'].includes(id))throw new Error('A conta principal de administração está protegida.');if(!confirm('ATENÇÃO: vais apagar permanentemente a conta ID '+id+' e os respetivos dados associados. Continuar?'))return;await enviar('/admin/delete-user/'+encodeURIComponent(id),'DELETE',{{}})}}
   else if(tipo==='delete-post'){{id=prompt('ID do post a apagar:');if(!id)return;await enviar('/admin/posts/'+encodeURIComponent(id),'DELETE',{{admin_id:{user.id}}})}}
   else if(tipo==='delete-comment'){{id=prompt('ID do comentário a apagar:');if(!id)return;await enviar('/admin/comments/'+encodeURIComponent(id),'DELETE',{{admin_id:{user.id}}})}}
   n.textContent='Operação concluída com sucesso.';
  }}catch(e){{n.textContent='Não foi possível concluir: '+e.message;}}
 }}
-const coinsForm=document.getElementById('admin-coins-form');if(coinsForm)coinsForm.addEventListener('submit',async e=>{{e.preventDefault();const f=new FormData(e.target);const out=document.getElementById('admin-coins-result');try{{const d=await enviar('/admin/add-moedas','POST',{{user_id:Number(f.get('user_id')),moedas:Number(f.get('moedas'))}});out.textContent='Moedas adicionadas. Novo saldo: '+d.moedas;e.target.reset()}}catch(x){{out.textContent=x.message}}}});
-async function perfilAdmin(tipo){{const out=document.getElementById('admin-profile-result');let id=prompt('ID do utilizador:');if(!id||!/^[0-9]+$/.test(id))return;try{{if(tipo==='verified'){{const valor=confirm('OK = atribuir selo verificado; Cancelar = remover selo.');const d=await enviar('/admin/verified/'+id,'POST',{{verified:valor}});out.textContent=d.message;}}else{{const cargo=prompt('Cargo: user, moderator, admin, verificado ou patrocinador','user');if(!cargo)return;const d=await enviar('/admin/profile-role','POST',{{user_id:Number(id),role:cargo.toLowerCase()}});out.textContent=d.message;}}}}catch(e){{out.textContent=e.message}}}}
+const coinsForm=document.getElementById('admin-coins-form');if(coinsForm)coinsForm.addEventListener('submit',async e=>{{e.preventDefault();const f=new FormData(e.target);const out=document.getElementById('admin-coins-result');try{{const d=await enviar('/admin/add-moedas','POST',{{user_id:String(f.get('user_id')||'').trim(),moedas:Number(f.get('moedas'))}});out.textContent='Moedas adicionadas. Novo saldo: '+d.moedas;e.target.reset()}}catch(x){{out.textContent=x.message}}}});
+async function perfilAdmin(tipo){{const out=document.getElementById('admin-profile-result');let id=prompt('ID público do utilizador (ex.: 02, 10001 ou Patrocinador 2):');if(!id)return;id=id.trim();try{{if(tipo==='verified'){{const valor=confirm('OK = atribuir selo verificado; Cancelar = remover selo.');const d=await enviar('/admin/verified/'+encodeURIComponent(id),'POST',{{verified:valor}});out.textContent=d.message;}}else{{const cargo=prompt('Cargo: user, moderator, admin, verificado ou patrocinador','user');if(!cargo)return;const d=await enviar('/admin/profile-role','POST',{{user_id:String(id),role:cargo.toLowerCase()}});out.textContent=d.message;}}}}catch(e){{out.textContent=e.message}}}}
 </script></body></html>'''
 
 
@@ -8679,23 +8728,23 @@ def aeron_admin_form_responses():
     return redirect("/admin/aeron/referrals")
 
 
-@app.route("/admin/verified/<int:user_id>", methods=["POST"])
-def aeron_admin_toggle_verified(user_id):
+@app.route("/admin/verified/<path:user_identifier>", methods=["POST"])
+def aeron_admin_toggle_verified(user_identifier):
     admin = mobile_user_atual()
     if not _aeron_is_admin(admin):
         return jsonify(error="Sem permissão."), 403
-    target = db.session.get(User, user_id)
+    target = _aeron_resolve_public_user(user_identifier)
     if not target:
         return jsonify(error="Utilizador não encontrado."), 404
     data = request.get_json(silent=True) or {}
     verified = bool(data.get("verified"))
-    badge = AeronVerifiedBadge.query.filter_by(user_id=user_id).first()
+    badge = AeronVerifiedBadge.query.filter_by(user_id=target.id).first()
     if verified and not badge:
-        db.session.add(AeronVerifiedBadge(user_id=user_id, reason="Atribuído manualmente pela administração"))
+        db.session.add(AeronVerifiedBadge(user_id=target.id, reason="Atribuído manualmente pela administração"))
         _aeron_assign_public_id(target, "verificado")
     elif not verified and badge:
         db.session.delete(badge)
-        extra = UserProfileExtra.query.filter_by(user_id=user_id).first()
+        extra = UserProfileExtra.query.filter_by(user_id=target.id).first()
         role = str(getattr(extra, "public_role", "") or "").lower() if extra else ""
         if extra and role in ("verificado", "verified"):
             extra.public_role = None
@@ -8709,10 +8758,9 @@ def aeron_admin_profile_role():
     if not _aeron_is_admin(admin):
         return jsonify(error="Sem permissão."), 403
     data = request.get_json(silent=True) or {}
-    try: uid = int(data.get("user_id"))
-    except (TypeError, ValueError): return jsonify(error="ID inválido."), 400
-    target = db.session.get(User, uid)
-    if not target: return jsonify(error="Utilizador não encontrado."), 404
+    target = _aeron_resolve_public_user(data.get("user_id"))
+    if not target: return jsonify(error="Utilizador não encontrado pelo ID público indicado."), 404
+    uid = target.id
     if str(getattr(target, "role", "")).lower() == "bot":
         return jsonify(error="O cargo da conta oficial AERON BOT não pode ser alterado."), 403
     role = str(data.get("role") or "").strip().lower()
@@ -18159,7 +18207,7 @@ def aeron_liked_posts():
         author = db.session.get(User, post.autor_id)
         imgs = [x.caminho for x in _aeron_safe_rows(PostImage, post_id=post.id)]
         posts.append({"id":post.id,"texto":post.texto,"data":post.data.strftime("%d/%m/%Y %H:%M") if post.data else "",
-                      "imagens":imgs,"autor":{"id":author.id,"username":author.username,"nome":author.nome or author.username,"avatar":mobile_url_avatar(author.avatar)} if author else {}})
+                      "imagens":imgs,"autor":{"id":author.id,"public_id":_aeron_public_id(author),"username":author.username,"nome":author.nome or author.username,"avatar":mobile_url_avatar(author.avatar)} if author else {}})
     return jsonify(status="ok", posts=posts)
 
 
@@ -18170,7 +18218,7 @@ def aeron_liked_posts_page():
     return render_template_string(r"""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Publicações curtidas</title><style>
     *{box-sizing:border-box}body{margin:0;background:#080d18;color:#edf4ff;font:15px Arial;padding:22px}.wrap{max-width:900px;margin:auto}.post{display:flex;gap:14px;align-items:flex-start;background:#101d30;border:1px solid #2b405e;border-radius:15px;padding:16px;margin:14px 0}.avatar{width:48px;height:48px;border-radius:50%;object-fit:cover;border:2px solid #d6b34f;flex:0 0 48px}.main{min-width:0;flex:1}.author{color:#e7c96d;text-decoration:none;font-weight:800}.muted{color:#9eafc7;font-size:12px}.text{white-space:pre-wrap;overflow-wrap:anywhere}.unlike{border:0;border-radius:10px;padding:9px 12px;background:#263d5b;color:white;cursor:pointer;white-space:nowrap}.unlike:hover{background:#b33b58}a{color:#e7c96d}img.post-image{max-width:100%;max-height:420px;object-fit:contain;border-radius:12px;margin:8px 5px 0 0}@media(max-width:560px){body{padding:12px}.post{gap:9px;padding:12px}.avatar{width:40px;height:40px;flex-basis:40px}.unlike{padding:8px;font-size:12px}}
     </style><main class="wrap"><a href="/desktop/home">← Voltar à AERON</a><h1>❤️ Publicações curtidas</h1><div id="posts" class="muted">A carregar...</div></main><script>
-    async function load(){const box=document.getElementById('posts');try{const r=await fetch('/api/aeron/liked-posts',{credentials:'same-origin'});const d=await r.json();if(!r.ok)throw new Error(d.error||'Erro ao carregar');box.innerHTML='';(d.posts||[]).forEach(p=>{const el=document.createElement('article');el.className='post';const avatar=document.createElement('img');avatar.className='avatar';avatar.src=p.autor.avatar||'/static/avatars/default.png';avatar.alt='Avatar';el.appendChild(avatar);const main=document.createElement('div');main.className='main';const a=document.createElement('a');a.className='author';a.href='/desktop/profile/'+encodeURIComponent(p.autor.id);a.textContent=(p.autor.nome||p.autor.username)+' (@'+p.autor.username+')';main.appendChild(a);const date=document.createElement('div');date.className='muted';date.textContent=p.data||'';main.appendChild(date);const t=document.createElement('p');t.className='text';t.textContent=p.texto||'';main.appendChild(t);(p.imagens||[]).forEach(u=>{const im=document.createElement('img');im.className='post-image';im.src=u;im.alt='Imagem da publicação';main.appendChild(im)});el.appendChild(main);const btn=document.createElement('button');btn.className='unlike';btn.textContent='❤️ Retirar gosto';btn.onclick=async()=>{btn.disabled=true;try{const rr=await fetch('/posts/'+encodeURIComponent(p.id)+'/like',{method:'POST',credentials:'same-origin'});const dd=await rr.json();if(!rr.ok)throw new Error(dd.error||'Não foi possível retirar o gosto.');el.remove();if(!box.querySelector('.post'))box.textContent='Ainda não gostaste de nenhuma publicação.'}catch(e){btn.disabled=false;alert(e.message)}};el.appendChild(btn);box.appendChild(el)});if(!box.children.length)box.textContent='Ainda não gostaste de nenhuma publicação.'}catch(e){box.textContent=e.message}}load();</script></html>""")
+    async function load(){const box=document.getElementById('posts');try{const r=await fetch('/api/aeron/liked-posts',{credentials:'same-origin'});const d=await r.json();if(!r.ok)throw new Error(d.error||'Erro ao carregar');box.innerHTML='';(d.posts||[]).forEach(p=>{const el=document.createElement('article');el.className='post';const avatar=document.createElement('img');avatar.className='avatar';avatar.src=p.autor.avatar||'/static/avatars/default.png';avatar.alt='Avatar';el.appendChild(avatar);const main=document.createElement('div');main.className='main';const a=document.createElement('a');a.className='author';a.href='/desktop/profile/'+encodeURIComponent(p.autor.public_id||p.autor.id);a.textContent=(p.autor.nome||p.autor.username)+' (@'+p.autor.username+')';main.appendChild(a);const date=document.createElement('div');date.className='muted';date.textContent=p.data||'';main.appendChild(date);const t=document.createElement('p');t.className='text';t.textContent=p.texto||'';main.appendChild(t);(p.imagens||[]).forEach(u=>{const im=document.createElement('img');im.className='post-image';im.src=u;im.alt='Imagem da publicação';main.appendChild(im)});el.appendChild(main);const btn=document.createElement('button');btn.className='unlike';btn.textContent='❤️ Retirar gosto';btn.onclick=async()=>{btn.disabled=true;try{const rr=await fetch('/posts/'+encodeURIComponent(p.id)+'/like',{method:'POST',credentials:'same-origin'});const dd=await rr.json();if(!rr.ok)throw new Error(dd.error||'Não foi possível retirar o gosto.');el.remove();if(!box.querySelector('.post'))box.textContent='Ainda não gostaste de nenhuma publicação.'}catch(e){btn.disabled=false;alert(e.message)}};el.appendChild(btn);box.appendChild(el)});if(!box.children.length)box.textContent='Ainda não gostaste de nenhuma publicação.'}catch(e){box.textContent=e.message}}load();</script></html>""")
 
 @app.route("/mobile/posts/<post_id>/likes", methods=["GET"])
 def mobile_post_likes(post_id):
@@ -21027,11 +21075,12 @@ def aeron_mobile_home():
                     card.appendChild(sponsoredTag);
                 }
                 const perfilAutorId = autorIdPost(post);
-                if (perfilAutorId) {
+                const perfilAutorPublicId = (post.autor && post.autor.public_id) || post.autor_public_id || null;
+                if (perfilAutorId || perfilAutorPublicId) {
                     card.style.cursor = "pointer";
                     card.addEventListener("click", function(event) {
                         if (event.target.closest("button, a, input, textarea, select, label")) return;
-                        window.location.href = "/desktop/profile/" + encodeURIComponent(perfilAutorId);
+                        window.location.href = "/desktop/profile/" + encodeURIComponent(perfilAutorPublicId||perfilAutorId);
                     });
                     card.title = "Abrir perfil do autor";
                 }
@@ -21050,7 +21099,7 @@ def aeron_mobile_home():
                 aplicarAvatar(foto, autor.avatar);
                 if (perfilAutorId) {
                     foto.style.cursor = "pointer";
-                    foto.addEventListener("click", function(event) { event.stopPropagation(); window.location.href = "/desktop/profile/" + encodeURIComponent(perfilAutorId); });
+                    foto.addEventListener("click", function(event) { event.stopPropagation(); window.location.href = "/desktop/profile/" + encodeURIComponent(perfilAutorPublicId||perfilAutorId); });
                 }
 
                 const info = document.createElement("div");
@@ -21085,7 +21134,7 @@ def aeron_mobile_home():
                 if (perfilAutorId) {
                     nome.style.cursor = "pointer";
                     nome.style.textDecoration = "underline";
-                    nome.addEventListener("click", function(event) { event.stopPropagation(); window.location.href = "/desktop/profile/" + encodeURIComponent(perfilAutorId); });
+                    nome.addEventListener("click", function(event) { event.stopPropagation(); window.location.href = "/desktop/profile/" + encodeURIComponent(perfilAutorPublicId||perfilAutorId); });
                 }
 
                 const data = document.createElement("div");
@@ -21825,7 +21874,7 @@ def aeron_mobile_home():
                                 perfilBtn.className = "like-button";
                                 perfilBtn.style.cssText = "margin-left:auto;background:#263d5b;color:white";
                                 perfilBtn.textContent = "Ver perfil";
-                                perfilBtn.onclick = () => { window.location.href = "/desktop/profile/" + encodeURIComponent(n.from); };
+                                perfilBtn.onclick = () => { window.location.href = "/desktop/profile/" + encodeURIComponent(n.from_public_id||n.from); };
                                 acoesNotificacao.appendChild(perfilBtn);
                             }
                         }
@@ -22144,7 +22193,7 @@ def aeron_mobile_home():
                         const card = document.createElement("div");
                         card.className = "aeron-inbox-card";
                         const avatarLink = document.createElement("a");
-                        avatarLink.href = "/desktop/profile/" + encodeURIComponent(pessoa.id);
+                        avatarLink.href = "/desktop/profile/" + encodeURIComponent(pessoa.public_id||pessoa.id);
                         avatarLink.onclick = ev => ev.stopPropagation();
                         const avatar = document.createElement("img");
                         avatar.className = "aeron-inbox-avatar";
@@ -22256,7 +22305,7 @@ def aeron_mobile_home():
                 document.getElementById("chat-title").textContent = pessoa.nome || pessoa.username || "Conversa";
                 document.getElementById("chat-username").textContent = "@" + (pessoa.username || "");
                 aplicarAvatar(document.getElementById("chat-avatar"), pessoa.avatar || pessoa.google_picture || pessoa.foto || "default.png");
-                document.getElementById("chat-profile-link").href = "/desktop/profile/" + encodeURIComponent(pessoa.id);
+                document.getElementById("chat-profile-link").href = "/desktop/profile/" + encodeURIComponent(pessoa.public_id||pessoa.id);
                 await carregarHistoricoConversa();
                 if (chatRefreshHandle) clearInterval(chatRefreshHandle);
                 chatRefreshHandle = setInterval(() => { if (conversaAtual) carregarHistoricoConversa(); }, 5000);
@@ -22479,7 +22528,7 @@ def aeron_mobile_home():
                         follow.style.background = p.seguindo_este_user ? "#64748b" : "#d8b64e";
                         follow.style.color = p.seguindo_este_user ? "#ffffff" : "#111827";
                         follow.onclick = () => seguirPessoa(p, follow);
-                        const perfil = document.createElement("button"); perfil.className = "publish-button"; perfil.style.background = "#334155"; perfil.style.color = "white"; perfil.textContent = "Ver perfil"; perfil.onclick = () => { window.location.href = "/desktop/profile/" + encodeURIComponent(p.id); };
+                        const perfil = document.createElement("button"); perfil.className = "publish-button"; perfil.style.background = "#334155"; perfil.style.color = "white"; perfil.textContent = "Ver perfil"; perfil.onclick = () => { window.location.href = "/desktop/profile/" + encodeURIComponent(p.public_id||p.id); };
                         row.append(img,name,follow,perfil); card.appendChild(row); box.appendChild(card);
                     });
                     if (!box.children.length) box.innerHTML = '<div class="empty">Não foram encontrados utilizadores.</div>';
@@ -25150,7 +25199,7 @@ def open_ticket(ticket_id):
                 </div>
 
                 <a class="button blue"
-                   href="/admin/user/{ticket.user_id}/edit">
+                   href="/admin/user/{_aeron_profile_identifier(db.session.get(User, ticket.user_id))}/edit">
                     ⚙ Editar utilizador
                 </a>
 
@@ -25705,7 +25754,7 @@ async function leaveGroup(id){if(!confirm('Queres sair deste grupo?'))return;try
 async function deleteGroup(id){if(!confirm('Apagar este grupo e todas as mensagens?'))return;try{await api('/api/aeron/groups/'+id,{method:'DELETE'});loadGroups()}catch(e){alert(e.message)}}
 async function manageGroupRequests(id){try{const d=await api('/api/aeron/groups/'+id+'/requests');let modal=document.getElementById('aeron-group-requests-modal');if(!modal){modal=document.createElement('div');modal.id='aeron-group-requests-modal';modal.style.cssText='position:fixed;inset:0;z-index:99999;background:#020617dd;display:grid;place-items:center;padding:18px';modal.innerHTML='<section style="width:min(620px,100%);max-height:82vh;overflow:auto;background:#101d30;border:1px solid #d6ad42;border-radius:17px;padding:18px;color:#eef4ff"><div style="display:flex;justify-content:space-between;align-items:center"><h2>Pedidos para entrar no grupo</h2><button id="aeron-group-requests-close" class="btn">Fechar</button></div><div id="aeron-group-requests-list"></div></section>';document.body.append(modal);modal.querySelector('#aeron-group-requests-close').onclick=()=>modal.remove()}const box=modal.querySelector('#aeron-group-requests-list');box.innerHTML='';if(!d.items.length){box.textContent='Não existem pedidos pendentes.';return}d.items.forEach(r=>{const row=document.createElement('article');row.style.cssText='display:flex;align-items:center;gap:12px;padding:12px;margin:9px 0;background:#0b1728;border:1px solid #2d4361;border-radius:12px';const img=document.createElement('img');img.src=r.avatar||'/static/default-avatar.png';img.alt='Avatar';img.style.cssText='width:48px;height:48px;border-radius:50%;object-fit:cover';const info=document.createElement('div');info.style.flex='1';const name=document.createElement('strong');name.textContent=r.name||r.username;const user=document.createElement('div');user.style.color='#9eafc7';user.textContent='@'+r.username;info.append(name,user);const accept=document.createElement('button');accept.className='btn';accept.textContent='Aceitar';accept.onclick=()=>resolve(r.user_id,'accept',row);const reject=document.createElement('button');reject.className='btn danger';reject.textContent='Recusar';reject.onclick=()=>resolve(r.user_id,'reject',row);row.append(img,info,accept,reject);box.append(row)});async function resolve(uid,action,row){try{await api('/api/aeron/groups/'+id+'/requests',{method:'POST',body:JSON.stringify({user_id:uid,action})});row.remove();if(!box.children.length)box.textContent='Todos os pedidos foram tratados.';loadGroups()}catch(e){alert(e.message)}}}catch(e){alert(e.message)}}
 async function openCommunity(kind,key){activeCommunity={kind,key};try{const d=kind==='club'?await api('/api/auto/clubs/'+encodeURIComponent(key)):await api('/api/aeron/groups/'+key);document.getElementById('community-title').textContent=kind==='club'?d.club.name:d.group.name;document.getElementById('community-description').textContent=kind==='club'?d.club.description:d.group.description;renderCommunityMessages(d.posts||d.messages||[]);document.getElementById('community-chat').style.display='block';}catch(e){alert(e.message)}}
-function renderCommunityMessages(items){const box=document.getElementById('community-messages');box.innerHTML=items.map(m=>{const dt=m.created_at?new Date(m.created_at).toLocaleString('pt-PT'):'Data indisponível';const role=m.role==='moderator'?'MODERADOR':m.role==='owner'?'PROPRIETÁRIO':'';const profile=m.user_id?`<a href="/desktop/profile/${Number(m.user_id)}" style="display:flex;align-items:center;gap:10px;color:#e5c76b;text-decoration:none"><img src="${esc(m.avatar||'/avatar/default.png')}" alt="Avatar" style="width:40px;height:40px;border-radius:50%;object-fit:cover;border:1px solid #526985"><span><strong style="display:block">${esc(m.name||m.username||'Utilizador')}</strong>${role?`<small style="color:#8fc5ff;font-weight:800">${role}</small>`:''}</span></a>`:`<strong>${esc(m.name||m.username||'Utilizador')}</strong>`;const del=m.user_id===currentUserId||m.can_delete?`<button class="btn danger" onclick="deleteCommunityMessage(${Number(m.id)})">Apagar</button>`:'';return `<article class="card"><div class="actions" style="justify-content:space-between;align-items:center">${profile}${del}</div><p style="white-space:pre-wrap">${esc(m.body||m.message||'')}</p>${m.image_url?`<img class="item-img" src="${esc(m.image_url)}" loading="lazy">`:''}<small class="muted">${esc(dt)}</small></article>`}).join('')||'<div class="empty">Ainda não há mensagens. Começa a conversa!</div>';box.scrollTop=box.scrollHeight}
+function renderCommunityMessages(items){const box=document.getElementById('community-messages');box.innerHTML=items.map(m=>{const dt=m.created_at?new Date(m.created_at).toLocaleString('pt-PT'):'Data indisponível';const role=m.role==='moderator'?'MODERADOR':m.role==='owner'?'PROPRIETÁRIO':'';const profile=m.user_id?`<a href="/desktop/profile/${encodeURIComponent(m.public_id||m.user_id)}" style="display:flex;align-items:center;gap:10px;color:#e5c76b;text-decoration:none"><img src="${esc(m.avatar||'/avatar/default.png')}" alt="Avatar" style="width:40px;height:40px;border-radius:50%;object-fit:cover;border:1px solid #526985"><span><strong style="display:block">${esc(m.name||m.username||'Utilizador')}</strong>${role?`<small style="color:#8fc5ff;font-weight:800">${role}</small>`:''}</span></a>`:`<strong>${esc(m.name||m.username||'Utilizador')}</strong>`;const del=m.user_id===currentUserId||m.can_delete?`<button class="btn danger" onclick="deleteCommunityMessage(${Number(m.id)})">Apagar</button>`:'';return `<article class="card"><div class="actions" style="justify-content:space-between;align-items:center">${profile}${del}</div><p style="white-space:pre-wrap">${esc(m.body||m.message||'')}</p>${m.image_url?`<img class="item-img" src="${esc(m.image_url)}" loading="lazy">`:''}<small class="muted">${esc(dt)}</small></article>`}).join('')||'<div class="empty">Ainda não há mensagens. Começa a conversa!</div>';box.scrollTop=box.scrollHeight}
 async function deleteCommunityMessage(id){if(!activeCommunity||!confirm('Apagar esta mensagem/fotografia?'))return;try{const url=activeCommunity.kind==='club'?`/api/auto/clubs/${encodeURIComponent(activeCommunity.key)}/posts/${id}`:`/api/aeron/groups/${activeCommunity.key}/messages/${id}`;await api(url,{method:'DELETE'});await openCommunity(activeCommunity.kind,activeCommunity.key)}catch(e){alert(e.message)}}
 function closeCommunityChat(){document.getElementById('community-chat').style.display='none';activeCommunity=null}
 document.getElementById('community-message-form').addEventListener('submit',async e=>{e.preventDefault();if(!activeCommunity)return;const data=await formDataWithUploadedImage(e.target,'image_file','image_url');try{const url=activeCommunity.kind==='club'?`/api/auto/clubs/${encodeURIComponent(activeCommunity.key)}/posts`:`/api/aeron/groups/${activeCommunity.key}/messages`;await api(url,{method:'POST',body:JSON.stringify(data)});e.target.reset();await openCommunity(activeCommunity.kind,activeCommunity.key)}catch(x){alert(x.message)}})
@@ -25725,15 +25774,18 @@ def aeron_desktop_my_profile():
     viewer = _aeron_auto_user()
     if not viewer:
         return redirect("/desktop")
-    return redirect(f"/desktop/profile/{viewer.id}")
+    return redirect(_aeron_profile_url(viewer))
 
 
-@app.route("/desktop/profile/<int:user_id>", methods=["GET"])
-def aeron_desktop_public_profile(user_id):
+@app.route("/desktop/profile/<path:identifier>", methods=["GET"])
+def aeron_desktop_public_profile(identifier):
     viewer = _aeron_auto_user()
     if not viewer:
         return redirect("/desktop")
-    target = db.session.get(User, user_id)
+    # O URL usa o ID público. Não converter para inteiro nem consultar User.id.
+    target = _aeron_resolve_public_user(identifier)
+    if not target and str(identifier).lower().startswith("patrocinador-"):
+        target = _aeron_resolve_public_user("Patrocinador #" + str(identifier).rsplit("-", 1)[-1])
     if not target:
         return "Perfil não encontrado.", 404
 
@@ -25938,11 +25990,11 @@ def aeron_desktop_public_profile(user_id):
             followers_count = min(followers_count, 100)
             following_count = min(following_count, 100)
         followers_links = "".join(
-            f'<a href="/desktop/profile/{person.id}" style="color:#e7c96d;text-decoration:none;margin:4px 8px 4px 0;display:inline-block">@{escape(person.username)}</a>'
+            f'<a href="{_aeron_profile_url(person)}" style="color:#e7c96d;text-decoration:none;margin:4px 8px 4px 0;display:inline-block">@{escape(person.username)}</a>'
             for person in followers
         ) or '<span class="muted">Ainda não tem seguidores.</span>'
         following_links = "".join(
-            f'<a href="/desktop/profile/{person.id}" style="color:#e7c96d;text-decoration:none;margin:4px 8px 4px 0;display:inline-block">@{escape(person.username)}</a>'
+            f'<a href="{_aeron_profile_url(person)}" style="color:#e7c96d;text-decoration:none;margin:4px 8px 4px 0;display:inline-block">@{escape(person.username)}</a>'
             for person in following
         ) or '<span class="muted">Ainda não segue ninguém.</span>'
         social_stats_html = (
@@ -28018,7 +28070,7 @@ def aeron_admin_bots_page():
     bot_user = db.session.get(User, bot_user_id) if bot_user_id else None
     if bot_user_id:
         db.session.commit()
-    return render_template_string(r"""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Bots</title><style>body{margin:0;background:#080d18;color:#eef4ff;font:15px Arial;padding:22px}.wrap{max-width:950px;margin:auto}.card{background:#101d30;border:1px solid #354d6c;border-radius:16px;padding:20px;margin:14px 0}.muted{color:#a9bad1}input,textarea,select{box-sizing:border-box;width:100%;padding:11px;margin:6px 0 12px;border-radius:9px;border:1px solid #405776;background:#081322;color:white}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}.btn{padding:11px 15px;border:0;border-radius:9px;background:#d7b85f;color:#101827;font-weight:800;cursor:pointer}.secondary{background:#263d5b;color:white}label{display:block;color:#dbe5f3;font-weight:700}h1,h2{color:#e7c96d}small{color:#a9bad1}</style><main class="wrap"><a href="/desktop/home" style="color:#e7c96d">← Voltar à AERON</a><h1>🤖 Gestão de Bots AERON</h1><p class="muted">Conta oficial: <strong>AERON BOT</strong> · @{{ bot_username }} · <a href="{{ bot_profile_url }}" style="color:#e7c96d">Ver perfil</a> · Logótipo oficial AERON. As três categorias de mensagens são enviadas por esta mesma conta.</p><p class="muted">O remetente e o avatar são únicos: AERON BOT com o logótipo oficial. Aqui podes editar os textos e ativar/desativar cada tipo de mensagem. A conta não tem permissões de administração.</p><div class="grid"><section class="card"><h2>👋 Bot de boas-vindas</h2><p class="muted">Envia uma única mensagem privada quando uma conta é criada e inicia sessão pela primeira vez.</p><form data-type="welcome"><label><input type="checkbox" name="enabled" checked> Ativo</label><label>Título da mensagem privada<input name="title_template" maxlength="200" placeholder="Bem-vindo à AERON!"></label><label>Mensagem (usa {username} e {name})<textarea name="message_template" rows="5" placeholder="Bem-vindo à AERON, @{username}!">👋 Olá, @{username}! Bem-vindo(a) à AERON!\n\nEstamos muito felizes por te receber nesta comunidade criada para todos os apaixonados pelo mundo automóvel. 🏎️\n\nAqui podes partilhar os teus projetos, mostrar a tua máquina, conhecer pessoas com os mesmos interesses, participar em grupos, descobrir novidades e fazer parte de uma comunidade que vive a paixão pelos automóveis.\n\nAlgumas sugestões para começares:\n- Completa o teu perfil.\n- Faz a tua primeira publicação.\n- Descobre outros membros.\n- Entra nos grupos da comunidade.\n- Partilha a tua paixão!\n\nSe precisares de ajuda, estamos aqui para ti.\n\nObrigado por fazeres parte desta viagem!\n\nAERON — MASTERING PERFORMANCE 🏁</textarea></label><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn" type="submit">Guardar bot</button></div></form></section><section class="card"><h2>🎂 Bot de aniversários</h2><p class="muted">Envia automaticamente uma mensagem privada ao aniversariante, uma vez por ano, apenas no dia do aniversário. O prémio de 1500 moedas continua associado à publicação no próprio dia.</p><form data-type="birthday"><label><input type="checkbox" name="enabled" checked> Ativo</label><label>Título da mensagem privada<input name="title_template" maxlength="200" placeholder="Feliz aniversário!"></label><label>Mensagem (usa {username})<textarea name="message_template" rows="5">🥳 MOTOR LIGADO, @{username}! Hoje é dia de festa!\n\nA tua comunidade AERON deseja-te um fantástico aniversário! 🎂\n\nQue nunca te faltem:\n🏆 Conquistas para celebrar.\n❤️ Pessoas especiais para acompanhar.\n🔥 Paixão para continuar a sonhar.\n🚘 Estradas para descobrir.\n✨ Motivos para sorrir todos os dias.\n\nObrigado por fazeres parte da família AERON.\n\nEsperamos que tenhas um dia extraordinário e um novo ano cheio de coisas boas!\n\nAERON — MASTERING PERFORMANCE 🏁</textarea></label><small>A mensagem privada é enviada apenas ao aniversariante. Os amigos podem receber a notificação social habitual. O bónus de 1500 moedas continua associado à publicação no próprio dia.</small><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn" type="submit">Guardar bot</button></div></form></section><section class="card"><h2>📢 Bot de avisos</h2><p class="muted">Envia comunicados oficiais por mensagem privada a toda a comunidade quando a administração os publica.</p><form data-type="announcement"><label><input type="checkbox" name="enabled" checked> Ativo</label><label>Título da mensagem privada<input name="title_template" maxlength="200" placeholder="Novidades AERON"></label><label>Mensagem padrão<textarea name="message_template" rows="6">🛡️ INFORMAÇÃO DA EQUIPA AERON\n\nCaro(a) membro,\n\nA administração da AERON pretende informar todos os membros sobre o seguinte assunto:\n\nAssunto: {title}\n\n{message}\n\nEsta comunicação é dirigida à comunidade para garantir que todos os utilizadores têm acesso à mesma informação.\n\nAgradecemos a tua compreensão e participação.\n\nCom os melhores cumprimentos,\n\nAdministração AERON\nAERON — MASTERING PERFORMANCE</textarea></label><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn" type="submit">Guardar bot</button></div></form><hr style="border-color:#354d6c;margin:18px 0"><h3>Enviar aviso a todos</h3><p class="muted">Escreve o título e o texto. O aviso ficará disponível em /avisos e será enviado por mensagem privada pelo bot.</p><form id="broadcast-form"><label>Título<input name="title" required maxlength="160"></label><label>Mensagem<textarea name="message" required rows="4" maxlength="4000"></textarea></label><label><input type="checkbox" name="pinned" checked> Fixar aviso no site</label><button class="btn">Publicar e notificar todos</button></form></section></div><p id="status" class="muted" role="status"></p></main><script>const statusBox=document.getElementById('status');async function sendForm(form,url){const data=new FormData(form);if(form.querySelector('[name=verified]'))data.set('verified',form.querySelector('[name=verified]').checked?'true':'false');if(form.querySelector('[name=enabled]'))data.set('enabled',form.querySelector('[name=enabled]').checked?'true':'false');if(form.querySelector('[name=pinned]'))data.set('pinned',form.querySelector('[name=pinned]').checked?'true':'false');const r=await fetch(url,{method:'POST',credentials:'same-origin',body:data});const d=await r.json();if(!r.ok)throw Error(d.error||'Não foi possível guardar.');return d}document.querySelectorAll('form[data-type]').forEach(form=>{fetch('/admin/api/bots/'+form.dataset.type,{credentials:'same-origin'}).then(r=>r.json()).then(d=>{if(!d.config)return;for(const [k,v] of Object.entries(d.config)){const field=form.elements[k];if(field){if(field.type==='checkbox')field.checked=!!v;else if(field.type!=='file')field.value=v??''}}}).catch(()=>{});form.addEventListener('submit',async e=>{e.preventDefault();try{await sendForm(form,'/admin/api/bots/'+form.dataset.type);statusBox.textContent='Configuração guardada.'}catch(x){statusBox.textContent=x.message}})});document.querySelectorAll('[data-send-bot]').forEach(button=>button.addEventListener('click',async()=>{const form=button.closest('form[data-type]');if(!form)return;button.disabled=true;try{await sendForm(form,'/admin/api/bots/'+button.dataset.sendBot);const r=await fetch('/admin/api/bots/'+button.dataset.sendBot+'/send',{method:'POST',credentials:'same-origin'});const d=await r.json();if(!r.ok)throw Error(d.error||'Não foi possível enviar.');statusBox.textContent='Mensagem privada enviada a '+d.sent+' utilizador(es).'}catch(e){statusBox.textContent=e.message}finally{button.disabled=false}}));document.getElementById('broadcast-form').addEventListener('submit',async e=>{e.preventDefault();try{await sendForm(e.target,'/admin/api/bots/broadcast');e.target.reset();statusBox.textContent='Aviso publicado e enviado aos utilizadores.'}catch(x){statusBox.textContent=x.message}});</script></html>""", bot_username=(bot_user.username if bot_user else AERON_BOT_USERNAME), bot_profile_url=(f"/desktop/profile/{bot_user_id}" if bot_user_id else "/desktop/home"))
+    return render_template_string(r"""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Bots</title><style>body{margin:0;background:#080d18;color:#eef4ff;font:15px Arial;padding:22px}.wrap{max-width:950px;margin:auto}.card{background:#101d30;border:1px solid #354d6c;border-radius:16px;padding:20px;margin:14px 0}.muted{color:#a9bad1}input,textarea,select{box-sizing:border-box;width:100%;padding:11px;margin:6px 0 12px;border-radius:9px;border:1px solid #405776;background:#081322;color:white}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}.btn{padding:11px 15px;border:0;border-radius:9px;background:#d7b85f;color:#101827;font-weight:800;cursor:pointer}.secondary{background:#263d5b;color:white}label{display:block;color:#dbe5f3;font-weight:700}h1,h2{color:#e7c96d}small{color:#a9bad1}</style><main class="wrap"><a href="/desktop/home" style="color:#e7c96d">← Voltar à AERON</a><h1>🤖 Gestão de Bots AERON</h1><p class="muted">Conta oficial: <strong>AERON BOT</strong> · @{{ bot_username }} · <a href="{{ bot_profile_url }}" style="color:#e7c96d">Ver perfil</a> · Logótipo oficial AERON. As três categorias de mensagens são enviadas por esta mesma conta.</p><p class="muted">O remetente e o avatar são únicos: AERON BOT com o logótipo oficial. Aqui podes editar os textos e ativar/desativar cada tipo de mensagem. A conta não tem permissões de administração.</p><div class="grid"><section class="card"><h2>👋 Bot de boas-vindas</h2><p class="muted">Envia uma única mensagem privada quando uma conta é criada e inicia sessão pela primeira vez.</p><form data-type="welcome"><label><input type="checkbox" name="enabled" checked> Ativo</label><label>Título da mensagem privada<input name="title_template" maxlength="200" placeholder="Bem-vindo à AERON!"></label><label>Mensagem (usa {username} e {name})<textarea name="message_template" rows="5" placeholder="Bem-vindo à AERON, @{username}!">👋 Olá, @{username}! Bem-vindo(a) à AERON!\n\nEstamos muito felizes por te receber nesta comunidade criada para todos os apaixonados pelo mundo automóvel. 🏎️\n\nAqui podes partilhar os teus projetos, mostrar a tua máquina, conhecer pessoas com os mesmos interesses, participar em grupos, descobrir novidades e fazer parte de uma comunidade que vive a paixão pelos automóveis.\n\nAlgumas sugestões para começares:\n- Completa o teu perfil.\n- Faz a tua primeira publicação.\n- Descobre outros membros.\n- Entra nos grupos da comunidade.\n- Partilha a tua paixão!\n\nSe precisares de ajuda, estamos aqui para ti.\n\nObrigado por fazeres parte desta viagem!\n\nAERON — MASTERING PERFORMANCE 🏁</textarea></label><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn" type="submit">Guardar bot</button></div></form></section><section class="card"><h2>🎂 Bot de aniversários</h2><p class="muted">Envia automaticamente uma mensagem privada ao aniversariante, uma vez por ano, apenas no dia do aniversário. O prémio de 1500 moedas continua associado à publicação no próprio dia.</p><form data-type="birthday"><label><input type="checkbox" name="enabled" checked> Ativo</label><label>Título da mensagem privada<input name="title_template" maxlength="200" placeholder="Feliz aniversário!"></label><label>Mensagem (usa {username})<textarea name="message_template" rows="5">🥳 MOTOR LIGADO, @{username}! Hoje é dia de festa!\n\nA tua comunidade AERON deseja-te um fantástico aniversário! 🎂\n\nQue nunca te faltem:\n🏆 Conquistas para celebrar.\n❤️ Pessoas especiais para acompanhar.\n🔥 Paixão para continuar a sonhar.\n🚘 Estradas para descobrir.\n✨ Motivos para sorrir todos os dias.\n\nObrigado por fazeres parte da família AERON.\n\nEsperamos que tenhas um dia extraordinário e um novo ano cheio de coisas boas!\n\nAERON — MASTERING PERFORMANCE 🏁</textarea></label><small>A mensagem privada é enviada apenas ao aniversariante. Os amigos podem receber a notificação social habitual. O bónus de 1500 moedas continua associado à publicação no próprio dia.</small><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn" type="submit">Guardar bot</button></div></form></section><section class="card"><h2>📢 Bot de avisos</h2><p class="muted">Envia comunicados oficiais por mensagem privada a toda a comunidade quando a administração os publica.</p><form data-type="announcement"><label><input type="checkbox" name="enabled" checked> Ativo</label><label>Título da mensagem privada<input name="title_template" maxlength="200" placeholder="Novidades AERON"></label><label>Mensagem padrão<textarea name="message_template" rows="6">🛡️ INFORMAÇÃO DA EQUIPA AERON\n\nCaro(a) membro,\n\nA administração da AERON pretende informar todos os membros sobre o seguinte assunto:\n\nAssunto: {title}\n\n{message}\n\nEsta comunicação é dirigida à comunidade para garantir que todos os utilizadores têm acesso à mesma informação.\n\nAgradecemos a tua compreensão e participação.\n\nCom os melhores cumprimentos,\n\nAdministração AERON\nAERON — MASTERING PERFORMANCE</textarea></label><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn" type="submit">Guardar bot</button></div></form><hr style="border-color:#354d6c;margin:18px 0"><h3>Enviar aviso a todos</h3><p class="muted">Escreve o título e o texto. O aviso ficará disponível em /avisos e será enviado por mensagem privada pelo bot.</p><form id="broadcast-form"><label>Título<input name="title" required maxlength="160"></label><label>Mensagem<textarea name="message" required rows="4" maxlength="4000"></textarea></label><label><input type="checkbox" name="pinned" checked> Fixar aviso no site</label><button class="btn">Publicar e notificar todos</button></form></section></div><p id="status" class="muted" role="status"></p></main><script>const statusBox=document.getElementById('status');async function sendForm(form,url){const data=new FormData(form);if(form.querySelector('[name=verified]'))data.set('verified',form.querySelector('[name=verified]').checked?'true':'false');if(form.querySelector('[name=enabled]'))data.set('enabled',form.querySelector('[name=enabled]').checked?'true':'false');if(form.querySelector('[name=pinned]'))data.set('pinned',form.querySelector('[name=pinned]').checked?'true':'false');const r=await fetch(url,{method:'POST',credentials:'same-origin',body:data});const d=await r.json();if(!r.ok)throw Error(d.error||'Não foi possível guardar.');return d}document.querySelectorAll('form[data-type]').forEach(form=>{fetch('/admin/api/bots/'+form.dataset.type,{credentials:'same-origin'}).then(r=>r.json()).then(d=>{if(!d.config)return;for(const [k,v] of Object.entries(d.config)){const field=form.elements[k];if(field){if(field.type==='checkbox')field.checked=!!v;else if(field.type!=='file')field.value=v??''}}}).catch(()=>{});form.addEventListener('submit',async e=>{e.preventDefault();try{await sendForm(form,'/admin/api/bots/'+form.dataset.type);statusBox.textContent='Configuração guardada.'}catch(x){statusBox.textContent=x.message}})});document.querySelectorAll('[data-send-bot]').forEach(button=>button.addEventListener('click',async()=>{const form=button.closest('form[data-type]');if(!form)return;button.disabled=true;try{await sendForm(form,'/admin/api/bots/'+button.dataset.sendBot);const r=await fetch('/admin/api/bots/'+button.dataset.sendBot+'/send',{method:'POST',credentials:'same-origin'});const d=await r.json();if(!r.ok)throw Error(d.error||'Não foi possível enviar.');statusBox.textContent='Mensagem privada enviada a '+d.sent+' utilizador(es).'}catch(e){statusBox.textContent=e.message}finally{button.disabled=false}}));document.getElementById('broadcast-form').addEventListener('submit',async e=>{e.preventDefault();try{await sendForm(e.target,'/admin/api/bots/broadcast');e.target.reset();statusBox.textContent='Aviso publicado e enviado aos utilizadores.'}catch(x){statusBox.textContent=x.message}});</script></html>""", bot_username=(bot_user.username if bot_user else AERON_BOT_USERNAME), bot_profile_url=(_aeron_profile_url(bot_user) if bot_user else "/desktop/home"))
 
 @app.route("/uploads/aeron_bots/<path:filename>")
 def aeron_serve_bot_avatar(filename):
@@ -28595,6 +28647,7 @@ def aeron_api_group_detail(group_id):
         message_items.append({
             "id": message.id,
             "user_id": message.user_id,
+            "public_id": _aeron_public_id(author) if author else None,
             "username": author.username if author else "utilizador",
             "name": (getattr(author, "nome", None) or author.username) if author else "Utilizador",
             "avatar": normalizar_avatar_aeron(getattr(author, "avatar", None)) if author else "/avatar/default.png",
