@@ -641,6 +641,14 @@ def _aeron_public_category(user, requested=None):
     extra_model = globals().get("UserProfileExtra")
     extra = extra_model.query.filter_by(user_id=user.id).first() if extra_model else None
     public_role = str(getattr(extra, "public_role", "") or "").strip().lower() if extra else ""
+    sponsor_model = globals().get("AeronSponsorRole")
+    if sponsor_model:
+        agora = datetime.utcnow()
+        ativo = sponsor_model.query.filter_by(user_id=user.id).filter(
+            db.or_(sponsor_model.kind == "permanent", sponsor_model.expires_at > agora)
+        ).first()
+        if ativo:
+            return "sponsor"
     if role in ("patrocinador", "sponsor") or public_role in ("patrocinador", "sponsor"):
         return "sponsor"
     badge_model = globals().get("AeronVerifiedBadge")
@@ -685,18 +693,19 @@ def _aeron_assign_public_id(user, category=None):
             ]
             value = str(max(usados, default=10000) + 1)
     elif categoria == "sponsor":
-        match_atual = re.fullmatch(r"Patrocinador #([0-9]+)", atual, re.I)
-        if match_atual:
-            value = f"Patrocinador #{int(match_atual.group(1))}"
+        sponsor_model = globals().get("AeronSponsorRole")
+        grants = sponsor_model.query.filter_by(user_id=user.id).order_by(sponsor_model.created_at.desc()).all() if sponsor_model else []
+        agora = datetime.utcnow()
+        grant = next((g for g in grants if g.kind == "permanent" or (g.expires_at and g.expires_at > agora)), None)
+        if grant:
+            value = f"#{int(grant.public_number)}" if grant.kind == "temporary" else f"Patrocinador #{int(grant.public_number)}"
         else:
-            usados = []
-            for c in User.query.all():
-                if c.id == user.id or _aeron_public_category(c) != "sponsor":
-                    continue
-                match = re.fullmatch(r"Patrocinador #([0-9]+)", str(getattr(c, "public_id", "") or ""), re.I)
-                if match:
-                    usados.append(int(match.group(1)))
-            value = f"Patrocinador #{max(usados, default=0) + 1}"
+            # Compatibilidade com cargos antigos; estes serão normalizados para patrocinador permanente.
+            match_atual = re.fullmatch(r"(?:Patrocinador\s*)?#([0-9]+)", atual, re.I)
+            if match_atual:
+                value = f"Patrocinador #{int(match_atual.group(1))}"
+            else:
+                value = "Patrocinador #1"
     else:
         if atual.isdigit() and 1 <= int(atual) < 10000 and atual == f"{int(atual):02d}":
             value = atual
@@ -725,9 +734,12 @@ def _aeron_normalize_public_identifier(identifier):
     if not raw:
         return ""
     raw = re.sub(r"\s+", " ", raw)
-    sponsor = re.fullmatch(r"patrocinador\s*#?\s*([0-9]+)", raw, re.I)
-    if sponsor:
-        return f"Patrocinador #{int(sponsor.group(1))}"
+    sponsor_permanent = re.fullmatch(r"patrocinador\s*#?\s*([0-9]+)", raw, re.I)
+    if sponsor_permanent:
+        return f"Patrocinador #{int(sponsor_permanent.group(1))}"
+    sponsor_temporary = re.fullmatch(r"#\s*([0-9]+)", raw, re.I)
+    if sponsor_temporary:
+        return f"#{int(sponsor_temporary.group(1))}"
     if raw.isdigit():
         number = int(raw)
         # IDs de utilizador são sempre apresentados com dois dígitos.
@@ -737,8 +749,40 @@ def _aeron_normalize_public_identifier(identifier):
     return raw
 
 
+def _aeron_cleanup_expired_sponsors():
+    """Expira cargos temporários e repõe o ID público normal sem mexer no ID interno."""
+    sponsor_model = globals().get("AeronSponsorRole")
+    if not sponsor_model:
+        return
+    now = datetime.utcnow()
+    expired = sponsor_model.query.filter(sponsor_model.kind == "temporary", sponsor_model.expires_at <= now).all()
+    if not expired:
+        return
+    affected = {grant.user_id for grant in expired}
+    for grant in expired:
+        db.session.delete(grant)
+    db.session.flush()
+    for uid in affected:
+        conta = User.query.get(uid)
+        if conta and not sponsor_model.query.filter_by(user_id=uid, kind="permanent").first():
+            _aeron_assign_public_id(conta, "user")
+    db.session.commit()
+
+
+def _aeron_next_permanent_sponsor_number():
+    row = AeronSponsorSequence.query.get(1)
+    if not row:
+        row = AeronSponsorSequence(id=1, last_number=0)
+        db.session.add(row)
+        db.session.flush()
+    row.last_number = int(row.last_number or 0) + 1
+    return row.last_number
+
+
 def _aeron_resolve_public_user(identifier):
     """Resolve exclusivamente pelo ID público; nunca interpreta 02 como User.id=2."""
+    if "AeronSponsorRole" in globals():
+        _aeron_cleanup_expired_sponsors()
     raw = re.sub(r"\s+", " ", str(identifier or "").strip())
     if not raw:
         return None
@@ -758,8 +802,11 @@ def _aeron_resolve_public_user(identifier):
 def _aeron_profile_identifier(user):
     """Segmento seguro e estável para URLs públicas de perfil."""
     public_id = str(_aeron_public_id(user) or "").strip()
-    if public_id.lower().startswith("patrocinador #"):
-        return "patrocinador-" + public_id.rsplit("#", 1)[-1]
+    if re.fullmatch(r"#[0-9]+", public_id):
+        return "sponsor-temp-" + public_id[1:]
+    permanent = re.fullmatch(r"Patrocinador #([0-9]+)", public_id, re.I)
+    if permanent:
+        return "sponsor-permanent-" + permanent.group(1)
     return public_id
 
 
@@ -3986,6 +4033,16 @@ def criar_post():
             user.moedas = int(user.moedas or 0) - 2500
             db.session.add(AeronSponsoredPost(post_id=post.id, user_id=user.id,
                 amount=2500, starts_at=agora, expires_at=agora + timedelta(hours=24)))
+            # O autor recebe o cargo temporário de patrocinador durante as mesmas 24 horas.
+            if "AeronSponsorRole" in globals():
+                active_temp = AeronSponsorRole.query.filter_by(kind="temporary").filter(AeronSponsorRole.expires_at > agora).all()
+                used_numbers = {int(g.public_number) for g in active_temp}
+                temp_number = 1
+                while temp_number in used_numbers:
+                    temp_number += 1
+                db.session.add(AeronSponsorRole(user_id=user.id, kind="temporary", public_number=temp_number,
+                    starts_at=agora, expires_at=agora + timedelta(hours=24), created_by=None))
+                _aeron_assign_public_id(user, "sponsor")
             db.session.add(AeronCoinTransaction(user_id=user.id, admin_id=None,
                 amount=-2500, balance_after=user.moedas,
                 reason="Publicação patrocinada por 24 horas", source="sponsored_post"))
@@ -8646,8 +8703,9 @@ h1{{font-size:clamp(25px,4vw,34px);color:#ef4444;margin:8px 0}}.muted{{color:#9c
 .admin-action{{padding:12px;border:1px solid #475569;border-radius:9px;background:#1e293b;color:#f8fafc;font-weight:800;cursor:pointer}}.notice{{margin-top:22px;color:#cbd5e1;font-size:13px;min-height:20px}}@media(max-width:760px){{.grid{{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}}}}
 @media(max-width:430px){{.grid{{grid-template-columns:1fr}}body{{padding:18px 12px}}}}
 </style></head><body><main><div class="top"><div><div class="muted">AERON · FERRAMENTAS DO SISTEMA</div><h1>🛡 PAINEL ADMIN</h1><p class="muted">Sessão de administrador: <b>{nome}</b></p></div><a class="back" href="/desktop/home">← Voltar à AERON</a></div>
-<section style="margin-top:22px;padding:18px;border:1px solid #806b35;border-radius:14px;background:#111827"><h2 style="margin:0 0 8px;color:#e7c96d">🪙 Administração · Adicionar moedas</h2><p class="muted">Introduz o ID do utilizador e a quantidade de moedas a adicionar.</p><form id="admin-coins-form" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px"><label>ID público do utilizador<input name="user_id" type="text" placeholder="Ex.: 02, 10001 ou Patrocinador 2" required style="display:block;width:100%;padding:11px;margin-top:6px;border-radius:8px;background:#0b1423;color:white;border:1px solid #475569"></label><label>Quantidade de moedas<input name="moedas" type="number" min="1" max="100000000" required style="display:block;width:100%;padding:11px;margin-top:6px;border-radius:8px;background:#0b1423;color:white;border:1px solid #475569"></label><button style="align-self:end;padding:12px;border:0;border-radius:9px;background:#d7b85f;color:#111827;font-weight:900;cursor:pointer">Adicionar moedas</button></form><div id="admin-coins-result" class="muted" aria-live="polite"></div></section>
+<section style="margin-top:22px;padding:18px;border:1px solid #806b35;border-radius:14px;background:#111827"><h2 style="margin:0 0 8px;color:#e7c96d">🪙 Administração · Adicionar moedas</h2><p class="muted">Introduz o ID do utilizador e a quantidade de moedas a adicionar.</p><form id="admin-coins-form" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px"><label>ID público do utilizador<input name="user_id" type="text" placeholder="Ex.: 02, 10001 ou #2" required style="display:block;width:100%;padding:11px;margin-top:6px;border-radius:8px;background:#0b1423;color:white;border:1px solid #475569"></label><label>Quantidade de moedas<input name="moedas" type="number" min="1" max="100000000" required style="display:block;width:100%;padding:11px;margin-top:6px;border-radius:8px;background:#0b1423;color:white;border:1px solid #475569"></label><button style="align-self:end;padding:12px;border:0;border-radius:9px;background:#d7b85f;color:#111827;font-weight:900;cursor:pointer">Adicionar moedas</button></form><div id="admin-coins-result" class="muted" aria-live="polite"></div></section>
 <section style="margin-top:16px;padding:18px;border:1px solid #334155;border-radius:14px;background:#111827"><h2 style="margin:0 0 12px;color:#e7c96d">🏅 Verificação e cargos</h2><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px"><button class="admin-action" onclick="perfilAdmin('verified')">Atribuir/remover verificado</button><button class="admin-action" onclick="perfilAdmin('role')">Alterar cargo do perfil</button></div><div id="admin-profile-result" class="muted" style="margin-top:10px"></div></section>
+<section style="margin-top:16px;padding:18px;border:1px solid #806b35;border-radius:14px;background:#111827"><h2 style="margin:0 0 8px;color:#e7c96d">⭐ Gestão de patrocinadores</h2><p class="muted">Atribui um cargo temporário (24 horas) ou permanente, altera o tipo ou remove o cargo. Usa o ID público da conta.</p><form id="admin-sponsor-form" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;align-items:end"><label>ID público<input name="user_id" required placeholder="Ex.: 02, #1, 10001" style="display:block;width:100%;padding:11px;margin-top:6px;border-radius:8px;background:#0b1423;color:white;border:1px solid #475569"></label><label>Tipo de patrocinador<select name="kind" style="display:block;width:100%;padding:11px;margin-top:6px;border-radius:8px;background:#0b1423;color:white;border:1px solid #475569"><option value="temporary">Temporário · 24 horas</option><option value="permanent">Permanente</option></select></label><label>Ação<select name="action" style="display:block;width:100%;padding:11px;margin-top:6px;border-radius:8px;background:#0b1423;color:white;border:1px solid #475569"><option value="assign">Adicionar / alterar</option><option value="remove">Retirar patrocinador</option></select></label><button style="padding:12px;border:0;border-radius:9px;background:#d7b85f;color:#111827;font-weight:900;cursor:pointer">Guardar patrocinador</button></form><div id="admin-sponsor-result" class="muted" style="margin-top:10px" aria-live="polite"></div></section>
 <div class="grid">
 <div class="card"><button onclick="acao('ban')">🚫
 Banir Utilizador</button></div>
@@ -8716,7 +8774,8 @@ async function acao(tipo){{
  }}catch(e){{n.textContent='Não foi possível concluir: '+e.message;}}
 }}
 const coinsForm=document.getElementById('admin-coins-form');if(coinsForm)coinsForm.addEventListener('submit',async e=>{{e.preventDefault();const f=new FormData(e.target);const out=document.getElementById('admin-coins-result');try{{const d=await enviar('/admin/add-moedas','POST',{{user_id:String(f.get('user_id')||'').trim(),moedas:Number(f.get('moedas'))}});out.textContent='Moedas adicionadas. Novo saldo: '+d.moedas;e.target.reset()}}catch(x){{out.textContent=x.message}}}});
-async function perfilAdmin(tipo){{const out=document.getElementById('admin-profile-result');let id=prompt('ID público do utilizador (ex.: 02, 10001 ou Patrocinador 2):');if(!id)return;id=id.trim();try{{if(tipo==='verified'){{const valor=confirm('OK = atribuir selo verificado; Cancelar = remover selo.');const d=await enviar('/admin/verified/'+encodeURIComponent(id),'POST',{{verified:valor}});out.textContent=d.message;}}else{{const cargo=prompt('Cargo: user, moderator, admin, verificado ou patrocinador','user');if(!cargo)return;const d=await enviar('/admin/profile-role','POST',{{user_id:String(id),role:cargo.toLowerCase()}});out.textContent=d.message;}}}}catch(e){{out.textContent=e.message}}}}
+const sponsorForm=document.getElementById('admin-sponsor-form');if(sponsorForm)sponsorForm.addEventListener('submit',async e=>{{e.preventDefault();const f=new FormData(e.target);const out=document.getElementById('admin-sponsor-result');try{{const d=await enviar('/admin/sponsors','POST',{{user_id:String(f.get('user_id')||'').trim(),kind:String(f.get('kind')||'temporary'),action:String(f.get('action')||'assign')}});out.textContent=d.message||'Patrocinador atualizado.';}}catch(x){{out.textContent=x.message}}}});
+async function perfilAdmin(tipo){{const out=document.getElementById('admin-profile-result');let id=prompt('ID público do utilizador (ex.: 02, 10001 ou #2):');if(!id)return;id=id.trim();try{{if(tipo==='verified'){{const valor=confirm('OK = atribuir selo verificado; Cancelar = remover selo.');const d=await enviar('/admin/verified/'+encodeURIComponent(id),'POST',{{verified:valor}});out.textContent=d.message;}}else{{const cargo=prompt('Cargo: user, moderator, admin, verificado ou patrocinador','user');if(!cargo)return;const d=await enviar('/admin/profile-role','POST',{{user_id:String(id),role:cargo.toLowerCase()}});out.textContent=d.message;}}}}catch(e){{out.textContent=e.message}}}}
 </script></body></html>'''
 
 
@@ -8774,15 +8833,74 @@ def aeron_admin_profile_role():
         if target.id == 1 and role != "admin": return jsonify(error="Não podes retirar o cargo de uma conta principal de administração."), 403
         target.role = role
         extra.public_role = valid[role]
+        if role == "user" and "AeronSponsorRole" in globals():
+            AeronSponsorRole.query.filter_by(user_id=uid).delete(synchronize_session=False)
         _aeron_assign_public_id(target, role)
     else:
-        extra.public_role = valid[role]
+        if role == "patrocinador" and "AeronSponsorRole" in globals():
+            AeronSponsorRole.query.filter_by(user_id=uid).delete(synchronize_session=False)
+            number = _aeron_next_permanent_sponsor_number()
+            db.session.add(AeronSponsorRole(user_id=uid, kind="permanent", public_number=number,
+                starts_at=datetime.utcnow(), expires_at=None, created_by=admin.id))
+            extra.public_role = None
+        else:
+            extra.public_role = valid[role]
         _aeron_assign_public_id(target, role)
         if role == "verificado":
             badge = AeronVerifiedBadge.query.filter_by(user_id=uid).first()
             if not badge: db.session.add(AeronVerifiedBadge(user_id=uid, reason="Cargo atribuído manualmente pela administração"))
     db.session.commit()
     return jsonify(status="ok", message=f"Cargo {valid[role]} atribuído a @{target.username}.")
+
+@app.route("/admin/sponsors", methods=["POST"])
+def aeron_admin_manage_sponsors():
+    admin = mobile_user_atual()
+    if not admin or not _aeron_is_admin(admin):
+        return jsonify(error="Sem permissão."), 403
+    data = request.get_json(silent=True) or {}
+    target = _aeron_resolve_public_user(data.get("user_id"))
+    if not target:
+        return jsonify(error="Conta não encontrada pelo ID público indicado."), 404
+    if _aeron_is_bot_account(target):
+        return jsonify(error="O AERON BOT não pode receber cargos de patrocinador."), 403
+    action = str(data.get("action") or "assign").lower()
+    if action == "remove":
+        AeronSponsorRole.query.filter_by(user_id=target.id).delete(synchronize_session=False)
+        extra = UserProfileExtra.query.filter_by(user_id=target.id).first()
+        if extra and str(extra.public_role or "").lower() in ("patrocinador", "sponsor"):
+            extra.public_role = None
+        _aeron_assign_public_id(target, "user")
+        db.session.commit()
+        return jsonify(status="ok", message=f"Cargo de patrocinador retirado de @{target.username}. ID normal restaurado: {target.public_id}.")
+    kind = str(data.get("kind") or "temporary").lower()
+    if kind not in ("temporary", "permanent"):
+        return jsonify(error="Escolhe temporário ou permanente."), 400
+    # Alterar significa substituir qualquer cargo anterior de patrocinador.
+    AeronSponsorRole.query.filter_by(user_id=target.id).delete(synchronize_session=False)
+    if kind == "permanent":
+        number = _aeron_next_permanent_sponsor_number()
+        grant = AeronSponsorRole(user_id=target.id, kind="permanent", public_number=number,
+            starts_at=datetime.utcnow(), expires_at=None, created_by=admin.id)
+        label = f"Patrocinador #{number}"
+    else:
+        now = datetime.utcnow()
+        active = AeronSponsorRole.query.filter_by(kind="temporary").filter(AeronSponsorRole.expires_at > now).all()
+        used = {int(g.public_number) for g in active}
+        number = 1
+        while number in used:
+            number += 1
+        grant = AeronSponsorRole(user_id=target.id, kind="temporary", public_number=number,
+            starts_at=now, expires_at=now + timedelta(hours=24), created_by=admin.id)
+        label = f"#{number} (24 horas)"
+    db.session.add(grant)
+    extra = UserProfileExtra.query.filter_by(user_id=target.id).first()
+    if extra and str(extra.public_role or "").lower() in ("patrocinador", "sponsor"):
+        extra.public_role = None
+    db.session.flush()
+    _aeron_assign_public_id(target, "sponsor")
+    db.session.commit()
+    return jsonify(status="ok", message=f"{label} atribuído a @{target.username}. ID público: {target.public_id}.", public_id=target.public_id)
+
 
 @app.route("/desktop/switch-account", methods=["GET"])
 def aeron_desktop_switch_account():
@@ -25524,9 +25642,11 @@ def _aeron_public_badges(user):
     elif role in ("moderator", "moderador"):
         badges.append({"label": "MOD", "kind": "moderator"})
     try:
-        sponsor_model = globals().get("AeronSponsoredPost")
+        sponsor_model = globals().get("AeronSponsorRole")
         is_sponsor = public_role in ("patrocinador", "sponsor")
-        if sponsor_model and sponsor_model.query.filter_by(user_id=user.id).filter(sponsor_model.expires_at > datetime.utcnow()).first():
+        if sponsor_model and sponsor_model.query.filter_by(user_id=user.id).filter(
+            db.or_(sponsor_model.kind == "permanent", sponsor_model.expires_at > datetime.utcnow())
+        ).first():
             is_sponsor = True
         if is_sponsor:
             badges.append({"label": "PATROCINADOR", "kind": "sponsor"})
@@ -25784,8 +25904,12 @@ def aeron_desktop_public_profile(identifier):
         return redirect("/desktop")
     # O URL usa o ID público. Não converter para inteiro nem consultar User.id.
     target = _aeron_resolve_public_user(identifier)
-    if not target and str(identifier).lower().startswith("patrocinador-"):
+    if not target and str(identifier).lower().startswith("sponsor-temp-"):
+        target = _aeron_resolve_public_user("#" + str(identifier).rsplit("-", 1)[-1])
+    if not target and str(identifier).lower().startswith("sponsor-permanent-"):
         target = _aeron_resolve_public_user("Patrocinador #" + str(identifier).rsplit("-", 1)[-1])
+    if not target and str(identifier).lower().startswith("sponsor-"):
+        target = _aeron_resolve_public_user("Patrocinador #" + str(identifier).rsplit("-", 1)[-1]) or _aeron_resolve_public_user("#" + str(identifier).rsplit("-", 1)[-1])
     if not target:
         return "Perfil não encontrado.", 404
 
@@ -25936,7 +26060,13 @@ def aeron_desktop_public_profile(identifier):
     banner_html = f'<div style="height:170px;background:center/cover url(\'/banner/{banner}\');border-radius:14px"></div>' if banner else ""
     extra = UserProfileExtra.query.filter_by(user_id=target.id).first()
     verified = bool(AeronVerifiedBadge.query.filter_by(user_id=target.id).first()) or _aeron_atualizar_selo_verificado(target)
-    role_label = (extra.public_role if extra and extra.public_role else None) or ("Conta oficial AERON" if str(target.role).lower() == "bot" else "Administrador" if target.role in ("admin", "administrator") else "Moderador" if target.role in ("moderator", "moderador") else "Utilizador")
+    sponsor_grant = AeronSponsorRole.query.filter_by(user_id=target.id).filter(
+        db.or_(AeronSponsorRole.kind == "permanent", AeronSponsorRole.expires_at > datetime.utcnow())
+    ).order_by(AeronSponsorRole.created_at.desc()).first() if "AeronSponsorRole" in globals() else None
+    if sponsor_grant:
+        role_label = (f"Patrocinador #{sponsor_grant.public_number}" if sponsor_grant.kind == "permanent" else f"Patrocinador temporário · #{sponsor_grant.public_number}")
+    else:
+        role_label = (extra.public_role if extra and extra.public_role else None) or ("Conta oficial AERON" if str(target.role).lower() == "bot" else "Administrador" if target.role in ("admin", "administrator") else "Moderador" if target.role in ("moderator", "moderador") else "Utilizador")
     links=[]
     try: links=json.loads(extra.external_links_json or "[]")[:3] if extra else []
     except Exception: links=[]
@@ -26783,6 +26913,25 @@ class AeronSponsoredPost(db.Model):
     starts_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
     expires_at = db.Column(db.DateTime, nullable=False, index=True)
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+
+class AeronSponsorRole(db.Model):
+    """Cargo de patrocinador atribuído pela administração ou por publicação patrocinada."""
+    __tablename__ = "aeron_sponsor_roles"
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    kind = db.Column(db.String(20), nullable=False, default="temporary", index=True)  # temporary | permanent
+    public_number = db.Column(db.Integer, nullable=False)
+    starts_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    expires_at = db.Column(db.DateTime, nullable=True, index=True)
+    created_by = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+
+class AeronSponsorSequence(db.Model):
+    __tablename__ = "aeron_sponsor_sequence"
+    id = db.Column(db.Integer, primary_key=True)
+    last_number = db.Column(db.Integer, nullable=False, default=0)
 
 
 class AeronPostEditAudit(db.Model):
@@ -28431,7 +28580,7 @@ def _aeron_reconcile_public_ids_once():
         for numero, u in enumerate(verified, start=10001):
             set_id(u, str(numero))
         for numero, u in enumerate(sponsors, start=1):
-            set_id(u, f"Patrocinador #{numero}")
+            set_id(u, f"#{numero}")
         for numero, u in enumerate(normais, start=1):
             set_id(u, f"{numero:02d}")
 
@@ -29799,7 +29948,7 @@ def aeron_inject_global_notice_and_update(response):
             html = response.get_data(as_text=True)
             if "</body>" in html and "aeron-global-update-check" not in html:
                 current = str(os.environ.get("AERON_APP_VERSION", "1.0.0"))
-                script = r'''<style>#aeron-update-modal{position:fixed;inset:0;z-index:999999;background:#030712d9;display:none;place-items:center;padding:20px}#aeron-update-modal>div{max-width:520px;width:100%;background:#101d30;border:1px solid #c9a84f;border-radius:18px;padding:24px;color:#eef4ff;font:15px Arial}#aeron-update-modal button{padding:12px 16px;border:0;border-radius:9px;background:#e4c46a;font-weight:bold;cursor:pointer}</style><div id="aeron-update-modal"><div><h2>🚀 Nova atualização AERON</h2><p id="aeron-update-version"></p><pre id="aeron-update-changes" style="white-space:pre-wrap;color:#b9c8dc"></pre><button id="aeron-update-now">Atualizar e reiniciar</button><button id="aeron-update-later" style="background:#2b405e;color:white;margin-left:8px">Mais tarde</button></div></div><script id="aeron-global-update-check">(function(){const version=localStorage.getItem('aeron_client_version')||__AERON_VERSION__;fetch('/api/aeron/onboarding/status',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).then(d=>{if(d&&d.required&&location.pathname!='/onboarding/referral')location.replace('/onboarding/referral')}).catch(()=>{});if(location.pathname === '/mobile/home')fetch('/mobile/me',{credentials:'same-origin'}).then(r=>{if(!r.ok||document.getElementById('aeron-quick-menu'))return;const originalMenu=document.querySelector('.menu-button');if(originalMenu)originalMenu.style.display='none';const wrap=document.createElement('div');wrap.id='aeron-quick-menu';wrap.style.cssText='position:fixed;top:14px;right:14px;z-index:99990;display:flex;flex-direction:row-reverse;align-items:center;gap:7px;font:14px Arial';const b=document.createElement('button');b.textContent='⋯';b.title='Mais opções';b.style.cssText='width:42px;height:42px;box-sizing:border-box;border-radius:12px;border:1px solid #b99a4e;background:#101d30;color:#e7c96d;font-size:27px;line-height:1;cursor:pointer;display:grid;place-items:center';const hamburger=document.createElement('button');hamburger.type='button';hamburger.title='Abrir navegação';hamburger.setAttribute('aria-label','Abrir navegação');hamburger.innerHTML='<span style="display:grid;gap:5px;width:19px"><i style="height:2px;background:#e7c96d;border-radius:2px"></i><i style="height:2px;background:#e7c96d;border-radius:2px"></i><i style="height:2px;background:#e7c96d;border-radius:2px"></i></span>';hamburger.style.cssText='width:42px;height:42px;box-sizing:border-box;border-radius:12px;border:1px solid #b99a4e;background:#101d30;color:#e7c96d;cursor:pointer;display:grid;place-items:center;padding:0';const m=document.createElement('div');m.style.cssText='display:none;position:absolute;right:0;top:49px;min-width:190px;background:#101d30;border:1px solid #405776;border-radius:12px;padding:8px;box-shadow:0 12px 30px #0008';[['Partilhar AERON','/share-aeron'],['Salas de voz','/voice-rooms'],['Convites para grupos','/group-invites']].forEach(x=>{const a=document.createElement('a');a.href=x[1];a.textContent=x[0];a.style.cssText='display:block;padding:10px;color:#eef4ff;text-decoration:none;border-radius:8px';m.append(a)});const info=document.createElement('details');info.style.cssText='padding:4px 0;border-top:1px solid #30445f;margin-top:4px';const infoTitle=document.createElement('summary');infoTitle.textContent='Mais informações';infoTitle.style.cssText='display:block;padding:10px;color:#e7c96d;cursor:pointer;font-weight:700';info.append(infoTitle);[['Site informativo AERON','/desktop/info'],['Termos e Condições','/desktop/terms'],['Regras da Comunidade','/desktop/community-rules'],['Regras e Termos AI','/desktop/ai-terms']].forEach(x=>{const a=document.createElement('a');a.href=x[1];a.textContent=x[0];a.style.cssText='display:block;padding:9px 10px 9px 20px;color:#eef4ff;text-decoration:none;border-radius:8px;font-size:13px';info.append(a)});m.append(info);b.onclick=()=>m.style.display=m.style.display==='block'?'none':'block';hamburger.onclick=()=>{if(typeof window.toggleMenu==='function'){window.toggleMenu();return}const menu=document.getElementById('menu')||document.querySelector('details.menu');if(menu){if(menu.tagName==='DETAILS')menu.open=!menu.open;else menu.style.display=menu.style.display==='block'?'none':'block'}};wrap.append(b, hamburger, m);document.body.append(wrap)}).catch(()=>{});async function check(){try{const u=await fetch('/api/aeron/update-check?platform=desktop&current='+encodeURIComponent(version),{credentials:'same-origin'});if(u.ok){const d=await u.json();if(d.has_update){document.getElementById('aeron-update-version').textContent='Versão '+d.version+' disponível.';document.getElementById('aeron-update-changes').textContent=d.changes||'Melhorias e correções.';document.getElementById('aeron-update-modal').style.display='grid';document.getElementById('aeron-update-now').onclick=()=>{localStorage.setItem('aeron_client_version',d.version);location.reload()};document.getElementById('aeron-update-later').onclick=()=>document.getElementById('aeron-update-modal').style.display='none'}}}catch(e){}}check();setInterval(check,120000)})();</script>'''.replace('__AERON_VERSION__', json.dumps(current))
+                script = r'''<style>#aeron-update-modal{position:fixed;inset:0;z-index:999999;background:#030712d9;display:none;place-items:center;padding:20px}#aeron-update-modal>div{max-width:520px;width:100%;background:#101d30;border:1px solid #c9a84f;border-radius:18px;padding:24px;color:#eef4ff;font:15px Arial}#aeron-update-modal button{padding:12px 16px;border:0;border-radius:9px;background:#e4c46a;font-weight:bold;cursor:pointer}</style><div id="aeron-update-modal"><div><h2>🚀 Nova atualização AERON</h2><p id="aeron-update-version"></p><pre id="aeron-update-changes" style="white-space:pre-wrap;color:#b9c8dc"></pre><button id="aeron-update-now">Atualizar e reiniciar</button><button id="aeron-update-later" style="background:#2b405e;color:white;margin-left:8px">Mais tarde</button></div></div><script id="aeron-global-update-check">(function(){const version=localStorage.getItem('aeron_client_version')||__AERON_VERSION__;fetch('/api/aeron/onboarding/status',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).then(d=>{if(d&&d.required&&location.pathname!='/onboarding/referral')location.replace('/onboarding/referral')}).catch(()=>{});if(location.pathname === '/mobile/home')fetch('/mobile/me',{credentials:'same-origin'}).then(r=>{if(!r.ok||document.getElementById('aeron-quick-menu'))return;const originalMenu=document.querySelector('.menu-button');if(originalMenu)originalMenu.style.display='none';const wrap=document.createElement('div');wrap.id='aeron-quick-menu';wrap.style.cssText='position:fixed;top:14px;right:14px;z-index:99990;display:flex;flex-direction:row-reverse;align-items:center;gap:7px;font:14px Arial';const b=document.createElement('button');b.textContent='⋯';b.title='Mais opções';b.style.cssText='width:42px;height:42px;box-sizing:border-box;border-radius:12px;border:1px solid #b99a4e;background:#101d30;color:#e7c96d;font-size:27px;line-height:1;cursor:pointer;display:grid;place-items:center';const hamburger=document.createElement('button');hamburger.type='button';hamburger.title='Abrir navegação';hamburger.setAttribute('aria-label','Abrir navegação');hamburger.innerHTML='<span style="display:grid;gap:5px;width:19px"><i style="height:2px;background:#e7c96d;border-radius:2px"></i><i style="height:2px;background:#e7c96d;border-radius:2px"></i><i style="height:2px;background:#e7c96d;border-radius:2px"></i></span>';hamburger.style.cssText='width:42px;height:42px;box-sizing:border-box;border-radius:12px;border:1px solid #b99a4e;background:#101d30;color:#e7c96d;cursor:pointer;display:grid;place-items:center;padding:0';const m=document.createElement('div');m.style.cssText='display:none;position:absolute;right:0;top:49px;min-width:190px;background:#101d30;border:1px solid #405776;border-radius:12px;padding:8px;box-shadow:0 12px 30px #0008';[['Convites para grupos','/group-invites']].forEach(x=>{const a=document.createElement('a');a.href=x[1];a.textContent=x[0];a.style.cssText='display:block;padding:10px;color:#eef4ff;text-decoration:none;border-radius:8px';m.append(a)});const info=document.createElement('details');info.style.cssText='padding:4px 0;border-top:1px solid #30445f;margin-top:4px';const infoTitle=document.createElement('summary');infoTitle.textContent='Mais informações';infoTitle.style.cssText='display:block;padding:10px;color:#e7c96d;cursor:pointer;font-weight:700';info.append(infoTitle);[['Site informativo AERON','/desktop/info'],['Termos e Condições','/desktop/terms'],['Regras da Comunidade','/desktop/community-rules'],['Regras e Termos AI','/desktop/ai-terms']].forEach(x=>{const a=document.createElement('a');a.href=x[1];a.textContent=x[0];a.style.cssText='display:block;padding:9px 10px 9px 20px;color:#eef4ff;text-decoration:none;border-radius:8px;font-size:13px';info.append(a)});m.append(info);b.onclick=()=>m.style.display=m.style.display==='block'?'none':'block';hamburger.onclick=()=>{if(typeof window.toggleMenu==='function'){window.toggleMenu();return}const menu=document.getElementById('menu')||document.querySelector('details.menu');if(menu){if(menu.tagName==='DETAILS')menu.open=!menu.open;else menu.style.display=menu.style.display==='block'?'none':'block'}};wrap.append(b, hamburger, m);document.body.append(wrap)}).catch(()=>{});async function check(){try{const u=await fetch('/api/aeron/update-check?platform=desktop&current='+encodeURIComponent(version),{credentials:'same-origin'});if(u.ok){const d=await u.json();if(d.has_update){document.getElementById('aeron-update-version').textContent='Versão '+d.version+' disponível.';document.getElementById('aeron-update-changes').textContent=d.changes||'Melhorias e correções.';document.getElementById('aeron-update-modal').style.display='grid';document.getElementById('aeron-update-now').onclick=()=>{localStorage.setItem('aeron_client_version',d.version);location.reload()};document.getElementById('aeron-update-later').onclick=()=>document.getElementById('aeron-update-modal').style.display='none'}}}catch(e){}}check();setInterval(check,120000)})();</script>'''.replace('__AERON_VERSION__', json.dumps(current))
                 html = html.replace("</body>", script + "</body>")
                 response.set_data(html)
                 response.headers["Content-Length"] = str(len(response.get_data()))
