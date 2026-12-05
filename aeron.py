@@ -1633,6 +1633,23 @@ class TicketMessage(db.Model):
     message = db.Column(db.Text, nullable=False)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
+
+class AccountRestrictionEvent(db.Model):
+    """Histórico persistente das punições e respetivas libertações."""
+    __tablename__ = "account_restriction_events"
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    restriction_type = db.Column(db.String(20), nullable=False)  # suspension | ban
+    source = db.Column(db.String(30), nullable=False, default="admin")
+    reason = db.Column(db.Text, nullable=True)
+    applied_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    applied_by = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
+    ends_at = db.Column(db.DateTime, nullable=True)
+    released_at = db.Column(db.DateTime, nullable=True)
+    released_by = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
+    release_notice_shown = db.Column(db.Boolean, nullable=False, default=False)
+    active = db.Column(db.Boolean, nullable=False, default=True, index=True)
+
 class Like(db.Model):
     __tablename__ = "likes"
 
@@ -6502,16 +6519,98 @@ class AdminLog(db.Model):
 # SISTEMA IA
 # =========================================================
 
+def _aeron_record_restriction(user, restriction_type, applied_by=None, reason=None,
+                              ends_at=None, source="admin"):
+    """Regista a punição sem apagar o histórico anterior."""
+    try:
+        AccountRestrictionEvent.query.filter_by(user_id=user.id, active=True).update({
+            "active": False,
+            "released_at": datetime.utcnow(),
+            "release_notice_shown": True,
+        })
+        event = AccountRestrictionEvent(
+            user_id=user.id,
+            restriction_type=restriction_type,
+            source=(source or "admin")[:30],
+            reason=(reason or "Motivo não indicado")[:4000],
+            applied_at=datetime.utcnow(),
+            applied_by=int(applied_by) if applied_by else None,
+            ends_at=ends_at,
+            active=True,
+        )
+        db.session.add(event)
+        db.session.flush()
+        return event
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Não foi possível guardar o histórico da punição da conta %s", user.id)
+        return None
+
+
+def _aeron_release_restriction(user, released_by=None):
+    try:
+        event = AccountRestrictionEvent.query.filter_by(
+            user_id=user.id, active=True
+        ).order_by(AccountRestrictionEvent.applied_at.desc()).first()
+        if event:
+            event.active = False
+            event.released_at = datetime.utcnow()
+            event.released_by = int(released_by) if released_by else None
+            event.release_notice_shown = False
+        return event
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Não foi possível registar a libertação da conta %s", user.id)
+        return None
+
+
+def _aeron_restriction_metadata(user, restriction_type):
+    event = AccountRestrictionEvent.query.filter_by(
+        user_id=user.id, restriction_type=restriction_type
+    ).order_by(AccountRestrictionEvent.applied_at.desc()).first()
+    if event:
+        admin = db.session.get(User, event.applied_by) if event.applied_by else None
+        releaser = db.session.get(User, event.released_by) if event.released_by else None
+        return {
+            "applied_at": event.applied_at,
+            "applied_by": (admin.username if admin else ("AERON AI" if event.source == "ai" else "Sistema AERON")),
+            "reason": event.reason,
+            "until": event.ends_at,
+            "released_at": event.released_at,
+            "released_by": releaser.username if releaser else None,
+            "event_id": event.id,
+        }
+
+    # Compatibilidade com punições antigas, anteriores ao histórico dedicado.
+    actions = ("ban", "ban_ia", "suspension", "block_user") if restriction_type == "ban" else ("suspension", "block_user")
+    action = AdminAction.query.filter(
+        AdminAction.target_type == "user",
+        AdminAction.target_id == str(user.id),
+        AdminAction.action.in_(actions),
+    ).order_by(AdminAction.created_at.desc()).first()
+    admin = db.session.get(User, action.admin_id) if action else None
+    return {
+        "applied_at": action.created_at if action else None,
+        "applied_by": admin.username if admin else "Sistema AERON",
+        "reason": (action.description if action else None) or getattr(user, "ban_reason", None) or getattr(user, "ia_ban_reason", None),
+        "until": getattr(user, "suspenso_ate", None) or getattr(user, "bloqueado_ate", None) or getattr(user, "ia_suspenso_ate", None),
+        "released_at": None,
+        "released_by": None,
+        "event_id": None,
+    }
+
+
 def _aeron_account_restriction(user):
     """Estado unificado de banimento/suspensão, com expiração automática."""
     if not user:
         return None
     if getattr(user, "apagado", False):
         return {"status": "apagada", "message": "Esta conta foi apagada."}
-    if getattr(user, "banido", False):
-        return {"status": "banida", "message": "Conta banida permanentemente.", "reason": getattr(user, "ban_reason", None)}
-    if getattr(user, "ia_banido", False):
-        return {"status": "banida", "message": "Conta banida permanentemente pela moderação AERON.", "reason": getattr(user, "ia_ban_reason", None)}
+
+    if getattr(user, "banido", False) or getattr(user, "ia_banido", False):
+        reason = getattr(user, "ban_reason", None) if getattr(user, "banido", False) else getattr(user, "ia_ban_reason", None)
+        metadata = _aeron_restriction_metadata(user, "ban")
+        return {"status": "banida", "message": "Conta banida permanentemente.", "reason": reason or metadata.get("reason"), **metadata}
 
     now = datetime.utcnow()
     for field, label in (
@@ -6521,33 +6620,29 @@ def _aeron_account_restriction(user):
     ):
         until = getattr(user, field, None)
         if until:
-            # As datas da base de dados são guardadas em UTC sem timezone.
             if getattr(until, "tzinfo", None) is not None:
                 until = until.replace(tzinfo=None)
             remaining = (until - now).total_seconds()
             if remaining > 0:
-                seconds = int(remaining)
-                days, rem = divmod(seconds, 86400)
-                hours, rem = divmod(rem, 3600)
-                minutes, secs = divmod(rem, 60)
-                parts = []
-                if days: parts.append(f"{days} dia(s)")
-                if hours: parts.append(f"{hours} hora(s)")
-                if minutes and not days: parts.append(f"{minutes} minuto(s)")
-                if not parts: parts.append(f"{max(1, secs)} segundo(s)")
+                metadata = _aeron_restriction_metadata(user, "suspension")
                 return {
-                    "status": "suspensa",
-                    "message": f"{label}. Tempo restante: " + ", ".join(parts) + ".",
-                    "remaining": seconds,
-                    "until": until.isoformat(),
+                    "status": "suspensa", "message": label,
+                    "remaining": max(1, int(remaining)), "until": until,
+                    "reason": metadata.get("reason") or getattr(user, "ia_ban_reason", None),
+                    **metadata,
                 }
             setattr(user, field, None)
             if field == "bloqueado_ate":
                 user.bloqueado = False
+            # A libertação só é registada depois de todas as datas terem expirado.
+            if not (getattr(user, "suspenso_ate", None) or getattr(user, "bloqueado_ate", None) or getattr(user, "ia_suspenso_ate", None)):
+                _aeron_release_restriction(user)
+                user.bloqueado = False
             db.session.commit()
 
     if getattr(user, "bloqueado", False):
-        return {"status": "suspensa", "message": "Conta bloqueada pela administração."}
+        metadata = _aeron_restriction_metadata(user, "suspension")
+        return {"status": "suspensa", "message": "Conta suspensa pela administração.", "remaining": 0, **metadata}
     return None
 
 
@@ -6558,57 +6653,98 @@ def _aeron_restriction_response(user):
     code = "ACCOUNT_BANNED" if restriction["status"] == "banida" else "ACCOUNT_SUSPENDED"
     return jsonify(
         status="error", code=code, msg=restriction["message"],
-        reason=restriction.get("reason"),
-        remaining=restriction.get("remaining"),
+        reason=restriction.get("reason"), remaining=restriction.get("remaining"),
         suspended_until=restriction.get("until"),
     ), 403
+
+
+def _aeron_restriction_support_token(user_id, event_id):
+    payload = f"{int(user_id)}:{int(event_id or 0)}"
+    signature = hmac.new(str(app.config["SECRET_KEY"]).encode(), payload.encode(), hashlib.sha256).hexdigest()
+    return base64.urlsafe_b64encode(f"{payload}:{signature}".encode()).decode().rstrip("=")
+
+
+def _aeron_verify_restriction_support_token(token):
+    try:
+        raw = base64.urlsafe_b64decode(token + "=" * (-len(token) % 4)).decode()
+        user_id, event_id, signature = raw.split(":", 2)
+        payload = f"{int(user_id)}:{int(event_id)}"
+        expected = hmac.new(str(app.config["SECRET_KEY"]).encode(), payload.encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(signature, expected):
+            return None
+        return int(user_id), int(event_id)
+    except Exception:
+        return None
+
+
+@app.route("/restriction/support", methods=["GET", "POST"])
+def aeron_restriction_support_ticket():
+    """Cria ticket associado à conta bloqueada sem exigir uma sessão autenticada."""
+    token = request.values.get("token", "")
+    verified = _aeron_verify_restriction_support_token(token)
+    if not verified:
+        return "Ligação de suporte inválida ou expirada. Volta ao ecrã da punição.", 403
+    user_id, event_id = verified
+    user = db.session.get(User, user_id)
+    if not user:
+        return "Conta não encontrada.", 404
+    event = db.session.get(AccountRestrictionEvent, event_id) if event_id else None
+    if event and event.user_id != user.id:
+        return "Pedido inválido.", 403
+
+    restriction_type = event.restriction_type if event else ("ban" if user.banido or user.ia_banido else "suspension")
+    title = "Recurso de banimento AERON" if restriction_type == "ban" else "Pedido de suporte — suspensão AERON"
+    reason = (event.reason if event else None) or user.ban_reason or user.ia_ban_reason or "Motivo não registado"
+    applied_at = event.applied_at if event else None
+    applied_by = db.session.get(User, event.applied_by) if event and event.applied_by else None
+    ends_at = event.ends_at if event else (user.suspenso_ate or user.bloqueado_ate or user.ia_suspenso_ate)
+    punishment_data = (
+        f"Conta: {user.username} (ID {user.id})\nTipo: {restriction_type}\n"
+        f"Motivo registado: {reason}\nData/hora da aplicação: {applied_at.isoformat(sep=' ') if applied_at else 'Não disponível'}\n"
+        f"Aplicada por: {applied_by.username if applied_by else ('AERON AI' if event and event.source == 'ai' else 'Sistema AERON')}\n"
+        f"Termina em: {ends_at.isoformat(sep=' ') if ends_at else ('Permanente' if restriction_type == 'ban' else 'Não disponível')}"
+    )
+    if request.method == "POST":
+        message = (request.form.get("message") or "").strip()
+        if len(message) < 10:
+            return "Explica o teu pedido com pelo menos 10 caracteres.", 400
+        ticket = Ticket(user_id=user.id, title=title, priority="high", status="open")
+        db.session.add(ticket)
+        db.session.flush()
+        db.session.add(TicketMessage(
+            ticket_id=ticket.id, sender="user",
+            message=punishment_data + "\n\nPedido do utilizador:\n" + message
+        ))
+        db.session.commit()
+        return render_template_string("""<!doctype html><html lang='pt'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><body style='margin:0;min-height:100vh;display:grid;place-items:center;background:#080d18;color:#eef4ff;font:16px Arial'><main style='max-width:520px;padding:32px;background:#111c30;border:1px solid #d6b64e;border-radius:18px;text-align:center'><h1>Pedido enviado</h1><p>O ticket #{{ ticket_id }} foi associado à tua conta AERON e inclui os dados da punição.</p><a style='color:#f5d46d' href='/desktop'>Voltar ao início</a></main></body></html>""", ticket_id=ticket.id)
+
+    return render_template_string("""<!doctype html><html lang='pt'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>AERON · Pedido de suporte</title><style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;background:#080d18;color:#eef4ff;font:15px Arial}.card{width:min(620px,100%);padding:30px;background:#111c30;border:1px solid #d6b64e;border-radius:18px}p{color:#cbd5e1;line-height:1.6}textarea{width:100%;min-height:150px;padding:13px;border-radius:10px;background:#091225;color:white;border:1px solid #42516a}button{width:100%;margin-top:14px;padding:14px;border:0;border-radius:10px;background:#e7c96d;font-weight:800;cursor:pointer}</style></head><body><main class='card'><h1>ENVIAR PEDIDO DE SUPORTE</h1><p>O teu pedido será associado à conta <b>{{ username }}</b>. Os dados da punição serão incluídos automaticamente no ticket.</p><form method='post'><input type='hidden' name='token' value='{{ token }}'><textarea name='message' minlength='10' maxlength='5000' required placeholder='Explica por que motivo pretendes contestar a punição...'></textarea><button type='submit'>Enviar pedido</button></form></main></body></html>""", username=user.username, token=token)
+
+
+def _aeron_released_html(event):
+    is_ban = event.restriction_type == "ban"
+    heading = "DESBANIDO" if is_ban else "SUSPENSÃO ACABADA"
+    released_at = event.released_at.strftime("%d/%m/%Y às %H:%M:%S UTC") if event.released_at else "Não disponível"
+    return render_template_string("""<!doctype html><html lang='pt'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>AERON · {{ heading }}</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;background:#080d18;color:#eef4ff;font:16px Arial}.card{width:min(600px,100%);padding:36px;text-align:center;background:#111c30;border:1px solid #22c55e;border-radius:20px;box-shadow:0 20px 70px #0008}h1{color:#86efac;font-size:clamp(28px,5vw,40px)}p{color:#cbd5e1;line-height:1.7}a{display:inline-block;margin-top:18px;padding:13px 20px;border-radius:9px;background:#e7c96d;color:#111827;text-decoration:none;font-weight:900}</style></head><body><main class='card'><img src='/static/LOGO/AERON.png' alt='AERON' style='width:76px;height:76px;object-fit:contain'><h1>{{ heading }}</h1><p>A tua conta já pode iniciar sessão e utilizar o AERON normalmente.</p><p><b>Data e hora da libertação:</b><br>{{ released_at }}</p><a href='/desktop'>ENTRAR NO AERON</a></main></body></html>""", heading=heading, released_at=released_at)
 
 
 def _aeron_restriction_html(restriction):
     status = restriction.get("status")
     title = "Conta banida" if status == "banida" else "Conta suspensa"
-    message = str(restriction.get("message") or title)
-    reason = str(restriction.get("reason") or "")
+    reason = str(restriction.get("reason") or "Não foi indicado um motivo.")
     remaining = max(0, int(restriction.get("remaining") or 0))
+    applied_at = restriction.get("applied_at")
+    applied_by = restriction.get("applied_by") or "Sistema AERON"
+    until = restriction.get("until")
+    event_id = restriction.get("event_id") or 0
+    user_id = session.get("user_id")
+    support_token = _aeron_restriction_support_token(user_id, event_id) if user_id else ""
+    date_format = lambda value: value.strftime("%d/%m/%Y às %H:%M:%S UTC") if value else "Não disponível"
     return render_template_string(
-        """<!doctype html><html lang="pt"><head><meta charset="utf-8">
-        <meta name="viewport" content="width=device-width,initial-scale=1">
-        <title>AERON · {{ title }}</title>
-        <style>
-        *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;
-        background:radial-gradient(circle at top,#17243a,#070b13 70%);color:#eef4ff;
-        font:16px Arial,sans-serif;padding:20px}.card{max-width:620px;width:100%;padding:32px;
-        border:1px solid #713b45;border-radius:20px;background:#111827;text-align:center;
-        box-shadow:0 20px 70px #0008} .logo{width:64px;height:64px;object-fit:contain}
-        h1{font-size:clamp(28px,5vw,40px);color:#f87171;margin:18px 0 12px}
-        p{line-height:1.65;color:#cbd5e1}.reason{padding:12px;border-radius:10px;
-        background:#251d14;color:#fbbf24}.time{font-size:20px;font-weight:800;color:#facc15;
-        margin:22px 0}.note{font-size:13px;color:#94a3b8}
-        a{display:inline-block;margin-top:18px;padding:11px 18px;border-radius:9px;
-        color:#111827;background:#e7c96d;text-decoration:none;font-weight:800}
-        </style></head><body><main class="card">
-        <img class="logo" src="/static/LOGO/AERON.png" alt="AERON">
-        <h1>{{ title }}</h1><p>{{ message }}</p>
-        {% if reason %}<p class="reason"><b>Motivo:</b> {{ reason }}</p>{% endif %}
-        {% if remaining > 0 %}<div class="time">Tempo restante: <span id="countdown"></span></div>
-        <p class="note">O acesso será reposto automaticamente quando a suspensão terminar. Não precisas de iniciar sessão novamente.</p>
-        {% else %}<p class="note">Esta restrição mantém-se até ser retirada pela administração AERON.</p>{% endif %}
-        <a href="/logout">Terminar sessão</a>
-        </main>
-        {% if remaining > 0 %}<script>
-        let left={{ remaining|tojson }};
-        const out=document.getElementById('countdown');
-        function tick(){
-          if(left<=0){out.textContent='Acesso a ser reposto…';location.replace('/desktop/home');return;}
-          const d=Math.floor(left/86400),h=Math.floor((left%86400)/3600),
-                m=Math.floor((left%3600)/60),sec=left%60;
-          out.textContent=(d?d+'d ':'')+(h?String(h).padStart(2,'0')+':':'')+
-            String(m).padStart(2,'0')+':'+String(sec).padStart(2,'0');
-          left--;setTimeout(tick,1000);
-        }tick();
-        </script>{% endif %}
-        </body></html>""",
-        title=title, message=message, reason=reason, remaining=remaining
+        """<!doctype html><html lang='pt'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>AERON · {{ title }}</title><style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(circle at top,#17243a,#070b13 70%);color:#eef4ff;font:16px Arial;padding:20px}.card{max-width:660px;width:100%;padding:32px;border:1px solid #713b45;border-radius:20px;background:#111827;text-align:center;box-shadow:0 20px 70px #0008}.logo{width:70px;height:70px;object-fit:contain}h1{font-size:clamp(28px,5vw,40px);color:#f87171;margin:18px 0 12px}.lead{color:#cbd5e1;line-height:1.6}.details{text-align:left;margin:22px 0;padding:16px;border-radius:12px;background:#0b1424}.details p{margin:9px 0;color:#dbe5f3;line-height:1.5}.reason{padding:12px;border-radius:10px;background:#251d14;color:#fbbf24}.time{font-size:22px;font-weight:900;color:#facc15;margin:22px 0}.note{font-size:14px;color:#94a3b8;line-height:1.6}.actions{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:22px}a{display:inline-block;padding:13px 17px;border-radius:9px;text-decoration:none;font-weight:800}.support{color:#111827;background:#e7c96d}.switch{color:#eef4ff;background:#263d5b}.logout{color:#fff;background:#9f303b}.permanent{color:#fca5a5;font-weight:900}.release{color:#86efac;font-weight:900}</style></head><body><main class='card'><img class='logo' src='/static/LOGO/AERON.png' alt='AERON'><h1>{{ title }}</h1><p class='lead'>{{ 'A tua conta está temporariamente suspensa.' if status == 'suspensa' else 'O acesso a esta conta foi permanentemente bloqueado.' }}</p><section class='details'><p><b>Data e hora da aplicação:</b> {{ applied_at }}</p><p><b>{{ 'Administrador que aplicou' if status == 'banida' or applied_by != 'AERON AI' else 'Aplicada por' }}:</b> {{ applied_by }}</p><p class='reason'><b>Motivo:</b> {{ reason }}</p>{% if status == 'suspensa' %}<p><b>Data e hora exatas de término:</b> {{ until }}</p>{% else %}<p class='permanent'>BANIMENTO PERMANENTE — sem data de término.</p>{% endif %}</section>{% if status == 'suspensa' and remaining > 0 %}<div class='time'>Tempo restante: <span id='countdown'></span></div><p class='note'>Quando o contador chegar a zero, o acesso será reposto automaticamente.</p>{% endif %}<div class='actions'><a class='support' href='/restriction/support?token={{ support_token }}'>ENVIAR PEDIDO DE SUPORTE</a><a class='switch' href='/desktop'>TROCAR DE CONTA</a><a class='logout' href='/desktop/logout'>TERMINAR SESSÃO</a></div></main>{% if status == 'suspensa' and remaining > 0 %}<script>let left={{ remaining|tojson }};const out=document.getElementById('countdown');function tick(){if(left<=0){out.textContent='Acesso a ser reposto…';location.reload();return;}const d=Math.floor(left/86400),h=Math.floor((left%86400)/3600),m=Math.floor((left%3600)/60),sec=left%60;out.textContent=(d?d+'d ':'')+String(h).padStart(2,'0')+':'+String(m).padStart(2,'0')+':'+String(sec).padStart(2,'0');left--;setTimeout(tick,1000);}tick();</script>{% endif %}</body></html>""",
+        title=title, status=status, reason=reason, remaining=remaining,
+        applied_at=date_format(applied_at), applied_by=applied_by,
+        until=date_format(until), support_token=support_token,
     )
 
 
@@ -6765,6 +6901,7 @@ def admin_ban_user(user_identifier):
     user.banido = True
     user.email_banido = True
     user.ban_reason = motivo
+    _aeron_record_restriction(user, "ban", applied_by=admin_id, reason=motivo, source="admin")
     user.suspenso_ate = None
     user.bloqueado = False
     user.bloqueado_ate = None
@@ -6887,6 +7024,7 @@ def admin_unban_user(user_identifier):
     user.ia_banido = False
     user.ia_ban_reason = None
     user.ia_suspenso_ate = None
+    _aeron_release_restriction(user, released_by=admin_id)
 
     db.session.commit()
 
@@ -6924,6 +7062,9 @@ def admin_block_user(user_identifier):
     user.bloqueado_ate = (
         datetime.utcnow() + timedelta(days=dias)
     )
+    _aeron_record_restriction(user, "suspension", applied_by=admin_id,
+                              reason=data.get("motivo") or "Suspensão aplicada pela administração.",
+                              ends_at=user.bloqueado_ate, source="admin")
 
     db.session.commit()
 
@@ -6960,6 +7101,7 @@ def admin_unblock_user(user_identifier):
     user.bloqueado_ate = None
     user.suspenso_ate = None
     user.ia_suspenso_ate = None
+    _aeron_release_restriction(user, released_by=admin_id)
 
     db.session.commit()
 
@@ -7026,6 +7168,9 @@ def suspend_ia(user_identifier):
         user.ia_banido = True
         user.ia_suspenso_ate = None
         user.suspenso_ate = None
+        user.ia_ban_reason = data.get("motivo") or "Banimento permanente aplicado pela moderação AERON."
+        _aeron_record_restriction(user, "ban", applied_by=admin_id,
+                                  reason=user.ia_ban_reason, source="ai")
 
         db.session.commit()
         
@@ -7044,6 +7189,9 @@ def suspend_ia(user_identifier):
     user.ia_suspenso_ate = datetime.utcnow() + timedelta(hours=horas)
     user.suspenso_ate = user.ia_suspenso_ate
     user.ia_ban_reason = data.get("motivo") or "Suspensão temporária aplicada pela moderação AERON."
+    _aeron_record_restriction(user, "suspension", applied_by=admin_id,
+                              reason=user.ia_ban_reason, ends_at=user.ia_suspenso_ate,
+                              source="ai")
 
     db.session.commit()
 
@@ -7081,6 +7229,7 @@ def admin_unsuspend_ia(user_identifier):
 
     user.ia_suspenso_ate = None
     user.suspenso_ate = None
+    _aeron_release_restriction(user, released_by=admin_id)
 
     db.session.commit()
 
@@ -7116,6 +7265,8 @@ def ban_ia(user_identifier):
     user.ia_suspenso_ate = None
     user.suspenso_ate = None
     user.ia_ban_reason = data.get("motivo") or "Banimento permanente aplicado pela administração."
+    _aeron_record_restriction(user, "ban", applied_by=admin_id,
+                              reason=user.ia_ban_reason, source="ai")
 
     db.session.commit()
 
@@ -7153,6 +7304,7 @@ def admin_unban_ia(user_identifier):
     user.suspenso_ate = None
     user.warning_count = 0
     user.ia_ban_reason = None
+    _aeron_release_restriction(user, released_by=admin_id)
 
     db.session.commit()
 
@@ -25853,7 +26005,10 @@ def _aeron_enforce_authorization():
     path = request.path or ""
 
     # Termina também sessões que já estavam abertas quando a punição foi aplicada.
-    exempt_paths = ("/login", "/auth/google/callback", "/logout", "/guest/exit")
+    exempt_paths = (
+        "/login", "/auth/google/callback", "/logout", "/guest/exit",
+        "/desktop", "/mobile", "/desktop/logout", "/mobile/logout", "/restriction/support",
+    )
     if path not in exempt_paths and not path.startswith("/static/"):
         session_uid = session.get("user_id")
         if session_uid:
@@ -25864,9 +26019,17 @@ def _aeron_enforce_authorization():
             if session_user:
                 restriction = _aeron_account_restriction(session_user)
                 if restriction:
-                    # Mantém a sessão: quando a suspensão expirar, o contador recarrega
-                    # a página e o utilizador recupera o acesso sem novo login.
                     return _aeron_restriction_html(restriction), 403
+                # Mostra uma única vez a confirmação da libertação (automática ou manual).
+                released_event = AccountRestrictionEvent.query.filter_by(
+                    user_id=session_user.id, active=False, release_notice_shown=False
+                ).filter(AccountRestrictionEvent.released_at.isnot(None)).order_by(
+                    AccountRestrictionEvent.released_at.desc()
+                ).first()
+                if released_event:
+                    released_event.release_notice_shown = True
+                    db.session.commit()
+                    return _aeron_released_html(released_event), 200
 
     user = _aeron_current_user()
 
@@ -28604,6 +28767,18 @@ def aeron_api_daily_birthdays():
             created += 1
     db.session.commit()
     return jsonify(status="ok", notifications_created=created, private_messages_created=birthday_messages)
+
+# Migração aditiva do histórico de punições: mantém os registos antigos intactos.
+with app.app_context():
+    try:
+        inspector = inspect(db.engine)
+        if "account_restriction_events" in inspector.get_table_names():
+            cols = {c["name"] for c in inspector.get_columns("account_restriction_events")}
+            if "release_notice_shown" not in cols:
+                with db.engine.begin() as conn:
+                    conn.execute(text("ALTER TABLE account_restriction_events ADD COLUMN release_notice_shown BOOLEAN NOT NULL DEFAULT FALSE"))
+    except Exception:
+        app.logger.exception("Não foi possível migrar o histórico de punições AERON.")
 
 # Migração aditiva: permite alterar votos em votações já existentes sem apagar dados.
 def _aeron_migrate_poll_vote_change():
