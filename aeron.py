@@ -2612,7 +2612,14 @@ def home():
                     full = os.path.join(current, filename)
                     rel = os.path.relpath(full, os.path.join(BASE_DIR, "static")).replace(os.sep, "/")
                     gallery.append((url_for("static", filename=rel), filename, folder))
-    hero_image = gallery[0][0] if gallery else url_for("static", filename="LOGO/AERON.png")
+    def first_image_for(folder_name, fallback):
+        return next((item[0] for item in gallery if item[2] == folder_name), fallback)
+
+    logo_image = url_for("static", filename="LOGO/AERON.png")
+    hero_image = first_image_for("AERON CAR", gallery[0][0] if gallery else logo_image)
+    engine_image = first_image_for("AERON RODA E MOTOR", hero_image)
+    design_image = first_image_for("AERON DESENHOS", hero_image)
+    logo_design_image = first_image_for("AERON LOGO DESENHO", logo_image)
     gallery_html = "".join(
         '<figure class="gallery-card"><img loading="lazy" src="{}" alt="{}"><figcaption>{}</figcaption></figure>'.format(
             escape(url), escape(filename), escape(folder.replace("AERON ", ""))
@@ -2628,8 +2635,8 @@ def home():
 a{color:inherit}.shell{display:grid;grid-template-columns:260px minmax(0,1fr);min-height:100vh}
 aside{position:sticky;top:0;height:100vh;padding:28px 20px;background:#0c1628;border-right:1px solid #293b56;display:flex;flex-direction:column;gap:25px}
 .brand{display:flex;align-items:center;gap:12px;text-decoration:none;color:#e5c76b;font-weight:900;letter-spacing:5px;font-size:21px}.brand img{width:48px;height:48px;object-fit:contain}
-nav{display:grid;gap:8px}nav a,.login{display:block;text-decoration:none;padding:12px 13px;border:1px solid transparent;border-radius:10px;color:#cbd5e1;font-size:13px;font-weight:700}
-nav a:hover{background:#172943;border-color:#344d70;color:#f1d77e}
+nav{display:grid;gap:8px}.site-nav a,.site-quick-links a,.login{display:block;text-decoration:none;padding:11px 12px;border:1px solid transparent;border-radius:10px;color:#cbd5e1;font-size:12px;font-weight:700}.site-quick-links{display:grid;gap:6px;padding-top:16px;border-top:1px solid #293b56}.site-quick-links a{padding:9px 10px;background:#111f34;border-color:#263b58;font-size:11px}.site-quick-links a:hover{background:#1b304d;color:#f1d77e}
+nav a:hover{background:#172943;border-color:#344d70;color:#f1d77e}.feedback select{width:100%;padding:13px;margin:7px 0 14px;border:1px solid #435b7b;border-radius:9px;background:#07101e;color:white;font:inherit}.feedback label{display:block;color:#e5c76b;font-size:12px;font-weight:800;margin-top:8px}
 .login{margin-top:auto;text-align:center;background:linear-gradient(100deg,#d9b85b,#f0d98a);color:#101827;border:0;font-size:14px}
 main{min-width:0}.hero{min-height:690px;padding:70px clamp(25px,7vw,100px);display:flex;flex-direction:column;justify-content:center;position:relative;overflow:hidden;background:linear-gradient(90deg,#030711ed,#03071170),url('{{ hero_image }}') center/cover no-repeat}
 .eyebrow{color:#e1c263;letter-spacing:4px;text-transform:uppercase;font-size:11px;font-weight:900}.hero h1{font-size:clamp(46px,8vw,100px);letter-spacing:clamp(5px,1.3vw,16px);margin:18px 0 8px}.hero h2{font-size:clamp(15px,2vw,22px);letter-spacing:5px;color:#b9d7f5;margin:0}.hero p{max-width:670px;line-height:1.9;color:#c5d0df;font-size:16px}
@@ -2637,34 +2644,38 @@ main{min-width:0}.hero{min-height:690px;padding:70px clamp(25px,7vw,100px);displ
 section.content{padding:75px clamp(25px,7vw,100px);border-bottom:1px solid #1e2d43}.content h2{font-size:clamp(28px,4vw,48px);margin:10px 0 22px;color:#f2d77e}.content h3{color:#e5c76b;letter-spacing:2px;font-size:12px}.content p,.content li{line-height:1.9;color:#c4cfdd}.content p{max-width:950px}.split{display:grid;grid-template-columns:1fr 1fr;gap:35px;align-items:center}.split img{width:100%;max-height:440px;object-fit:contain;border-radius:16px;background:#0b1423}.gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:18px}.gallery-card{margin:0;background:#101b2c;border:1px solid #263b58;border-radius:14px;overflow:hidden}.gallery-card img{width:100%;height:220px;object-fit:contain;background:#070d18}.gallery-card figcaption{padding:12px;color:#d9c477;font-size:12px}
 .feedback{background:linear-gradient(145deg,#13243b,#080f1c);border:1px solid #334b6b;border-radius:18px;padding:25px;max-width:760px}.feedback input,.feedback textarea{width:100%;padding:13px;margin:7px 0 14px;border:1px solid #435b7b;border-radius:9px;background:#07101e;color:white;font:inherit}.feedback button{border:0;cursor:pointer}
 footer{padding:45px 25px;text-align:center;color:#9aa9bd;line-height:1.9}footer img{width:90px;height:90px;object-fit:contain}
-@media(max-width:850px){.shell{display:block}aside{position:relative;height:auto;padding:14px 18px;gap:12px;border-right:0;border-bottom:1px solid #293b56}.brand img{width:36px;height:36px}nav{display:flex;overflow-x:auto;gap:5px}nav a{white-space:nowrap;padding:9px}.login{margin-top:0}.hero{min-height:560px;padding:55px 25px}.split{grid-template-columns:1fr}.content{padding:55px 24px}}
+@media(max-width:850px){.shell{display:block}aside{position:relative;height:auto;padding:14px 18px;gap:12px;border-right:0;border-bottom:1px solid #293b56}.brand img{width:36px;height:36px}.site-nav{display:flex;overflow-x:auto;gap:5px}.site-nav a{white-space:nowrap;padding:9px}.site-quick-links{display:flex;overflow-x:auto;gap:6px;padding-top:10px}.site-quick-links a{white-space:nowrap;flex:0 0 auto}.login{margin-top:0;text-align:center}.hero{min-height:560px;padding:55px 25px}.split{grid-template-columns:1fr}.content{padding:55px 24px}}
 </style></head><body><div class="shell">
 <aside><a class="brand" href="/"><img src="/static/LOGO/AERON.png" alt="AERON">AERON</a>
-<nav><a href="#inicio">Início</a><a href="#historia">História</a><a href="#motor">Motor W16</a><a href="#galeria">Galeria</a><a href="#logotipo">Logótipo</a><a href="#informacao">Informação</a><a href="#feedback">Feedback</a></nav>
-<a class="login" href="/desktop">Iniciar sessão na AERON →</a></aside>
+<nav class="site-nav"><a href="#inicio">Início</a><a href="#historia">História</a><a href="#aeron-one">AERON One</a><a href="#motor">Motor W16</a><a href="#galeria">Galeria</a><a href="#logotipo">Logótipo</a><a href="#informacao">Informação</a><a href="#feedback">Feedback</a></nav>
+<div class="site-quick-links"><a href="/desktop/terms">Termos e Condições</a><a href="/desktop/community-rules">Regras da Comunidade</a><a href="/desktop/ai-terms">Regras e Termos AI</a><a href="/desktop/download">Download AERON</a><a href="/desktop/info">Site Informativo</a></div>
+<a class="login" href="/desktop">Iniciar sessão →</a></aside>
 <main><header class="hero" id="inicio"><span class="eyebrow">1 ano de fabricação do projeto</span><h1>AERON</h1><h2>MASTERING PERFORMANCE</h2>
 <p>Uma visão automóvel criada por Rúben Cordeiro. Um protótipo conceptual que combina exclusividade, design e desempenho, com a ambição de um dia poder ganhar forma no mundo real.</p>
 <div><a class="btn" href="#historia">Descobrir a marca</a><a class="btn alt" href="/desktop">Entrar na comunidade</a></div></header>
 <section class="content" id="historia"><h3>A ORIGEM DA MARCA</h3><h2>O sonho transformou-se em realidade.</h2>
 <p>A AERON é uma marca conceptual criada por Rúben Cordeiro em 01/07/2024. O projeto nasceu da ideia de desenvolver um hypercar original, reunindo referências de engenharia, estética e arquitetura automóvel num protótipo próprio. A visão é que, no futuro, o conceito possa inspirar uma construção real e uma marca com identidade própria.</p>
 <p><strong>MASTERING</strong> representa a procura de domínio, precisão e exclusividade. <strong>PERFORMANCE</strong> representa a ambição de competir através da velocidade, eficiência e engenharia.</p></section>
+<section class="content split" id="aeron-one"><div><h3>PORTFÓLIO AERON ONE</h3><h2>Um protótipo, uma visão.</h2><p>O AERON One é o protótipo conceptual que dá forma à identidade da marca. Foi imaginado para reunir exclusividade, proporções esculturais e uma presença inspirada no universo dos hypercars.</p><p>O projeto encontra-se em desenvolvimento conceptual. As imagens e desenhos apresentados representam a visão criativa da AERON.</p><a class="btn" href="#galeria">Explorar portfólio</a></div><img src="{{ hero_image }}" alt="Protótipo conceptual AERON One"></section>
 <section class="content split" id="motor"><div><h3>A ARTE DO MOTOR</h3><h2>O conceito W16 AERON</h2>
 <p>No centro da visão AERON está um motor W16 conceptual: 16 cilindros organizados em quatro bancadas de quatro, pensado como símbolo de potência, precisão e engenharia extrema.</p>
 <p>O conceito visual imagina uma configuração de quatro turbocompressores e uma potência-alvo superior a 1.500 cavalos. Estes valores representam objetivos e elementos do protótipo conceptual, não especificações de um motor de produção ou de um veículo atualmente construído.</p>
-<p>O motor é apresentado como uma declaração de ambição: força, leveza, fiabilidade e uma experiência automóvel exclusiva.</p></div><img src="{{ hero_image }}" alt="Conceito AERON"></section>
+<p>O motor é apresentado como uma declaração de ambição: força, leveza, fiabilidade e uma experiência automóvel exclusiva.</p></div><img src="{{ engine_image }}" alt="Desenho conceptual do motor AERON W16"></section>
 <section class="content" id="galeria"><h3>PORTFÓLIO AERON ONE</h3><h2>Desenhos, automóveis e engenharia</h2><p>Uma galeria dinâmica: as imagens presentes nas pastas AERON CAR, AERON DESENHOS, AERON LOGO DESENHO e AERON RODA E MOTOR são apresentadas automaticamente.</p><div class="gallery">{{ gallery_html|safe }}</div></section>
 <section class="content split" id="logotipo"><div><h3>A IDENTIDADE</h3><h2>O escudo AERON</h2>
-<p>A insígnia combina uma ave, associada à leveza, precisão e liberdade, com um fundo quadriculado que evoca a tradição das corridas. Os tons dourados e âmbar representam a ambição, o luxo e a exclusividade que orientam a identidade visual da marca.</p></div><img src="/static/LOGO/AERON.png" alt="Logótipo AERON"></section>
+<p>A insígnia combina uma ave, associada à leveza, precisão e liberdade, com um fundo quadriculado que evoca a tradição das corridas. Os tons dourados e âmbar representam a ambição, o luxo e a exclusividade que orientam a identidade visual da marca.</p></div><img src="{{ logo_design_image }}" alt="Desenho e logótipo AERON"></section>
 <section class="content" id="informacao"><h3>MASTERING PERFORMANCE</h3><h2>Uma marca em construção</h2>
 <p>A AERON pretende unir a paixão pelo automóvel, a criatividade e a inovação. O projeto é uma visão em desenvolvimento, criada para explorar ideias de design, desempenho e identidade. Cada desenho e cada evolução fazem parte de um percurso que ainda está a ser construído.</p>
 <p>Enquanto outras marcas competem por atenção, a AERON procura afirmar-se através de uma identidade própria. Não segue tendências: procura antecipar o futuro que imagina.</p>
 <p><strong>Onde a estrada encontra o céu, e a velocidade ganha alma.</strong></p></section>
 <section class="content" id="feedback"><h3>A TUA OPINIÃO CONTA</h3><h2>O que achas do nosso projeto?</h2><p>O teu feedback ajuda a melhorar os próximos desenvolvimentos da marca.</p>
-<div class="feedback"><p>Para enviar uma opinião ou sugestão, contacta diretamente a equipa AERON.</p><a class="btn" href="https://aeron7.webnode.pt/rsvp/" target="_blank" rel="noopener">Enviar feedback</a><a class="btn alt" href="https://api.whatsapp.com/send/?phone=351930653530&text&type=phone_number&app_absent=0" target="_blank" rel="noopener">Contactar pelo WhatsApp</a></div></section>
+<form class="feedback" id="aeron-feedback-form"><label for="feedback-name">Nome</label><input id="feedback-name" name="name" maxlength="80" required placeholder="O teu nome"><label for="feedback-choice">A tua opinião</label><select id="feedback-choice" name="choice" required><option value="">Seleciona uma opção</option><option>Amei a marca</option><option>Gostei dos carros</option><option>Mudava algumas coisas</option><option>Tenho outra sugestão</option></select><label for="feedback-message">Mensagem</label><textarea id="feedback-message" name="message" rows="5" maxlength="1500" required placeholder="Partilha a tua opinião sobre a AERON..."></textarea><button class="btn" type="submit">Enviar feedback</button><a class="btn alt" href="https://api.whatsapp.com/send/?phone=351930653530&text&type=phone_number&app_absent=0" target="_blank" rel="noopener">Contactar pelo WhatsApp</a><p id="feedback-status" class="muted" aria-live="polite">Ao enviar, será aberta uma conversa WhatsApp com a tua mensagem pronta a enviar.</p></form></section>
 <footer><img src="/static/LOGO/AERON.png" alt="AERON"><p><strong>AERON — MASTERING PERFORMANCE</strong><br>Projeto conceptual criado por Rúben Cordeiro · 01/07/2024</p>
 <p><a href="/desktop/terms">Termos e Condições</a> · <a href="/desktop/community-rules">Regras da Comunidade</a> · <a href="/desktop/ai-terms">Regras e Termos AI</a> · <a href="/desktop/download">Downloads</a></p>
-<p>“AERON é liberdade em estado puro.”</p></footer></main></div></body></html>""",
-        hero_image=hero_image, gallery_html=gallery_html
+<p>“AERON é liberdade em estado puro.”</p></footer></main></div><script>
+(function(){const f=document.getElementById('aeron-feedback-form');if(!f)return;f.addEventListener('submit',function(e){e.preventDefault();const name=document.getElementById('feedback-name').value.trim();const choice=document.getElementById('feedback-choice').value;const message=document.getElementById('feedback-message').value.trim();if(!name||!choice||!message)return;const body='Feedback AERON\n\nNome: '+name+'\nOpinião: '+choice+'\nMensagem: '+message;const url='https://api.whatsapp.com/send/?phone=351930653530&text='+encodeURIComponent(body)+'&type=phone_number&app_absent=0';window.open(url,'_blank','noopener');document.getElementById('feedback-status').textContent='A conversa WhatsApp foi preparada. Confirma o envio na aplicação.';});})();
+</script></body></html>""",
+        hero_image=hero_image, engine_image=engine_image, design_image=design_image, logo_design_image=logo_design_image, gallery_html=gallery_html
     )
 
 @app.route("/layout=desktop")
@@ -19823,10 +19834,51 @@ def aeron_ai_terms_en_pdf():
         "AERON_AI_Terms_and_Rules_EN.pdf"
     )
 
+@app.route("/documentos/ai-rules.pdf")
+def aeron_ai_rules_pdf():
+    """PDF autónomo com as regras de utilização responsável da AERON AI."""
+    paragraphs = [
+        "Estas regras aplicam-se à utilização das ferramentas AERON AI.",
+        "Não utilizes a AERON AI para criar ameaças, assédio, fraude, phishing, spam ou conteúdos destinados a prejudicar pessoas.",
+        "Não solicites instruções para invadir contas, contornar controlos de segurança, explorar sistemas ou aceder a dados sem autorização.",
+        "Não publiques nem partilhes através da ferramenta dados pessoais, documentos, palavras-passe, códigos de autenticação ou informação confidencial de terceiros.",
+        "Utiliza os resultados de forma responsável e respeita a legislação, os direitos de terceiros e as Regras da Comunidade AERON.",
+        "A violação destas regras pode levar à limitação ou suspensão do acesso às funcionalidades AERON."
+    ]
+    response = make_response(_aeron_pdf_bytes("Regras de Utilização da AERON AI", paragraphs))
+    response.headers["Content-Type"] = "application/pdf"
+    response.headers["Content-Disposition"] = 'attachment; filename="AERON_Regras_AI.pdf"'
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
+@app.route("/documentos/ai-terms.pdf")
+def aeron_ai_terms_pdf():
+    """PDF autónomo com os termos, limitações e privacidade da AERON AI."""
+    paragraphs = [
+        "A AERON AI é uma ferramenta digital de apoio informativo integrada no projeto AERON.",
+        "As respostas podem conter erros, omissões ou informação desatualizada. O utilizador deve confirmar informação importante através de fontes adequadas.",
+        "A ferramenta não substitui aconselhamento médico, jurídico, financeiro, académico ou outro aconselhamento profissional especializado.",
+        "O utilizador é responsável pelos pedidos que submete e pela forma como utiliza as respostas. Não introduza palavras-passe, códigos de autenticação, dados financeiros, documentos pessoais ou informação confidencial.",
+        "A disponibilidade, as funcionalidades e os limites da AERON AI podem ser alterados por motivos técnicos, de segurança ou de evolução do projeto.",
+        "Ao utilizar a AERON AI, o utilizador compromete-se a respeitar estes termos e as Regras da Comunidade AERON."
+    ]
+    response = make_response(_aeron_pdf_bytes("Termos de Utilização da AERON AI", paragraphs))
+    response.headers["Content-Type"] = "application/pdf"
+    response.headers["Content-Disposition"] = 'attachment; filename="AERON_Termos_AI.pdf"'
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
 @app.route("/desktop/ai-terms")
 def aeron_desktop_ai_terms():
-    conteudo = '<h2>Utilização responsável da AERON AI</h2><p>A AERON AI é uma ferramenta de apoio digital. Utiliza-a de forma responsável. As respostas podem conter erros ou informação desatualizada; confirma sempre os dados importantes.</p><h2>Conteúdos e pedidos</h2><p>Não utilizes a ferramenta para criar ameaças, assédio, fraude, conteúdos ilegais ou instruções destinadas a prejudicar pessoas, violar sistemas ou contornar mecanismos de segurança.</p><h2>Privacidade</h2><p>Evita introduzir palavras-passe, códigos de autenticação, dados financeiros, documentos pessoais ou informação confidencial de terceiros.</p><h2>Limitações</h2><p>As respostas destinam-se a apoio informativo e não substituem aconselhamento profissional.</p><h2>Documentos oficiais AERON AI</h2><div class="actions"><a class="btn" href="/documentos/ai-termos-pt.pdf">Abrir / Descarregar PDF · Português</a><a class="btn secondary" href="/documentos/ai-terms-en.pdf">Open / Download PDF · English</a></div>'
+    conteudo = '<h2>Utilização responsável da AERON AI</h2><p>A AERON AI é uma ferramenta de apoio digital. Utiliza-a de forma responsável. As respostas podem conter erros ou informação desatualizada; confirma sempre os dados importantes.</p><h2>Conteúdos e pedidos</h2><p>Não utilizes a ferramenta para criar ameaças, assédio, fraude, conteúdos ilegais ou instruções destinadas a prejudicar pessoas, violar sistemas ou contornar mecanismos de segurança.</p><h2>Privacidade</h2><p>Evita introduzir palavras-passe, códigos de autenticação, dados financeiros, documentos pessoais ou informação confidencial de terceiros.</p><h2>Limitações</h2><p>As respostas destinam-se a apoio informativo e não substituem aconselhamento profissional.</p><h2>Documentos oficiais AERON AI</h2><div class="actions"><a class="btn" href="/documentos/ai-rules.pdf">Descarregar Regras AI · PDF</a><a class="btn secondary" href="/documentos/ai-terms.pdf">Descarregar Termos AI · PDF</a><a class="btn secondary" href="/documentos/ai-terms-en.pdf">Open / Download PDF · English</a></div>'
     return aeron_info_page("Regras e Termos AI", "Regras de utilização responsável das ferramentas de inteligência artificial.", conteudo, "/desktop/ai-terms")
+
+
+@app.route("/downloads")
+def aeron_downloads_alias():
+    return redirect("/desktop/download")
 
 
 @app.route("/desktop/download")
@@ -20520,6 +20572,7 @@ def aeron_mobile_home():
             <button onclick="abrirAeronAI()">✨ AERON AI</button>
             <button onclick="abrirSessoes()">💻 Sessões</button>
             <button onclick="abrirLink('/mobile/authorized')">🔐 Entradas autorizadas por QR</button>
+            <button type="button" onclick="abrirLeitorQR()">📷 Ler código QR</button>
             <button type="button" onclick="abrirBloqueados()">🚫 Utilizadores bloqueados</button>
             <a href="/desktop/liked-posts" style="display:block;padding:13px 12px;color:#e2e8f0;text-decoration:none;font-size:13px">❤️ Publicações curtidas</a>
             <button onclick="abrirCreditos()">⭐ Créditos</button>
