@@ -14,6 +14,7 @@ from flask import (
     session,
     url_for,
     redirect,
+    make_response,
 )
 
 from sqlalchemy import func, or_, and_
@@ -37,6 +38,8 @@ import hashlib
 import hmac
 import base64
 import io
+import urllib.request
+import urllib.error
 
 from collections import OrderedDict
 from functools import wraps
@@ -2591,15 +2594,78 @@ def friend_zone_bloqueados_ids(user_id):
 # ============================================================================
 
 def home():
-    # URL principal do site para computador: /?layout=desktop.
-    if request.args.get("layout", "").lower() == "desktop":
-        return redirect("/desktop")
-    user_agent = (request.headers.get("User-Agent") or "").lower()
-    mobile_device = any(token in user_agent for token in (
-        "android", "iphone", "ipad", "ipod", "mobile", "windows phone"
-    ))
-    return redirect("/mobile/" if mobile_device else "/desktop")
-
+    """Site público institucional AERON; o acesso à comunidade fica em /desktop."""
+    image_dirs = (
+        "AERON CAR",
+        "AERON DESENHOS",
+        "AERON LOGO DESENHO",
+        "AERON RODA E MOTOR",
+    )
+    gallery = []
+    for folder in image_dirs:
+        root = os.path.join(BASE_DIR, "static", folder)
+        if not os.path.isdir(root):
+            continue
+        for current, _, files in os.walk(root):
+            for filename in sorted(files):
+                if filename.lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".gif")):
+                    full = os.path.join(current, filename)
+                    rel = os.path.relpath(full, os.path.join(BASE_DIR, "static")).replace(os.sep, "/")
+                    gallery.append((url_for("static", filename=rel), filename, folder))
+    hero_image = gallery[0][0] if gallery else url_for("static", filename="LOGO/AERON.png")
+    gallery_html = "".join(
+        '<figure class="gallery-card"><img loading="lazy" src="{}" alt="{}"><figcaption>{}</figcaption></figure>'.format(
+            escape(url), escape(filename), escape(folder.replace("AERON ", ""))
+        )
+        for url, filename, folder in gallery
+    ) or '<p class="muted">As imagens da galeria serão apresentadas assim que estiverem disponíveis na pasta static.</p>'
+    return render_template_string(r"""<!doctype html>
+<html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="AERON — Mastering Performance. Conhece a história, o protótipo AERON One e a visão da marca.">
+<title>AERON — Mastering Performance</title>
+<style>
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:#050914;color:#eef3fb;font-family:Arial,Helvetica,sans-serif}
+a{color:inherit}.shell{display:grid;grid-template-columns:260px minmax(0,1fr);min-height:100vh}
+aside{position:sticky;top:0;height:100vh;padding:28px 20px;background:#0c1628;border-right:1px solid #293b56;display:flex;flex-direction:column;gap:25px}
+.brand{display:flex;align-items:center;gap:12px;text-decoration:none;color:#e5c76b;font-weight:900;letter-spacing:5px;font-size:21px}.brand img{width:48px;height:48px;object-fit:contain}
+nav{display:grid;gap:8px}nav a,.login{display:block;text-decoration:none;padding:12px 13px;border:1px solid transparent;border-radius:10px;color:#cbd5e1;font-size:13px;font-weight:700}
+nav a:hover{background:#172943;border-color:#344d70;color:#f1d77e}
+.login{margin-top:auto;text-align:center;background:linear-gradient(100deg,#d9b85b,#f0d98a);color:#101827;border:0;font-size:14px}
+main{min-width:0}.hero{min-height:690px;padding:70px clamp(25px,7vw,100px);display:flex;flex-direction:column;justify-content:center;position:relative;overflow:hidden;background:linear-gradient(90deg,#030711ed,#03071170),url('{{ hero_image }}') center/cover no-repeat}
+.eyebrow{color:#e1c263;letter-spacing:4px;text-transform:uppercase;font-size:11px;font-weight:900}.hero h1{font-size:clamp(46px,8vw,100px);letter-spacing:clamp(5px,1.3vw,16px);margin:18px 0 8px}.hero h2{font-size:clamp(15px,2vw,22px);letter-spacing:5px;color:#b9d7f5;margin:0}.hero p{max-width:670px;line-height:1.9;color:#c5d0df;font-size:16px}
+.btn{display:inline-flex;align-items:center;justify-content:center;margin:12px 10px 0 0;padding:13px 18px;border-radius:10px;background:#d7b85f;color:#101827;text-decoration:none;font-weight:900;font-size:13px}.btn.alt{background:#1b2b43;color:#eef4fb;border:1px solid #435b7b}
+section.content{padding:75px clamp(25px,7vw,100px);border-bottom:1px solid #1e2d43}.content h2{font-size:clamp(28px,4vw,48px);margin:10px 0 22px;color:#f2d77e}.content h3{color:#e5c76b;letter-spacing:2px;font-size:12px}.content p,.content li{line-height:1.9;color:#c4cfdd}.content p{max-width:950px}.split{display:grid;grid-template-columns:1fr 1fr;gap:35px;align-items:center}.split img{width:100%;max-height:440px;object-fit:contain;border-radius:16px;background:#0b1423}.gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:18px}.gallery-card{margin:0;background:#101b2c;border:1px solid #263b58;border-radius:14px;overflow:hidden}.gallery-card img{width:100%;height:220px;object-fit:contain;background:#070d18}.gallery-card figcaption{padding:12px;color:#d9c477;font-size:12px}
+.feedback{background:linear-gradient(145deg,#13243b,#080f1c);border:1px solid #334b6b;border-radius:18px;padding:25px;max-width:760px}.feedback input,.feedback textarea{width:100%;padding:13px;margin:7px 0 14px;border:1px solid #435b7b;border-radius:9px;background:#07101e;color:white;font:inherit}.feedback button{border:0;cursor:pointer}
+footer{padding:45px 25px;text-align:center;color:#9aa9bd;line-height:1.9}footer img{width:90px;height:90px;object-fit:contain}
+@media(max-width:850px){.shell{display:block}aside{position:relative;height:auto;padding:14px 18px;gap:12px;border-right:0;border-bottom:1px solid #293b56}.brand img{width:36px;height:36px}nav{display:flex;overflow-x:auto;gap:5px}nav a{white-space:nowrap;padding:9px}.login{margin-top:0}.hero{min-height:560px;padding:55px 25px}.split{grid-template-columns:1fr}.content{padding:55px 24px}}
+</style></head><body><div class="shell">
+<aside><a class="brand" href="/"><img src="/static/LOGO/AERON.png" alt="AERON">AERON</a>
+<nav><a href="#inicio">Início</a><a href="#historia">História</a><a href="#motor">Motor W16</a><a href="#galeria">Galeria</a><a href="#logotipo">Logótipo</a><a href="#informacao">Informação</a><a href="#feedback">Feedback</a></nav>
+<a class="login" href="/desktop">Iniciar sessão na AERON →</a></aside>
+<main><header class="hero" id="inicio"><span class="eyebrow">1 ano de fabricação do projeto</span><h1>AERON</h1><h2>MASTERING PERFORMANCE</h2>
+<p>Uma visão automóvel criada por Rúben Cordeiro. Um protótipo conceptual que combina exclusividade, design e desempenho, com a ambição de um dia poder ganhar forma no mundo real.</p>
+<div><a class="btn" href="#historia">Descobrir a marca</a><a class="btn alt" href="/desktop">Entrar na comunidade</a></div></header>
+<section class="content" id="historia"><h3>A ORIGEM DA MARCA</h3><h2>O sonho transformou-se em realidade.</h2>
+<p>A AERON é uma marca conceptual criada por Rúben Cordeiro em 01/07/2024. O projeto nasceu da ideia de desenvolver um hypercar original, reunindo referências de engenharia, estética e arquitetura automóvel num protótipo próprio. A visão é que, no futuro, o conceito possa inspirar uma construção real e uma marca com identidade própria.</p>
+<p><strong>MASTERING</strong> representa a procura de domínio, precisão e exclusividade. <strong>PERFORMANCE</strong> representa a ambição de competir através da velocidade, eficiência e engenharia.</p></section>
+<section class="content split" id="motor"><div><h3>A ARTE DO MOTOR</h3><h2>O conceito W16 AERON</h2>
+<p>No centro da visão AERON está um motor W16 conceptual: 16 cilindros organizados em quatro bancadas de quatro, pensado como símbolo de potência, precisão e engenharia extrema.</p>
+<p>O conceito visual imagina uma configuração de quatro turbocompressores e uma potência-alvo superior a 1.500 cavalos. Estes valores representam objetivos e elementos do protótipo conceptual, não especificações de um motor de produção ou de um veículo atualmente construído.</p>
+<p>O motor é apresentado como uma declaração de ambição: força, leveza, fiabilidade e uma experiência automóvel exclusiva.</p></div><img src="{{ hero_image }}" alt="Conceito AERON"></section>
+<section class="content" id="galeria"><h3>PORTFÓLIO AERON ONE</h3><h2>Desenhos, automóveis e engenharia</h2><p>Uma galeria dinâmica: as imagens presentes nas pastas AERON CAR, AERON DESENHOS, AERON LOGO DESENHO e AERON RODA E MOTOR são apresentadas automaticamente.</p><div class="gallery">{{ gallery_html|safe }}</div></section>
+<section class="content split" id="logotipo"><div><h3>A IDENTIDADE</h3><h2>O escudo AERON</h2>
+<p>A insígnia combina uma ave, associada à leveza, precisão e liberdade, com um fundo quadriculado que evoca a tradição das corridas. Os tons dourados e âmbar representam a ambição, o luxo e a exclusividade que orientam a identidade visual da marca.</p></div><img src="/static/LOGO/AERON.png" alt="Logótipo AERON"></section>
+<section class="content" id="informacao"><h3>MASTERING PERFORMANCE</h3><h2>Uma marca em construção</h2>
+<p>A AERON pretende unir a paixão pelo automóvel, a criatividade e a inovação. O projeto é uma visão em desenvolvimento, criada para explorar ideias de design, desempenho e identidade. Cada desenho e cada evolução fazem parte de um percurso que ainda está a ser construído.</p>
+<p>Enquanto outras marcas competem por atenção, a AERON procura afirmar-se através de uma identidade própria. Não segue tendências: procura antecipar o futuro que imagina.</p>
+<p><strong>Onde a estrada encontra o céu, e a velocidade ganha alma.</strong></p></section>
+<section class="content" id="feedback"><h3>A TUA OPINIÃO CONTA</h3><h2>O que achas do nosso projeto?</h2><p>O teu feedback ajuda a melhorar os próximos desenvolvimentos da marca.</p>
+<div class="feedback"><p>Para enviar uma opinião ou sugestão, contacta diretamente a equipa AERON.</p><a class="btn" href="https://aeron7.webnode.pt/rsvp/" target="_blank" rel="noopener">Enviar feedback</a><a class="btn alt" href="https://api.whatsapp.com/send/?phone=351930653530&text&type=phone_number&app_absent=0" target="_blank" rel="noopener">Contactar pelo WhatsApp</a></div></section>
+<footer><img src="/static/LOGO/AERON.png" alt="AERON"><p><strong>AERON — MASTERING PERFORMANCE</strong><br>Projeto conceptual criado por Rúben Cordeiro · 01/07/2024</p>
+<p><a href="/desktop/terms">Termos e Condições</a> · <a href="/desktop/community-rules">Regras da Comunidade</a> · <a href="/desktop/ai-terms">Regras e Termos AI</a> · <a href="/desktop/download">Downloads</a></p>
+<p>“AERON é liberdade em estado puro.”</p></footer></main></div></body></html>""",
+        hero_image=hero_image, gallery_html=gallery_html
+    )
 
 @app.route("/layout=desktop")
 def aeron_desktop_alias():
@@ -19501,10 +19567,10 @@ def aeron_desktop():
         desktop_shell_css = """
         body{min-height:100vh!important;overflow-x:hidden;background:
           radial-gradient(ellipse at 76% 42%,rgba(34,83,151,.62) 0%,rgba(14,39,76,.78) 34%,#050914 78%),linear-gradient(125deg,#102e58 0%,#09172e 48%,#03050b 100%) !important}
-        .legal-start-links{display:none!important}.aeron-public-header{display:none!important}.desktop-topnav{position:fixed;top:0;right:4.5vw;z-index:1000;display:flex;align-items:center;justify-content:flex-end;gap:22px;padding:22px 0;background:transparent;border:0}
-        .desktop-topnav a{color:#e8d9a5;text-decoration:none;font-size:12px;font-weight:800;letter-spacing:.25px;transition:color .2s}
+        .legal-start-links{display:none!important}.aeron-public-header{display:none!important}.desktop-topnav{position:fixed;top:50%;left:18px;right:auto;transform:translateY(-50%);z-index:1000;display:flex;flex-direction:column;align-items:stretch;justify-content:center;gap:8px;width:178px;padding:12px;background:rgba(8,18,34,.78);border:1px solid #ffffff20;border-radius:15px;backdrop-filter:blur(12px)}
+        .desktop-topnav a{display:block;padding:10px 11px;border:1px solid #ffffff12;border-radius:9px;color:#e8d9a5;text-decoration:none;font-size:11px;font-weight:800;letter-spacing:.15px;transition:color .2s,background .2s}.desktop-topnav a:hover{background:#1b304d}
         .desktop-topnav a:hover{color:#fff}
-        body>.container{margin:0!important;position:absolute!important;left:5vw!important;top:50%!important;transform:translateY(-46%)!important;width:min(500px,42vw)!important;max-width:500px!important;z-index:3;background:linear-gradient(155deg,rgba(13,29,53,.98),rgba(5,12,25,.98))!important;border:1px solid #6b9bd344!important;border-radius:26px!important;box-shadow:0 30px 100px #000b!important;padding:24px!important}
+        body>.container{margin:0!important;position:absolute!important;left:220px!important;top:50%!important;transform:translateY(-46%)!important;width:min(500px,37vw)!important;max-width:500px!important;z-index:3;background:linear-gradient(155deg,rgba(13,29,53,.98),rgba(5,12,25,.98))!important;border:1px solid #6b9bd344!important;border-radius:26px!important;box-shadow:0 30px 100px #000b!important;padding:24px!important}
         body>.container>.logo{display:none!important}
         body>.container .card{margin:0!important}
         .desktop-showcase{position:fixed;top:52%;left:57%;right:4vw;transform:translateY(-46%);width:auto;min-height:520px;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:50px 42px;border:1px solid #ffffff25;border-radius:34px;background:linear-gradient(145deg,rgba(43,105,183,.30),rgba(13,43,82,.88) 45%,rgba(3,7,16,.96));box-shadow:0 35px 100px #0007}
@@ -19716,13 +19782,46 @@ def aeron_desktop_community_rules():
     return aeron_info_page("Regras da Comunidade", "Normas de convivência, segurança e participação responsável na AERON.", conteudo, "/desktop/community-rules")
 
 
+def _aeron_proxy_pdf(remote_url, filename):
+    """Entrega o PDF com MIME e nome explícitos, evitando downloads .bin."""
+    try:
+        req = urllib.request.Request(
+            remote_url,
+            headers={"User-Agent": "AERON/1.0", "Accept": "application/pdf,*/*"}
+        )
+        with urllib.request.urlopen(req, timeout=25) as remote:
+            data = remote.read(20 * 1024 * 1024 + 1)
+        if len(data) > 20 * 1024 * 1024:
+            return "O documento excede o limite permitido.", 502
+        if not data.startswith(b"%PDF-"):
+            app.logger.error("O documento remoto não devolveu um PDF válido: %s", filename)
+            return "O documento PDF está temporariamente indisponível.", 502
+        response = make_response(data)
+        response.headers["Content-Type"] = "application/pdf"
+        response.headers["Content-Disposition"] = f'attachment; filename="{filename}"'
+        response.headers["Content-Length"] = str(len(data))
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Cache-Control"] = "public, max-age=3600"
+        return response
+    except Exception:
+        app.logger.exception("Falha ao obter documento PDF AERON: %s", filename)
+        return "Não foi possível obter o documento PDF neste momento.", 502
+
+
 @app.route("/documentos/ai-termos-pt.pdf")
 def aeron_ai_terms_pt_pdf():
-    return redirect("https://raw.githubusercontent.com/PAPpython/recuperar-conta-app/main/Regras%20e%20termos%20/AI/AERON_AI_TERMS%26RULES_pt.pdf")
+    return _aeron_proxy_pdf(
+        "https://raw.githubusercontent.com/PAPpython/recuperar-conta-app/main/Regras%20e%20termos%20/AI/AERON_AI_TERMS%26RULES_pt.pdf",
+        "AERON_Regras_e_Termos_AI_PT.pdf"
+    )
+
 
 @app.route("/documentos/ai-terms-en.pdf")
 def aeron_ai_terms_en_pdf():
-    return redirect("https://raw.githubusercontent.com/PAPpython/recuperar-conta-app/main/Regras%20e%20termos%20/AI/AERON_AI_TERMS%26RULES_en.pdf")
+    return _aeron_proxy_pdf(
+        "https://raw.githubusercontent.com/PAPpython/recuperar-conta-app/main/Regras%20e%20termos%20/AI/AERON_AI_TERMS%26RULES_en.pdf",
+        "AERON_AI_Terms_and_Rules_EN.pdf"
+    )
 
 @app.route("/desktop/ai-terms")
 def aeron_desktop_ai_terms():
@@ -19733,13 +19832,25 @@ def aeron_desktop_ai_terms():
 @app.route("/desktop/download")
 def aeron_desktop_download():
     url = (os.environ.get("AERON_WINDOWS_DOWNLOAD_URL") or "").strip()
+    android_url = (os.environ.get("AERON_ANDROID_DOWNLOAD_URL") or "").strip()
+
     if url.startswith(("https://", "http://")):
-        action = f'<a class="btn" href="{escape(url)}" download>↓ Transferir AERON para Windows</a>'
-        status = "<p>O instalador para Windows está disponível para transferência.</p>"
+        windows_action = f'<a class="btn" href="{escape(url)}" rel="noopener">↓ Transferir AERON para Windows</a>'
+        windows_status = "<p>O instalador para Windows está disponível para transferência.</p>"
     else:
-        action = '<span class="btn" style="opacity:.65">↓ Download em breve</span>'
-        status = "<p>O instalador ainda não foi publicado. Assim que o ficheiro estiver disponível numa versão oficial, o botão ficará ativo.</p>"
-    conteudo = f"""<h2>A experiência AERON no Windows</h2><p>A versão para computador foi pensada para proporcionar acesso confortável à plataforma num ecrã maior, mantendo a identidade visual e as principais áreas da experiência AERON.</p><p>O objetivo é reunir num único ambiente a comunidade, os perfis, as publicações, as conversas e as ferramentas de participação.</p>{status}<h2>Antes de instalar</h2><p>Transfere apenas instaladores disponibilizados nesta página. Confirma a origem do ficheiro antes de o executares, evita fontes desconhecidas e mantém o sistema operativo atualizado.</p><h2>Compatibilidade</h2><p>Esta versão destina-se a computadores com Windows. A compatibilidade pode variar consoante a versão do sistema operativo e os componentes instalados.</p><h2>Atualizações</h2><p>Serão disponibilizadas novas versões sempre que existam melhorias, correções ou funcionalidades relevantes. Recomenda-se utilizar a versão mais recente publicada.</p><h2>Projeto académico</h2><p>AERON é um projeto desenvolvido por Rúben Cordeiro no âmbito da Prova de Aptidão Profissional, com foco na experiência digital, comunidade e cultura automóvel.</p><div class="actions">{action}</div>"""
+        windows_action = '<span class="btn" style="opacity:.65">↓ Windows · Download em breve</span>'
+        windows_status = "<p>O instalador Windows ficará disponível quando for publicada uma versão oficial.</p>"
+
+    if android_url.startswith(("https://", "http://")):
+        android_action = f'<a class="btn secondary" href="{escape(android_url)}" rel="noopener">↓ Transferir AERON para Android</a>'
+        android_status = "<p>A versão móvel está disponível para transferência.</p>"
+    else:
+        android_action = '<span class="btn secondary" style="opacity:.65">↓ Android · Download em breve</span>'
+        android_status = "<p>O pacote Android ficará disponível quando for publicado um APK oficial.</p>"
+
+    action = windows_action + android_action
+    status = windows_status + android_status
+    conteudo = f"""<h2>A experiência AERON no Windows</h2><p>Também podes experimentar a nova interface web AERON TKINTER em <a href="/tkinter" style="color:#e7c96d">/tkinter</a>, com navegação lateral e as mesmas funcionalidades da experiência Desktop.</p><p>A versão para computador foi pensada para proporcionar acesso confortável à plataforma num ecrã maior, mantendo a identidade visual e as principais áreas da experiência AERON.</p><p>O objetivo é reunir num único ambiente a comunidade, os perfis, as publicações, as conversas e as ferramentas de participação.</p>{status}<h2>Antes de instalar</h2><p>Transfere apenas instaladores disponibilizados nesta página. Confirma a origem do ficheiro antes de o executares, evita fontes desconhecidas e mantém o sistema operativo atualizado.</p><h2>Compatibilidade</h2><p>Esta versão destina-se a computadores com Windows. A compatibilidade pode variar consoante a versão do sistema operativo e os componentes instalados.</p><h2>Atualizações</h2><p>Serão disponibilizadas novas versões sempre que existam melhorias, correções ou funcionalidades relevantes. Recomenda-se utilizar a versão mais recente publicada.</p><h2>Projeto académico</h2><p>AERON é um projeto desenvolvido por Rúben Cordeiro no âmbito da Prova de Aptidão Profissional, com foco na experiência digital, comunidade e cultura automóvel.</p><div class="actions">{action}</div>"""
     return aeron_info_page("Download AERON", "Aplicação para computador · Windows.", conteudo, "/desktop/download")
 
 
@@ -24149,6 +24260,86 @@ def aeron_desktop_home():
     response.headers["Cache-Control"] = "no-store, private"
     response.headers["X-AERON-Experience"] = "desktop"
     return response
+
+
+# =====================================================
+# AERON TKINTER — experiência web com navegação lateral
+# =====================================================
+
+@app.route("/tkinter", methods=["GET"])
+def aeron_tkinter_entry():
+    """Entrada TKINTER: mantém login e autenticação AERON existentes."""
+    if mobile_user_atual():
+        return redirect("/tkinter/home")
+    response = aeron_desktop()
+    if not hasattr(response, "get_data"):
+        return response
+    html = response.get_data(as_text=True)
+    html = html.replace("/desktop/home", "/tkinter/home")
+    html = html.replace("next=/desktop/home", "next=/tkinter/home")
+    html = html.replace('<title>AERON</title>', '<title>AERON TKINTER</title>')
+    html = html.replace("</body>", """
+<style>
+body:before{content:"AERON TKINTER";position:fixed;left:24px;bottom:15px;color:#d6b65b;font:800 10px Arial;letter-spacing:3px;opacity:.65;z-index:5}
+</style></body>""", 1)
+    result = make_response(html)
+    result.headers["Cache-Control"] = "no-store, private"
+    result.headers["X-AERON-Experience"] = "tkinter-login"
+    return result
+
+
+@app.route("/tkinter/home", methods=["GET"])
+def aeron_tkinter_home():
+    """Reutiliza a home completa do Desktop e reorganiza apenas a navegação."""
+    if not mobile_user_atual():
+        return redirect("/tkinter")
+    original = aeron_desktop_home()
+    if not hasattr(original, "get_data"):
+        return original
+    html = original.get_data(as_text=True)
+    tkinter_ui = r"""
+<style id="aeron-tkinter-layout">
+@media(min-width:851px){
+ body.aeron-desktop.aeron-tkinter{padding:0 0 25px 250px!important;min-width:0!important}
+ body.aeron-tkinter>header{position:sticky;top:0;z-index:900;min-height:66px;padding-left:28px!important}
+ body.aeron-tkinter main{width:100%!important;max-width:none!important;margin:0!important;padding:0 26px 35px!important}
+ body.aeron-tkinter .bottom-nav{
+   position:fixed!important;left:14px!important;top:82px!important;bottom:16px!important;
+   transform:none!important;width:218px!important;max-width:218px!important;min-height:0!important;
+   height:auto!important;padding:14px 10px!important;display:flex!important;flex-direction:column!important;
+   flex-wrap:nowrap!important;justify-content:flex-start!important;align-items:stretch!important;
+   gap:7px!important;border:1px solid #344967!important;border-radius:17px!important;
+   background:rgba(12,23,40,.98)!important;box-shadow:0 14px 40px #0009!important;
+   overflow-y:auto!important;overflow-x:hidden!important;z-index:100!important
+ }
+ body.aeron-tkinter .bottom-nav button{
+   min-height:49px!important;height:49px!important;max-height:49px!important;flex:0 0 49px!important;
+   width:100%!important;display:flex!important;flex-direction:row!important;align-items:center!important;
+   justify-content:flex-start!important;gap:13px!important;padding:0 13px!important;
+   border-radius:11px!important;text-align:left!important;font-size:13px!important;white-space:nowrap!important
+ }
+ body.aeron-tkinter .bottom-nav button span{font-size:19px!important;min-width:23px!important;text-align:center!important}
+ body.aeron-tkinter .bottom-nav button.create-nav span{width:34px!important;height:34px!important;min-width:34px!important;border-radius:10px!important}
+ body.aeron-tkinter .bottom-nav button:hover{background:#1b304d!important}
+ body.aeron-tkinter .menu{right:25px!important}
+ body.aeron-tkinter #aeron-admin-shortcut{right:25px!important}
+ body.aeron-tkinter .section,body.aeron-tkinter .panel,body.aeron-tkinter .profile-card{max-width:100%}
+}
+@media(max-width:850px){
+ body.aeron-tkinter{padding-bottom:100px!important}
+ body.aeron-tkinter .bottom-nav{left:10px!important;right:10px!important;width:auto!important;max-width:none!important}
+}
+</style>
+<script>
+document.body.classList.add("aeron-tkinter");
+document.documentElement.dataset.aeronExperience="tkinter";
+</script>
+"""
+    html = html.replace("</body>", tkinter_ui + "</body>", 1)
+    result = make_response(html)
+    result.headers["Cache-Control"] = "no-store, private"
+    result.headers["X-AERON-Experience"] = "tkinter"
+    return result
 
 
 # =====================================================
