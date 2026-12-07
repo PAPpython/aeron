@@ -2620,27 +2620,9 @@ def home():
     engine_image = first_image_for("AERON RODA E MOTOR", hero_image)
     design_image = first_image_for("AERON DESENHOS", hero_image)
     logo_design_image = first_image_for("AERON LOGO DESENHO", logo_image)
-    gallery_titles = {
-        "AERON FRENTE.png": (0, "AERON FRENTE"),
-        "AERON LADO CARRO.png": (1, "AERON PERSPETIVA CIMA"),
-        "AERON PARTE DE LADO.png": (2, "AERON LADO"),
-        "AERON TRASEIRA.png": (3, "AERON TRASEIRA"),
-        "AERON ARTE FRENTE E MOTOR W16.png": (10, "AERON DESENHO FRENTE"),
-        "AERON ARTE POR CIMA.png": (11, "AERON DESENHO CIMA"),
-        "AERON LADO ARTE.png": (12, "AERON DESENHO LADO"),
-        "AERON TRASEIRA ARTE.png": (13, "AERON DESENHO TRASEIRA"),
-        "AERON MOTOR.png": (20, "MOTOR"),
-        "RODA E JANTE AERON.png": (21, "RODA E JANTE"),
-        "AERON LOGOTIPO DESENHO.png": (30, "AERON LOGOTIPO DESENHO"),
-    }
-    def gallery_sort(item):
-        _url, filename, folder = item
-        fallback = 40 if folder == "AERON LOGO DESENHO" else 25 if folder == "AERON RODA E MOTOR" else 15 if folder == "AERON DESENHOS" else 5
-        return gallery_titles.get(filename, (fallback, filename))[0], filename.lower()
-    gallery.sort(key=gallery_sort)
     gallery_html = "".join(
         '<figure class="gallery-card"><img loading="lazy" src="{}" alt="{}"><figcaption>{}</figcaption></figure>'.format(
-            escape(url), escape(filename), escape(gallery_titles.get(filename, (99, filename.rsplit(".", 1)[0]))[1])
+            escape(url), escape(filename), escape(folder.replace("AERON ", ""))
         )
         for url, filename, folder in gallery
     ) or '<p class="muted">As imagens da galeria serão apresentadas assim que estiverem disponíveis na pasta static.</p>'
@@ -2650,27 +2632,27 @@ def home():
 <title>AERON — Mastering Performance</title>
 <style>
 *{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:#050914;color:#eef3fb;font-family:Arial,Helvetica,sans-serif}
-a{color:inherit}.shell{display:block;min-height:100vh}
-aside{position:absolute;top:0;left:0;right:0;z-index:20;min-height:72px;padding:12px 24px;background:#0c1628eF;border-bottom:1px solid #293b56;display:flex;flex-direction:row;align-items:center;gap:22px;flex-wrap:wrap}
+a{color:inherit}.shell{display:grid;grid-template-columns:260px minmax(0,1fr);min-height:100vh}
+aside{position:sticky;top:0;height:100vh;padding:28px 20px;background:#0c1628;border-right:1px solid #293b56;display:flex;flex-direction:column;gap:25px}
 .brand{display:flex;align-items:center;gap:12px;text-decoration:none;color:#e5c76b;font-weight:900;letter-spacing:5px;font-size:21px}.brand img{width:48px;height:48px;object-fit:contain}
-nav{display:flex;gap:6px;flex-wrap:wrap}.site-nav a,.site-quick-links a,.login{display:block;text-decoration:none;padding:11px 12px;border:1px solid transparent;border-radius:10px;color:#cbd5e1;font-size:12px;font-weight:700}.site-quick-links{display:flex;gap:6px;align-items:center;padding:0;border:0;flex:1;flex-wrap:wrap}.site-quick-links a{padding:9px 10px;background:#111f34;border-color:#263b58;font-size:11px}.site-quick-links a:hover{background:#1b304d;color:#f1d77e}
+nav{display:grid;gap:8px}.site-nav a,.site-quick-links a,.login{display:block;text-decoration:none;padding:11px 12px;border:1px solid transparent;border-radius:10px;color:#cbd5e1;font-size:12px;font-weight:700}.site-quick-links{display:grid;gap:6px;padding-top:16px;border-top:1px solid #293b56}.site-quick-links a{padding:9px 10px;background:#111f34;border-color:#263b58;font-size:11px}.site-quick-links a:hover{background:#1b304d;color:#f1d77e}
 nav a:hover{background:#172943;border-color:#344d70;color:#f1d77e}.feedback select{width:100%;padding:13px;margin:7px 0 14px;border:1px solid #435b7b;border-radius:9px;background:#07101e;color:white;font:inherit}.feedback label{display:block;color:#e5c76b;font-size:12px;font-weight:800;margin-top:8px}
-.login{margin-left:auto;text-align:center;background:linear-gradient(100deg,#d9b85b,#f0d98a);color:#101827;border:0;font-size:14px}
-main{min-width:0}.hero{min-height:690px;padding:120px clamp(25px,7vw,100px) 70px;display:flex;flex-direction:column;justify-content:center;position:relative;overflow:hidden;background:linear-gradient(90deg,#030711ed,#03071170),url('{{ hero_image }}') center/cover no-repeat}
+.login{margin-top:auto;text-align:center;background:linear-gradient(100deg,#d9b85b,#f0d98a);color:#101827;border:0;font-size:14px}
+main{min-width:0}.hero{min-height:690px;padding:70px clamp(25px,7vw,100px);display:flex;flex-direction:column;justify-content:center;position:relative;overflow:hidden;background:linear-gradient(90deg,#030711ed,#03071170),url('{{ hero_image }}') center/cover no-repeat}
 .eyebrow{color:#e1c263;letter-spacing:4px;text-transform:uppercase;font-size:11px;font-weight:900}.hero h1{font-size:clamp(46px,8vw,100px);letter-spacing:clamp(5px,1.3vw,16px);margin:18px 0 8px}.hero h2{font-size:clamp(15px,2vw,22px);letter-spacing:5px;color:#b9d7f5;margin:0}.hero p{max-width:670px;line-height:1.9;color:#c5d0df;font-size:16px}
 .btn{display:inline-flex;align-items:center;justify-content:center;margin:12px 10px 0 0;padding:13px 18px;border-radius:10px;background:#d7b85f;color:#101827;text-decoration:none;font-weight:900;font-size:13px}.btn.alt{background:#1b2b43;color:#eef4fb;border:1px solid #435b7b}
 section.content{padding:75px clamp(25px,7vw,100px);border-bottom:1px solid #1e2d43}.content h2{font-size:clamp(28px,4vw,48px);margin:10px 0 22px;color:#f2d77e}.content h3{color:#e5c76b;letter-spacing:2px;font-size:12px}.content p,.content li{line-height:1.9;color:#c4cfdd}.content p{max-width:950px}.split{display:grid;grid-template-columns:1fr 1fr;gap:35px;align-items:center}.split img{width:100%;max-height:440px;object-fit:contain;border-radius:16px;background:#0b1423}.gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:18px}.gallery-card{margin:0;background:#101b2c;border:1px solid #263b58;border-radius:14px;overflow:hidden}.gallery-card img{width:100%;height:220px;object-fit:contain;background:#070d18}.gallery-card figcaption{padding:12px;color:#d9c477;font-size:12px}
 .feedback{background:linear-gradient(145deg,#13243b,#080f1c);border:1px solid #334b6b;border-radius:18px;padding:25px;max-width:760px}.feedback input,.feedback textarea{width:100%;padding:13px;margin:7px 0 14px;border:1px solid #435b7b;border-radius:9px;background:#07101e;color:white;font:inherit}.feedback button{border:0;cursor:pointer}
 footer{padding:45px 25px;text-align:center;color:#9aa9bd;line-height:1.9}footer img{width:90px;height:90px;object-fit:contain}
-@media(max-width:850px){aside{position:relative;padding:12px 14px;gap:10px}.brand img{width:36px;height:36px}.site-nav{display:flex;overflow-x:auto;gap:5px}.site-nav a{white-space:nowrap;padding:9px}.site-quick-links{display:flex;overflow-x:auto;gap:6px;padding-top:4px;flex-wrap:nowrap}.site-quick-links a{white-space:nowrap;flex:0 0 auto}.login{margin-left:auto;text-align:center}.hero{min-height:560px;padding:55px 25px}.split{grid-template-columns:1fr}.content{padding:55px 24px}}
+@media(max-width:850px){.shell{display:block}aside{position:relative;height:auto;padding:14px 18px;gap:12px;border-right:0;border-bottom:1px solid #293b56}.brand img{width:36px;height:36px}.site-nav{display:flex;overflow-x:auto;gap:5px}.site-nav a{white-space:nowrap;padding:9px}.site-quick-links{display:flex;overflow-x:auto;gap:6px;padding-top:10px}.site-quick-links a{white-space:nowrap;flex:0 0 auto}.login{margin-top:0;text-align:center}.hero{min-height:560px;padding:55px 25px}.split{grid-template-columns:1fr}.content{padding:55px 24px}}
 </style></head><body><div class="shell">
 <aside><a class="brand" href="/"><img src="/static/LOGO/AERON.png" alt="AERON">AERON</a>
 <nav class="site-nav"><a href="#inicio">Início</a><a href="#historia">História</a><a href="#aeron-one">AERON One</a><a href="#motor">Motor W16</a><a href="#galeria">Galeria</a><a href="#logotipo">Logótipo</a><a href="#informacao">Informação</a><a href="#feedback">Feedback</a></nav>
-<div class="site-quick-links"><a href="/desktop/terms">Termos e Condições</a><a href="/desktop/community-rules">Regras da Comunidade</a><a href="/desktop/ai-terms">Regras e Termos AI</a><a href="/desktop/info">Site Informativo</a></div>
-<a class="login" href="/desktop/login">Iniciar sessão →</a></aside>
+<div class="site-quick-links"><a href="/desktop/terms">Termos e Condições</a><a href="/desktop/community-rules">Regras da Comunidade</a><a href="/desktop/ai-terms">Regras e Termos AI</a><a href="/desktop/download">Download AERON</a><a href="/desktop/info">Site Informativo</a></div>
+<a class="login" href="/desktop">Iniciar sessão →</a></aside>
 <main><header class="hero" id="inicio"><span class="eyebrow">1 ano de fabricação do projeto</span><h1>AERON</h1><h2>MASTERING PERFORMANCE</h2>
 <p>Uma visão automóvel criada por Rúben Cordeiro. Um protótipo conceptual que combina exclusividade, design e desempenho, com a ambição de um dia poder ganhar forma no mundo real.</p>
-<div><a class="btn" href="#historia">Descobrir a marca</a></div></header>
+<div><a class="btn" href="#historia">Descobrir a marca</a><a class="btn alt" href="/desktop">Entrar na comunidade</a></div></header>
 <section class="content" id="historia"><h3>A ORIGEM DA MARCA</h3><h2>O sonho transformou-se em realidade.</h2>
 <p>A AERON é uma marca conceptual criada por Rúben Cordeiro em 01/07/2024. O projeto nasceu da ideia de desenvolver um hypercar original, reunindo referências de engenharia, estética e arquitetura automóvel num protótipo próprio. A visão é que, no futuro, o conceito possa inspirar uma construção real e uma marca com identidade própria.</p>
 <p><strong>MASTERING</strong> representa a procura de domínio, precisão e exclusividade. <strong>PERFORMANCE</strong> representa a ambição de competir através da velocidade, eficiência e engenharia.</p></section>
@@ -2689,7 +2671,7 @@ footer{padding:45px 25px;text-align:center;color:#9aa9bd;line-height:1.9}footer 
 <section class="content" id="feedback"><h3>A TUA OPINIÃO CONTA</h3><h2>O que achas do nosso projeto?</h2><p>O teu feedback ajuda a melhorar os próximos desenvolvimentos da marca.</p>
 <form class="feedback" id="aeron-feedback-form"><label for="feedback-name">Nome</label><input id="feedback-name" name="name" maxlength="80" required placeholder="O teu nome"><label for="feedback-choice">A tua opinião</label><select id="feedback-choice" name="choice" required><option value="">Seleciona uma opção</option><option>Amei a marca</option><option>Gostei dos carros</option><option>Mudava algumas coisas</option><option>Tenho outra sugestão</option></select><label for="feedback-message">Mensagem</label><textarea id="feedback-message" name="message" rows="5" maxlength="1500" required placeholder="Partilha a tua opinião sobre a AERON..."></textarea><button class="btn" type="submit">Enviar feedback</button><a class="btn alt" href="https://api.whatsapp.com/send/?phone=351930653530&text&type=phone_number&app_absent=0" target="_blank" rel="noopener">Contactar pelo WhatsApp</a><p id="feedback-status" class="muted" aria-live="polite">Ao enviar, será aberta uma conversa WhatsApp com a tua mensagem pronta a enviar.</p></form></section>
 <footer><img src="/static/LOGO/AERON.png" alt="AERON"><p><strong>AERON — MASTERING PERFORMANCE</strong><br>Projeto conceptual criado por Rúben Cordeiro · 01/07/2024</p>
-<p><a href="/desktop/terms">Termos e Condições</a> · <a href="/desktop/community-rules">Regras da Comunidade</a> · <a href="/desktop/ai-terms">Regras e Termos AI</a></p>
+<p><a href="/desktop/terms">Termos e Condições</a> · <a href="/desktop/community-rules">Regras da Comunidade</a> · <a href="/desktop/ai-terms">Regras e Termos AI</a> · <a href="/desktop/download">Downloads</a></p>
 <p>“AERON é liberdade em estado puro.”</p></footer></main></div><script>
 (function(){const f=document.getElementById('aeron-feedback-form');if(!f)return;f.addEventListener('submit',function(e){e.preventDefault();const name=document.getElementById('feedback-name').value.trim();const choice=document.getElementById('feedback-choice').value;const message=document.getElementById('feedback-message').value.trim();if(!name||!choice||!message)return;const body='Feedback AERON\n\nNome: '+name+'\nOpinião: '+choice+'\nMensagem: '+message;const url='https://api.whatsapp.com/send/?phone=351930653530&text='+encodeURIComponent(body)+'&type=phone_number&app_absent=0';window.open(url,'_blank','noopener');document.getElementById('feedback-status').textContent='A conversa WhatsApp foi preparada. Confirma o envio na aplicação.';});})();
 </script></body></html>""",
@@ -18182,7 +18164,11 @@ def aeron_mobile():
             </div>
 
             <div class="footer">
-                AERON © 2026 · MASTERING PERFORMANCE
+                <span class="footer-project">AERON — MASTERING PERFORMANCE</span>
+                <span class="footer-date">Projeto conceptual criado por Rúben Cordeiro · 01/07/2024</span>
+                <span class="footer-legal"><a href="/desktop/terms">Termos e Condições</a> · <a href="/desktop/community-rules">Regras da Comunidade</a> · <a href="/desktop/ai-terms">Regras e Termos AI</a></span>
+                <span class="footer-quote">“AERON é liberdade em estado puro.”</span>
+                <span style="display:block;margin-top:10px">AERON © 2026 · MASTERING PERFORMANCE</span>
             </div>
 
         </main>
@@ -19596,10 +19582,9 @@ def aeron_desktop():
         desktop_shell_css = """
         body{min-height:100vh!important;overflow-x:hidden;background:
           radial-gradient(ellipse at 76% 42%,rgba(34,83,151,.62) 0%,rgba(14,39,76,.78) 34%,#050914 78%),linear-gradient(125deg,#102e58 0%,#09172e 48%,#03050b 100%) !important}
-        .legal-start-links{display:none!important}.aeron-public-header{display:none!important}.desktop-topnav{position:fixed;top:14px;left:14px;right:190px;transform:none;z-index:1000;display:flex;flex-direction:row;align-items:center;justify-content:flex-start;gap:6px;width:auto;padding:8px;background:rgba(8,18,34,.78);border:1px solid #ffffff20;border-radius:15px;backdrop-filter:blur(12px)}
+        .legal-start-links{display:none!important}.aeron-public-header{display:none!important}.desktop-topnav{position:fixed;top:50%;left:18px;right:auto;transform:translateY(-50%);z-index:1000;display:flex;flex-direction:column;align-items:stretch;justify-content:center;gap:8px;width:178px;padding:12px;background:rgba(8,18,34,.78);border:1px solid #ffffff20;border-radius:15px;backdrop-filter:blur(12px)}
         .desktop-topnav a{display:block;padding:10px 11px;border:1px solid #ffffff12;border-radius:9px;color:#e8d9a5;text-decoration:none;font-size:11px;font-weight:800;letter-spacing:.15px;transition:color .2s,background .2s}.desktop-topnav a:hover{background:#1b304d}
         .desktop-topnav a:hover{color:#fff}
-        .desktop-download-top{position:fixed;top:14px;right:18px;z-index:1001;padding:12px 15px;border-radius:10px;background:linear-gradient(100deg,#d9b85b,#f0d98a);color:#101827;text-decoration:none;font-size:11px;font-weight:900;box-shadow:0 8px 24px #0007}
         body>.container{margin:0!important;position:absolute!important;left:220px!important;top:50%!important;transform:translateY(-46%)!important;width:min(500px,37vw)!important;max-width:500px!important;z-index:3;background:linear-gradient(155deg,rgba(13,29,53,.98),rgba(5,12,25,.98))!important;border:1px solid #6b9bd344!important;border-radius:26px!important;box-shadow:0 30px 100px #000b!important;padding:24px!important}
         body>.container>.logo{display:none!important}
         body>.container .card{margin:0!important}
@@ -19613,6 +19598,16 @@ def aeron_desktop():
         .desktop-showcase .showcase-pills span{padding:9px 13px;border:1px solid #ffffff22;border-radius:30px;color:#dce5f2;font-size:11px}
         .desktop-showcase .creator-credit{margin-top:28px;color:#e5c76b;font-size:13px;font-weight:700;letter-spacing:.5px}
         .desktop-showcase .project-credit{margin-top:8px;color:#9eacc0;font-size:11px;letter-spacing:1.4px;text-transform:uppercase}
+        /* Login Desktop: sem navegação sobreposta no topo; conteúdo começa abaixo e pode ser lido integralmente. */
+        body{display:flex!important;align-items:flex-start!important;justify-content:flex-start!important;padding:34px 0 34px 5vw!important;overflow-x:hidden!important;overflow-y:auto!important;}
+        .desktop-topnav,.legal-start-links{display:none!important}
+        body>.container{position:relative!important;left:auto!important;top:auto!important;transform:none!important;margin:0 0 28px 0!important;width:min(500px,40vw)!important;max-width:500px!important;}
+        body>.container .footer{margin-top:24px!important;padding:18px 8px 8px!important;border-top:1px solid #ffffff20!important;color:#9eacc0!important;line-height:1.9!important;font-size:11px!important;text-align:center!important}
+        body>.container .footer a{color:#e5c76b!important;text-decoration:none!important;white-space:normal!important}
+        body>.container .footer .footer-project{display:block;color:#dce7f7;font-size:12px;font-weight:700;letter-spacing:1px;margin-bottom:5px}
+        body>.container .footer .footer-date{display:block;color:#9eacc0;margin-bottom:10px}
+        body>.container .footer .footer-legal{display:block;margin:7px 0 10px}
+        body>.container .footer .footer-quote{display:block;color:#d8c47d;font-style:italic;margin-top:8px}
         .desktop-topnav a{color:#d9eaff!important;text-shadow:0 2px 12px #0009}
         .desktop-topnav a:hover{color:#78b8ff!important}
         .desktop-showcase h1{color:#d8eaff!important;text-shadow:0 8px 35px #3987e866}
@@ -19631,13 +19626,14 @@ def aeron_desktop():
         .desktop-download{display:none!important}
         @media(max-width:1050px){
           body{overflow-y:auto!important}
-          body>.container{position:relative!important;left:auto!important;top:auto!important;transform:none!important;margin:100px auto 30px!important;width:min(92vw,500px)!important}
+          body{display:block!important;padding:78px 12px 28px!important;overflow-y:auto!important}
+          body>.container{position:relative!important;left:auto!important;top:auto!important;transform:none!important;margin:0 auto 30px!important;width:min(92vw,500px)!important;max-width:500px!important}
           .desktop-showcase{display:none!important}
-          .desktop-topnav{position:relative;top:auto;left:auto;right:auto;transform:none;margin:12px auto 0;width:92vw;justify-content:center;gap:6px;flex-wrap:wrap}.desktop-download-top{position:relative;top:auto;right:auto;display:block;width:max-content;margin:10px auto}
+          .desktop-topnav{position:absolute;top:12px;left:4vw;right:4vw;justify-content:center;gap:12px;flex-wrap:wrap}
           .desktop-topnav a{font-size:11px}
         }
         @media(min-width:1051px) and (max-height:700px){
-          body>.container{top:54%!important}
+          body>.container{top:auto!important;margin-top:0!important}
           .desktop-showcase{top:55%;min-height:420px;padding:30px}
           .desktop-showcase img{width:125px;height:125px}
         }
@@ -19681,8 +19677,9 @@ def aeron_desktop():
           <a href="/desktop/terms">Termos e Condições</a>
           <a href="/desktop/community-rules">Regras da Comunidade</a>
           <a href="/desktop/ai-terms">Regras e Termos AI</a>
+          <a href="/desktop/download">Download AERON</a>
           <a href="/desktop/info">Site Informativo</a>
-        </nav><a class="desktop-download-top" href="/desktop/download">↓ BAIXAR AERON PARA PC</a>"""
+        </nav>"""
         desktop_showcase = """<aside class="desktop-showcase">
           <img src="/static/LOGO/AERON.png" alt="Logótipo AERON" onerror="this.style.display='none'">
           <div class="eyebrow">MASTERING PERFORMANCE</div>
@@ -19705,52 +19702,6 @@ def aeron_desktop():
     return redirect("/desktop/home")
 
 
-
-
-@app.route("/desktop/login")
-def aeron_desktop_login_route():
-    if mobile_user_atual():
-        return redirect("/desktop/home")
-    response = aeron_desktop()
-    if not hasattr(response, "get_data"):
-        return response
-    html = response.get_data(as_text=True)
-    html = html.replace("</body>", "<script>window.addEventListener('DOMContentLoaded',()=>{const r=document.getElementById('register-card');const l=document.querySelector('.container > .card');if(r)r.classList.add('hidden');if(l)l.classList.remove('hidden')});</script></body>", 1)
-    return make_response(html)
-
-
-@app.route("/desktop/registrar")
-def aeron_desktop_register_route():
-    if mobile_user_atual():
-        return redirect("/desktop/home")
-    response = aeron_desktop()
-    if not hasattr(response, "get_data"):
-        return response
-    html = response.get_data(as_text=True)
-    html = html.replace("</body>", "<script>window.addEventListener('DOMContentLoaded',()=>{if(typeof mostrarRegisto==='function')mostrarRegisto()});</script></body>", 1)
-    return make_response(html)
-
-@app.route("/mobile/login")
-def aeron_mobile_login_route():
-    if mobile_user_atual():
-        return redirect("/mobile/home")
-    response = aeron_mobile()
-    if not hasattr(response, "get_data"):
-        return response
-    html = response.get_data(as_text=True)
-    html = html.replace("</body>", '<a class="aeron-mobile-download" href="/desktop/download">↓ BAIXAR AERON PARA TELEMÓVEL</a><style>.aeron-mobile-download{position:fixed;top:14px;right:12px;z-index:99999;display:block;width:max-content;max-width:calc(100% - 24px);margin:0;padding:12px 16px;border-radius:10px;background:#d6b65b;color:#101827;text-decoration:none;font-weight:900;font-size:12px;text-align:center}</style></body>', 1)
-    return make_response(html)
-
-@app.route("/mobile/registrar")
-def aeron_mobile_register_route():
-    if mobile_user_atual():
-        return redirect("/mobile/home")
-    response = aeron_mobile()
-    if not hasattr(response, "get_data"):
-        return response
-    html = response.get_data(as_text=True)
-    html = html.replace("</body>", '<script>window.addEventListener("DOMContentLoaded",()=>{if(typeof mostrarRegisto==="function")mostrarRegisto()});</script><a class="aeron-mobile-download" href="/desktop/download">↓ BAIXAR AERON PARA TELEMÓVEL</a><style>.aeron-mobile-download{position:fixed;top:14px;right:12px;z-index:99999;display:block;width:max-content;max-width:calc(100% - 24px);margin:0;padding:12px 16px;border-radius:10px;background:#d6b65b;color:#101827;text-decoration:none;font-weight:900;font-size:12px;text-align:center}</style></body>', 1)
-    return make_response(html)
 
 def aeron_info_page(titulo, subtitulo, conteudo, ativo=""):
     nav = [
@@ -19899,13 +19850,21 @@ def aeron_ai_terms_en_pdf():
     )
 
 @app.route("/documentos/ai-rules.pdf")
-@app.route("/documentos/aeron-ai-terms-rules-pt.pdf")
 def aeron_ai_rules_pdf():
-    """Entrega o PDF oficial que o utilizador mantém no repositório PAPpython/aeron."""
-    return _aeron_proxy_pdf(
-        "https://raw.githubusercontent.com/PAPpython/aeron/main/Regras%20e%20termos%20/AI/AERON_AI_TERMS%26RULES_pt.pdf",
-        "AERON_AI_TERMS&RULES_pt.pdf"
-    )
+    """PDF autónomo com as regras de utilização responsável da AERON AI."""
+    paragraphs = [
+        "Estas regras aplicam-se à utilização das ferramentas AERON AI.",
+        "Não utilizes a AERON AI para criar ameaças, assédio, fraude, phishing, spam ou conteúdos destinados a prejudicar pessoas.",
+        "Não solicites instruções para invadir contas, contornar controlos de segurança, explorar sistemas ou aceder a dados sem autorização.",
+        "Não publiques nem partilhes através da ferramenta dados pessoais, documentos, palavras-passe, códigos de autenticação ou informação confidencial de terceiros.",
+        "Utiliza os resultados de forma responsável e respeita a legislação, os direitos de terceiros e as Regras da Comunidade AERON.",
+        "A violação destas regras pode levar à limitação ou suspensão do acesso às funcionalidades AERON."
+    ]
+    response = make_response(_aeron_pdf_bytes("Regras de Utilização da AERON AI", paragraphs))
+    response.headers["Content-Type"] = "application/pdf"
+    response.headers["Content-Disposition"] = 'attachment; filename="AERON_Regras_AI.pdf"'
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 @app.route("/documentos/ai-terms.pdf")
@@ -19928,7 +19887,7 @@ def aeron_ai_terms_pdf():
 
 @app.route("/desktop/ai-terms")
 def aeron_desktop_ai_terms():
-    conteudo = '<h2>Utilização responsável da AERON AI</h2><p>A AERON AI é uma ferramenta de apoio digital. Utiliza-a de forma responsável. As respostas podem conter erros ou informação desatualizada; confirma sempre os dados importantes.</p><h2>Conteúdos e pedidos</h2><p>Não utilizes a ferramenta para criar ameaças, assédio, fraude, conteúdos ilegais ou instruções destinadas a prejudicar pessoas, violar sistemas ou contornar mecanismos de segurança.</p><h2>Privacidade</h2><p>Evita introduzir palavras-passe, códigos de autenticação, dados financeiros, documentos pessoais ou informação confidencial de terceiros.</p><h2>Limitações</h2><p>As respostas destinam-se a apoio informativo e não substituem aconselhamento profissional.</p><h2>Documentos oficiais AERON AI</h2><div class="actions"><a class="btn" href="/documentos/ai-rules.pdf">Descarregar PDF oficial AERON AI · Regras e Termos</a><a class="btn secondary" href="/documentos/ai-terms.pdf">Descarregar resumo dos Termos AI · PDF</a><a class="btn secondary" href="/documentos/ai-terms-en.pdf">Open / Download PDF · English</a></div>'
+    conteudo = '<h2>Utilização responsável da AERON AI</h2><p>A AERON AI é uma ferramenta de apoio digital. Utiliza-a de forma responsável. As respostas podem conter erros ou informação desatualizada; confirma sempre os dados importantes.</p><h2>Conteúdos e pedidos</h2><p>Não utilizes a ferramenta para criar ameaças, assédio, fraude, conteúdos ilegais ou instruções destinadas a prejudicar pessoas, violar sistemas ou contornar mecanismos de segurança.</p><h2>Privacidade</h2><p>Evita introduzir palavras-passe, códigos de autenticação, dados financeiros, documentos pessoais ou informação confidencial de terceiros.</p><h2>Limitações</h2><p>As respostas destinam-se a apoio informativo e não substituem aconselhamento profissional.</p><h2>Documentos oficiais AERON AI</h2><div class="actions"><a class="btn" href="/documentos/ai-rules.pdf">Descarregar Regras AI · PDF</a><a class="btn secondary" href="/documentos/ai-terms.pdf">Descarregar Termos AI · PDF</a><a class="btn secondary" href="/documentos/ai-terms-en.pdf">Open / Download PDF · English</a></div>'
     return aeron_info_page("Regras e Termos AI", "Regras de utilização responsável das ferramentas de inteligência artificial.", conteudo, "/desktop/ai-terms")
 
 
