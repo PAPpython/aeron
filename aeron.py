@@ -30825,6 +30825,140 @@ def aeron_admin_review_role_application(application_id):
     db.session.commit()
     return redirect("/admin/aeron/candidaturas")
 
+
+
+# ============================================================================
+# AUTENTICAÇÃO DO SITE DENTRO DA APLICAÇÃO AERON DESKTOP
+# ============================================================================
+
+class DesktopWebHandoff(db.Model):
+    """Código temporário, de utilização única, para transferir a sessão ao webview."""
+    __tablename__ = "aeron_desktop_web_handoffs"
+
+    id = db.Column(db.Integer, primary_key=True)
+    code_hash = db.Column(db.String(64), unique=True, nullable=False, index=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    session_token = db.Column(db.String(128), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    expires_at = db.Column(db.DateTime, nullable=False, index=True)
+    used_at = db.Column(db.DateTime, nullable=True)
+
+
+@app.route("/tkinter/create-handoff", methods=["POST"])
+def aeron_tkinter_create_handoff():
+    data = request.get_json(silent=True) or {}
+    token = str(data.get("session_token") or "").strip()
+
+    if not token:
+        return jsonify(status="error", msg="Token de sessão em falta."), 400
+
+    sessao = UserSession.query.filter_by(
+        session_token=token,
+        active=True
+    ).first()
+
+    if not sessao:
+        return jsonify(status="error", msg="A sessão já não está ativa. Inicia sessão novamente."), 401
+
+    user = db.session.get(User, sessao.user_id)
+    if (
+        not user
+        or getattr(user, "apagado", False)
+        or getattr(user, "banido", False)
+        or getattr(user, "bloqueado", False)
+        or not getattr(user, "ativo", True)
+        or getattr(user, "desativado_em", None) is not None
+    ):
+        return jsonify(status="error", msg="Esta conta não pode abrir a AERON."), 403
+
+    try:
+        agora = datetime.utcnow()
+        DesktopWebHandoff.query.filter(
+            DesktopWebHandoff.expires_at < agora
+        ).delete(synchronize_session=False)
+
+        codigo = secrets.token_urlsafe(32)
+        codigo_hash = hashlib.sha256(codigo.encode("utf-8")).hexdigest()
+
+        handoff = DesktopWebHandoff(
+            code_hash=codigo_hash,
+            user_id=user.id,
+            session_token=token,
+            created_at=agora,
+            expires_at=agora + timedelta(seconds=90)
+        )
+        db.session.add(handoff)
+        db.session.commit()
+
+        return jsonify(
+            status="ok",
+            url="/tkinter/handoff/" + codigo
+        ), 200
+
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Não foi possível criar a transferência de sessão AERON Desktop.")
+        return jsonify(status="error", msg="Não foi possível preparar a sessão do site."), 500
+
+
+@app.route("/tkinter/handoff/<code>", methods=["GET"])
+def aeron_tkinter_consume_handoff(code):
+    codigo_hash = hashlib.sha256(str(code or "").encode("utf-8")).hexdigest()
+    agora = datetime.utcnow()
+
+    try:
+        handoff = DesktopWebHandoff.query.filter_by(
+            code_hash=codigo_hash
+        ).first()
+
+        if (
+            not handoff
+            or handoff.used_at is not None
+            or handoff.expires_at <= agora
+        ):
+            return redirect("/tkinter")
+
+        sessao = UserSession.query.filter_by(
+            session_token=handoff.session_token,
+            user_id=handoff.user_id,
+            active=True
+        ).first()
+
+        user = db.session.get(User, handoff.user_id)
+
+        if (
+            not sessao
+            or not user
+            or getattr(user, "apagado", False)
+            or getattr(user, "banido", False)
+            or getattr(user, "bloqueado", False)
+            or not getattr(user, "ativo", True)
+            or getattr(user, "desativado_em", None) is not None
+        ):
+            handoff.used_at = agora
+            db.session.commit()
+            return redirect("/tkinter")
+
+        # Marcar como consumido antes de emitir a sessão para impedir reutilização.
+        handoff.used_at = agora
+        db.session.commit()
+
+        session.clear()
+        session["user_id"] = user.id
+        session["session_token"] = sessao.session_token
+        session["remember_me"] = bool(sessao.remember_me)
+
+        response = redirect("/tkinter/home")
+        response.headers["Cache-Control"] = "no-store, private"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        return response
+
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Erro ao consumir a transferência de sessão AERON Desktop.")
+        return redirect("/tkinter")
+
+
 # Migrações aditivas das configurações de bots; mantém todas as configurações anteriores.
 try:
     with app.app_context():
