@@ -7930,7 +7930,7 @@ def login_google():
     if not os.environ.get("GOOGLE_CLIENT_ID") or not os.environ.get("GOOGLE_CLIENT_SECRET"):
         return "O login Google ainda não está configurado. Define GOOGLE_CLIENT_ID e GOOGLE_CLIENT_SECRET nas variáveis de ambiente do Render.", 503
     next_url = request.args.get("next", "/desktop/home")
-    session["google_next"] = next_url if next_url in ("/desktop/home", "/mobile/home") else "/desktop/home"
+    session["google_next"] = next_url if next_url in ("/desktop/home", "/tkinter/home", "/mobile/home") else "/desktop/home"
     redirect_uri = url_for("google_callback", _external=True)
     return google.authorize_redirect(redirect_uri)
     
@@ -8108,7 +8108,7 @@ def google_complete():
                 app.logger.exception("Falha ao enviar boas-vindas à nova conta Google.")
             next_url = session.get("google_next", "/desktop/home")
             session.clear(); session["user_id"] = user.id; session["security_user"] = user.id; session.permanent = True
-            return redirect(next_url if next_url in ("/desktop/home", "/mobile/home") else "/desktop/home")
+            return redirect(next_url if next_url in ("/desktop/home", "/tkinter/home", "/mobile/home") else "/desktop/home")
     else:
         error = ""
     return f'''<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Concluir registo | AERON</title><body style="margin:0;min-height:100vh;display:grid;place-items:center;background:linear-gradient(135deg,#102d52,#071326,#02040a);font-family:Arial;color:#eef6ff"><form method="post" style="width:min(420px,90vw);padding:32px;background:#0d1b30;border:1px solid #38577b;border-radius:20px;box-shadow:0 25px 80px #0009"><h1 style="color:#a9d2ff">Concluir registo AERON</h1><p>Google confirmou o email <b>{escape(email)}</b>. Escolhe apenas o teu nome de utilizador e uma password para a AERON.</p><label>Nome de utilizador</label><input name="username" required minlength="4" maxlength="15" style="width:100%;padding:13px;margin:8px 0 16px;box-sizing:border-box"><label>Password</label><input name="password" type="password" required minlength="8" maxlength="30" style="width:100%;padding:13px;margin:8px 0 16px;box-sizing:border-box"><p style="color:#ffb4b4">{escape(error)}</p><button style="width:100%;padding:14px;background:#357bc2;color:white;border:0;border-radius:10px;font-weight:bold">REGISTAR NA AERON</button></form></body></html>'''
@@ -20592,6 +20592,7 @@ def aeron_mobile_home():
             <button type="button" onclick="abrirBloqueados()">🚫 Utilizadores bloqueados</button>
             <a href="/desktop/liked-posts" style="display:block;padding:13px 12px;color:#e2e8f0;text-decoration:none;font-size:13px">❤️ Publicações curtidas</a>
             <button onclick="abrirCreditos()">⭐ Créditos</button>
+            <button id="aeron-site-informativo-menu" type="button" onclick="window.location.href='/'">🌐 SITE INFORMATIVO</button>
             <a href="/desktop/switch-account" style="display:block;padding:13px 12px;color:#e2e8f0;text-decoration:none;font-size:13px">⇄ Trocar de conta</a>
             <button class="logout" onclick="terminarSessao()">↪ Terminar sessão</button>
             <details class="aeron-more-info-mobile"><summary>Mais informação</summary><a href="/desktop/terms">Termos e Condições</a><a href="/desktop/info">Site</a></details>
@@ -24346,6 +24347,9 @@ def aeron_tkinter_entry():
     html = response.get_data(as_text=True)
     html = html.replace("/desktop/home", "/tkinter/home")
     html = html.replace("next=/desktop/home", "next=/tkinter/home")
+    html = html.replace('href="/desktop"', 'href="/tkinter"')
+    html = html.replace("window.location.href = \"/desktop\"", "window.location.href = \"/tkinter\"")
+    html = html.replace("window.location.replace(\"/desktop\")", "window.location.replace(\"/tkinter\")")
     html = html.replace('<title>AERON</title>', '<title>AERON TKINTER</title>')
     html = html.replace("</body>", """
 <style>
@@ -24366,6 +24370,9 @@ def aeron_tkinter_home():
     if not hasattr(original, "get_data"):
         return original
     html = original.get_data(as_text=True)
+    html = html.replace("/desktop/logout", "/tkinter/logout")
+    html = html.replace("'/desktop'", "'/tkinter'")
+    html = html.replace('"/desktop"', '"/tkinter"')
     tkinter_ui = r"""
 <style id="aeron-tkinter-layout">
 @media(min-width:851px){
@@ -24402,6 +24409,14 @@ def aeron_tkinter_home():
 <script>
 document.body.classList.add("aeron-tkinter");
 document.documentElement.dataset.aeronExperience="tkinter";
+window.abrirAeronAI = function(){
+    if (!window.pywebview || !window.pywebview.api || !window.pywebview.api.abrir_aeron_ai) {
+        alert("A ligação à aplicação AERON AI ainda não está disponível. Fecha e volta a abrir a aplicação AERON."); return;
+    }
+    window.pywebview.api.abrir_aeron_ai().then(function(resultado){
+        if (!resultado || !resultado.ok) alert((resultado && resultado.error) || "Não foi possível abrir a AERON AI.");
+    }).catch(function(erro){ alert("Erro ao abrir a AERON AI: " + erro); });
+};
 </script>
 """
     html = html.replace("</body>", tkinter_ui + "</body>", 1)
@@ -24417,11 +24432,16 @@ document.documentElement.dataset.aeronExperience="tkinter";
 
 
 @app.route("/desktop/logout", methods=["GET", "POST"])
+@app.route("/tkinter/logout", methods=["GET", "POST"])
 def aeron_desktop_logout_page():
+    experiencia_tkinter = request.path.startswith("/tkinter/")
+    pagina_login = "/tkinter" if experiencia_tkinter else "/desktop"
+    pagina_home = "/tkinter/home" if experiencia_tkinter else "/desktop/home"
     if request.method == "GET":
         if not session.get("user_id"):
-            return redirect("/desktop")
-        return render_template_string(r"""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Terminar sessão</title><style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#080d18;color:#eef4ff;font:15px Arial;padding:20px}.card{width:min(460px,100%);padding:30px;text-align:center;background:#101d30;border:1px solid #d6ad42;border-radius:20px;box-shadow:0 18px 55px #0008}.logo{width:88px;height:88px;object-fit:contain}.muted{color:#a9bad1;line-height:1.6}.actions{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:22px}button,a{border:0;border-radius:10px;padding:12px 18px;font-weight:800;text-decoration:none;cursor:pointer}.gold{background:#d7b85f;color:#101827}.secondary{background:#263d5b;color:#eef4ff}</style><main class="card"><img class="logo" src="/static/LOGO/AERON.png" alt="AERON"><h1>Terminar sessão?</h1><p class="muted">Queres terminar a tua sessão na AERON neste dispositivo?</p><form method="post" class="actions"><button class="gold" type="submit">↪ Sim, terminar sessão</button><a class="secondary" href="/desktop/home">Cancelar</a></form></main></html>""")
+            return redirect(pagina_login)
+        pagina_confirmacao = render_template_string(r"""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Terminar sessão</title><style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#080d18;color:#eef4ff;font:15px Arial;padding:20px}.card{width:min(460px,100%);padding:30px;text-align:center;background:#101d30;border:1px solid #d6ad42;border-radius:20px;box-shadow:0 18px 55px #0008}.logo{width:88px;height:88px;object-fit:contain}.muted{color:#a9bad1;line-height:1.6}.actions{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:22px}button,a{border:0;border-radius:10px;padding:12px 18px;font-weight:800;text-decoration:none;cursor:pointer}.gold{background:#d7b85f;color:#101827}.secondary{background:#263d5b;color:#eef4ff}</style><main class="card"><img class="logo" src="/static/LOGO/AERON.png" alt="AERON"><h1>Terminar sessão?</h1><p class="muted">Queres terminar a tua sessão na AERON neste dispositivo?</p><form method="post" class="actions"><button class="gold" type="submit">↪ Sim, terminar sessão</button><a class="secondary" href="__HOME__">Cancelar</a></form></main></html>""").replace("__HOME__", pagina_home)
+        return pagina_confirmacao
     # POST: encerra apenas a sessão autenticada atual e invalida o token no servidor.
     user_id = session.get("user_id")
     token = session.get("session_token")
@@ -24437,7 +24457,7 @@ def aeron_desktop_logout_page():
             db.session.rollback()
             app.logger.exception("Erro ao terminar sessão desktop AERON.")
     session.clear()
-    return render_template_string(r"""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sessão terminada · AERON</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#080d18;color:#eef4ff;font:15px Arial;padding:20px}.card{width:min(440px,100%);padding:30px;text-align:center;background:#101d30;border:1px solid #d6ad42;border-radius:20px}.card img{width:88px}.muted{color:#a9bad1;line-height:1.6}a{display:inline-block;margin-top:16px;padding:12px 20px;background:#d7b85f;color:#101827;border-radius:10px;text-decoration:none;font-weight:900}</style><main class="card"><img src="/static/LOGO/AERON.png" alt="AERON"><h1>Sessão terminada</h1><p class="muted">A tua sessão foi encerrada com segurança.</p><a href="/desktop">Voltar ao início de sessão</a></main></html>""")
+    return redirect(pagina_login)
 
 @app.route("/mobile/logout", methods=["POST"])
 
@@ -26264,7 +26284,7 @@ def _aeron_enforce_authorization():
     # Termina também sessões que já estavam abertas quando a punição foi aplicada.
     exempt_paths = (
         "/login", "/auth/google/callback", "/logout", "/guest/exit",
-        "/desktop", "/mobile", "/desktop/logout", "/mobile/logout", "/restriction/support",
+        "/desktop", "/tkinter", "/mobile", "/desktop/logout", "/tkinter/logout", "/mobile/logout", "/restriction/support",
         # O consentimento de privacidade tem de estar acessível mesmo quando
         # existe uma restrição ativa na conta; esta exceção não remove a restrição.
         "/api/privacy/consent",
@@ -27408,7 +27428,7 @@ def aeron_privacy_and_branding_injection(response):
         # Animação de entrada na experiência desktop e de carregamento da conta.
         if request.path in ("/desktop", "/desktop/home", "/mobile", "/mobile/", "/mobile/home") and 'id="aeron-desktop-intro"' not in html and re.search(r"</body>", html, re.I):
             uid = session.get("user_id") or 0
-            is_home = request.path in ("/desktop/home", "/mobile/home")
+            is_home = request.path in ("/desktop/home", "/tkinter/home", "/mobile/home")
             caption_html = '<div id="aeron-loading-caption" style="margin-top:52px;color:#facc15;font-weight:900;letter-spacing:2px;opacity:0;animation:aeronCaption 1.2s ease-in-out 1.35s both">A entrar na tua conta AERON...</div>' if is_home else ''
             intro = f"""<div id="aeron-desktop-intro" style="display:none;position:fixed;inset:0;z-index:2147484000;background:#050b14;align-items:center;justify-content:center;flex-direction:column;color:#e7c96d;font-family:Arial,sans-serif"><img src="/static/LOGO/AERON.png" alt="AERON" style="width:clamp(110px,18vw,220px);opacity:0;transform:scale(.62);animation:aeronDesktopLogo 2.7s ease forwards">{caption_html}<div style="width:180px;height:4px;background:#24364d;border-radius:8px;margin-top:18px;overflow:hidden"><div style="height:100%;width:35%;background:#d7b85f;animation:aeronProgress 1.7s ease-in-out infinite"></div></div></div><style>@keyframes aeronDesktopLogo{{0%{{opacity:0;transform:scale(.62)}}18%{{opacity:1;transform:scale(.85)}}62%{{opacity:1;transform:scale(1.38)}}84%{{opacity:.3;transform:scale(1.58)}}100%{{opacity:0;transform:scale(1.72)}}}}@keyframes aeronCaption{{0%,100%{{opacity:0}}35%,65%{{opacity:1}}}}@keyframes aeronProgress{{0%{{transform:translateX(-110%)}}100%{{transform:translateX(420%)}}}}</style><script>(function(){{const key='aeron_intro_seen_{uid}_{request.path.replace('/', '_')}';const el=document.getElementById('aeron-desktop-intro');if(!el)return;if(sessionStorage.getItem(key)==='1')return;sessionStorage.setItem(key,'1');el.style.display='flex';setTimeout(()=>{{el.style.opacity='0';el.style.transition='opacity .45s ease';setTimeout(()=>el.remove(),480)}},2850)}})();</script>"""
             html=re.sub(r"</body>", intro+"</body>", html, count=1, flags=re.I)
