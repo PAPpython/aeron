@@ -20750,6 +20750,7 @@ def aeron_mobile_home():
 
         <div class="menu" id="menu">
             <button id="aeron-support-menu" onclick="abrirLink('/suporte/new')">🎧 Suporte</button>
+            <button type="button" id="aeron-send-account-data" onclick="aeronEnviarDadosConta()">📨 Enviar Dados para o meu email</button>
             <button onclick="abrirPrivacidade()">🔒 Privacidade e Segurança</button>
             <button onclick="abrirAeronAI()">✨ AERON AI</button>
             <button onclick="abrirSessoes()">💻 Sessões</button>
@@ -24392,6 +24393,37 @@ def aeron_mobile_home():
             })();
 
         </script>
+
+
+    <script id="aeron-send-account-data-script">
+    async function aeronEnviarDadosConta(){
+      const botao=document.getElementById("aeron-send-account-data");
+      if(!botao)return;
+      if(!confirm("Queres enviar um resumo dos dados da tua conta para o email verificado associado à tua conta?"))return;
+      const textoOriginal=botao.textContent;
+      botao.disabled=true;
+      botao.textContent="⏳ A preparar email...";
+      try{
+        const resposta=await fetch("/api/account/send-data-email",{
+          method:"POST",
+          credentials:"same-origin",
+          headers:{"Content-Type":"application/json","Accept":"application/json"},
+          body:JSON.stringify({})
+        });
+        const dados=await resposta.json().catch(()=>({}));
+        if(!resposta.ok || dados.status!=="ok"){
+          alert(dados.msg || "Não foi possível enviar os dados. Tenta novamente mais tarde.");
+          return;
+        }
+        alert(dados.msg || "Email enviado com sucesso. Consulta a tua caixa de entrada.");
+      }catch(erro){
+        alert("Não foi possível contactar a AERON. Verifica a ligação à internet.");
+      }finally{
+        botao.disabled=false;
+        botao.textContent=textoOriginal;
+      }
+    }
+    </script>
 
     </body>
     </html>
@@ -31120,6 +31152,130 @@ try:
         db.create_all()
 except Exception:
     app.logger.exception("Falha ao criar tabelas AERON de chamadas privadas e boas-vindas.")
+
+# ============================================================================
+# AERON — ENVIO SEGURO DO RESUMO DOS DADOS DA PRÓPRIA CONTA
+# ============================================================================
+@app.route("/api/account/send-data-email", methods=["POST"])
+def aeron_send_own_account_data_email():
+    user_id = session.get("user_id")
+    if not user_id:
+        return jsonify(status="error", msg="Inicia sessão para pedir os dados da tua conta."), 401
+
+    user = db.session.get(User, user_id)
+    if not user:
+        session.clear()
+        return jsonify(status="error", msg="Não foi possível identificar a tua conta. Inicia sessão novamente."), 401
+
+    destination = (getattr(user, "email", None) or "").strip().lower()
+    if not destination or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", destination) or not bool(getattr(user, "email_verified", False)):
+        return jsonify(
+            status="error",
+            msg="Para proteger os teus dados, primeiro tens de confirmar um email principal válido na tua conta."
+        ), 403
+
+    now = time.time()
+    last_request = float(session.get("aeron_data_email_last_request") or 0)
+    if now - last_request < 60:
+        wait_seconds = max(1, int(60 - (now - last_request)))
+        return jsonify(
+            status="error",
+            msg=f"Já pediste o envio há pouco. Aguarda {wait_seconds} segundos."
+        ), 429
+
+    username = str(getattr(user, "username", "") or "Utilizador")
+    public_id = str(getattr(user, "public_id", "") or "Não atribuído")
+    display_name = str(getattr(user, "nome", "") or username)
+    role = str(getattr(user, "role", "user") or "user")
+    created_at = getattr(user, "created_at", None)
+    created_label = created_at.strftime("%d/%m/%Y às %H:%M UTC") if created_at else "Não disponível"
+    verified_label = "Confirmado" if bool(getattr(user, "email_verified", False)) else "Por confirmar"
+
+    if bool(getattr(user, "banido", False)):
+        account_status = "Banida"
+    elif getattr(user, "suspenso_ate", None) and getattr(user, "suspenso_ate") > datetime.utcnow():
+        account_status = "Suspensa temporariamente"
+    elif bool(getattr(user, "bloqueado", False)):
+        account_status = "Bloqueada"
+    elif not bool(getattr(user, "ativo", True)):
+        account_status = "Inativa"
+    else:
+        account_status = "Ativa"
+
+    safe = lambda value: html.escape(str(value if value is not None else "—"), quote=True)
+    rows = [
+        ("Nome de perfil", safe(display_name)),
+        ("Nome de utilizador", safe(username)),
+        ("Identificador público", safe(public_id)),
+        ("Email principal", safe(destination)),
+        ("Email confirmado", safe(verified_label)),
+        ("Cargo", safe(role)),
+        ("Moedas AERON", safe(getattr(user, "moedas", 0) or 0)),
+        ("Avisos registados", safe(getattr(user, "avisos", 0) or 0)),
+        ("Estado da conta", safe(account_status)),
+        ("Data de registo", safe(created_label)),
+    ]
+    table_rows = "".join(
+        '<tr><td style="padding:13px 15px;border-bottom:1px solid #26364d;color:#9fb0c5;font-size:13px;width:42%;">'
+        + label
+        + '</td><td style="padding:13px 15px;border-bottom:1px solid #26364d;color:#f1f5f9;font-size:14px;font-weight:600;word-break:break-word;">'
+        + value
+        + '</td></tr>'
+        for label, value in rows
+    )
+
+    logo_url = (os.environ.get("AERON_PUBLIC_URL") or request.url_root.rstrip("/")).rstrip("/") + "/static/LOGO/AERON.png"
+    logo_url = safe(logo_url)
+    email_html = f"""<!doctype html>
+<html lang="pt">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="margin:0;padding:30px 12px;background:#070d18;font-family:Arial,Helvetica,sans-serif;color:#edf4ff;">
+  <div style="max-width:680px;margin:0 auto;border:1px solid #26364d;border-radius:20px;overflow:hidden;background:#0d1728;">
+    <div style="padding:28px 24px;text-align:center;background:linear-gradient(135deg,#101e34,#172b46);border-bottom:1px solid #34465d;">
+      <img src="{logo_url}" alt="AERON" width="112" style="display:block;width:112px;max-width:40%;height:auto;margin:0 auto 15px;">
+      <div style="font-size:11px;letter-spacing:4px;font-weight:800;color:#d9bd68;">AERON · CONTA E PRIVACIDADE</div>
+      <h1 style="margin:14px 0 7px;font-size:25px;line-height:1.25;color:#fff;">Resumo dos dados da tua conta</h1>
+      <p style="margin:0;color:#b9c7d8;font-size:14px;line-height:1.6;">Aqui está uma cópia dos principais dados de conta atualmente associados ao teu perfil.</p>
+    </div>
+    <div style="padding:24px;">
+      <div style="padding:15px 17px;margin-bottom:20px;border:1px solid #66562e;border-radius:13px;background:#211e16;">
+        <div style="font-size:13px;font-weight:700;color:#f0d98f;margin-bottom:5px;">Pedido concluído</div>
+        <div style="font-size:13px;line-height:1.6;color:#d8d2c2;">Este resumo foi enviado para o email principal confirmado na tua conta AERON. Por segurança, não inclui palavras-passe, códigos, tokens, respostas de recuperação ou dados privados de outras pessoas.</div>
+      </div>
+      <h2 style="margin:0 0 12px;font-size:17px;color:#f0d98f;">Informações da conta</h2>
+      <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="border-collapse:collapse;border:1px solid #26364d;border-radius:12px;overflow:hidden;background:#101d30;">
+        {table_rows}
+      </table>
+      <div style="margin-top:22px;padding:17px;border-radius:13px;background:#101d30;border:1px solid #26364d;">
+        <div style="font-size:14px;font-weight:700;color:#fff;margin-bottom:6px;">Precisas de corrigir alguma informação?</div>
+        <p style="margin:0;color:#b9c7d8;font-size:13px;line-height:1.6;">Abre a AERON, consulta as definições da tua conta ou contacta o suporte oficial através da aplicação.</p>
+      </div>
+      <p style="margin:22px 0 0;color:#71839a;font-size:11px;line-height:1.6;text-align:center;">Mensagem automática da AERON. Não respondas diretamente a este email.<br>Protege este conteúdo e não o reencaminhes para pessoas que não conheces.</p>
+    </div>
+    <div style="padding:15px 20px;text-align:center;background:#09111f;border-top:1px solid #26364d;color:#71839a;font-size:11px;">© AERON · Informação de conta e privacidade</div>
+  </div>
+</body></html>"""
+
+    try:
+        mobile_email_envio(
+            destination,
+            "AERON · Resumo seguro dos dados da tua conta",
+            email_html
+        )
+    except Exception:
+        app.logger.exception("Falha ao enviar o resumo de dados da conta AERON (user_id=%s).", user.id)
+        return jsonify(
+            status="error",
+            msg="O serviço de email não está disponível neste momento. Tenta novamente mais tarde."
+        ), 503
+
+    session["aeron_data_email_last_request"] = now
+    session.modified = True
+    app.logger.info("Resumo de dados de conta enviado para o email confirmado (user_id=%s).", user.id)
+    return jsonify(
+        status="ok",
+        msg="O resumo dos dados da tua conta foi enviado para o teu email principal confirmado."
+    ), 200
 
 if __name__ == "__main__":
     with app.app_context():
