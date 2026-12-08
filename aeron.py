@@ -3083,13 +3083,24 @@ def login():
 
     # ================= ESTADO DA CONTA =================
 
-    # O email principal tem de estar confirmado antes de permitir qualquer sessão.
-    if not bool(getattr(user, "email_verified", True)):
+    # A conta interna ID 1 é a administração principal inicial do AERON.
+    # Permite-lhe iniciar sessão mesmo que o email ainda esteja pendente,
+    # para que a administração consiga configurar o serviço de email.
+    # Não marca o email como verificado: a confirmação continua pendente.
+    # Todas as outras contas continuam obrigadas a confirmar o email.
+    email_principal_confirmado = bool(getattr(user, "email_verified", True))
+    if not email_principal_confirmado and user.id != 1:
         return jsonify(
             status="error",
             code="EMAIL_NOT_VERIFIED",
             msg="O teu email principal ainda não foi confirmado. Abre o link enviado para o teu email ou pede um novo envio."
         ), 403
+
+    if user.id == 1 and not email_principal_confirmado:
+        # A conta 1 foi criada inativa enquanto aguardava a confirmação.
+        # Ativamo-la apenas para permitir o acesso administrativo inicial;
+        # não alteramos email_verified nem email_status.
+        user.ativo = True
 
     # Mesmo com uma punição ativa, autentica a identidade e cria a sessão.
     # O bloqueio central apresenta imediatamente o ecrã de suspensão/banimento
