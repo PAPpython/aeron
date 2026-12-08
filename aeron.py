@@ -17254,99 +17254,184 @@ def mobile_privacidade(user):
     return "publica" if bool(publico) else "privada"
 
 
-def mobile_email_envio(destino, assunto, corpo_html):
-    """Envia email por API HTTPS (recomendado no Render) ou SMTP local.
+def _aeron_gmail_refresh_access_token():
+    """Obtém um access token temporário usando o refresh token do Gmail."""
+    client_id = (os.environ.get("GOOGLE_CLIENT_ID") or "").strip()
+    client_secret = (os.environ.get("GOOGLE_CLIENT_SECRET") or "").strip()
+    refresh_token = (os.environ.get("GMAIL_REFRESH_TOKEN") or "").strip()
 
-    O Render pode bloquear ligações SMTP de saída. A API Resend usa HTTPS/443,
-    evitando depender das portas SMTP 465/587.
-    Variáveis recomendadas: RESEND_API_KEY e EMAIL_FROM.
+    if not all((client_id, client_secret, refresh_token)):
+        raise RuntimeError(
+            "Gmail API não configurada. Define GOOGLE_CLIENT_ID, "
+            "GOOGLE_CLIENT_SECRET e GMAIL_REFRESH_TOKEN no Render."
+        )
+
+    payload = urllib.parse.urlencode({
+        "client_id": client_id,
+        "client_secret": client_secret,
+        "refresh_token": refresh_token,
+        "grant_type": "refresh_token",
+    }).encode("utf-8")
+
+    req = urllib.request.Request(
+        "https://oauth2.googleapis.com/token",
+        data=payload,
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=25) as response:
+            data = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        details = exc.read().decode("utf-8", errors="replace")
+        app.logger.error("Google OAuth token refresh falhou (HTTP %s): %s",
+                         exc.code, details[:700])
+        raise RuntimeError(
+            "O Google não aceitou a renovação OAuth. Verifica o refresh token "
+            "e o estado da aplicação OAuth."
+        ) from exc
+    except urllib.error.URLError as exc:
+        app.logger.error("Falha de ligação ao Google OAuth: %s", exc.reason)
+        raise RuntimeError("Não foi possível contactar o serviço OAuth do Google.") from exc
+
+    access_token = data.get("access_token")
+    if not access_token:
+        raise RuntimeError("O Google não devolveu um access token.")
+    return access_token
+
+
+def mobile_email_envio(destino, assunto, corpo_html):
+    """Envia email transacional através da Gmail API (HTTPS), sem SMTP.
+
+    Configuração: GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GMAIL_REFRESH_TOKEN
+    e GMAIL_SENDER. Mantém a assinatura usada pelos fluxos existentes do AERON.
     """
     destino = str(destino or "").strip()
     if not destino:
         raise ValueError("O destinatário do email está vazio.")
 
-    resend_api_key = (os.environ.get("RESEND_API_KEY") or "").strip()
-    email_from = (os.environ.get("EMAIL_FROM") or "").strip()
-
-    if resend_api_key:
-        if not email_from:
-            raise RuntimeError(
-                "Falta configurar EMAIL_FROM com um remetente verificado no Resend."
-            )
-
-        payload = {
-            "from": email_from,
-            "to": [destino],
-            "subject": str(assunto or "AERON"),
-            "html": str(corpo_html or "")
-        }
-        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        req = urllib.request.Request(
-            "https://api.resend.com/emails",
-            data=body,
-            headers={
-                "Authorization": "Bearer " + resend_api_key,
-                "Content-Type": "application/json",
-                "Accept": "application/json",
-                # Identifica explicitamente o cliente da aplicação.
-                # Evita o User-Agent genérico Python-urllib/3.x que pode
-                # ser bloqueado por regras anti-bot do gateway.
-                "User-Agent": "AERON-Mailer/1.0"
-            },
-            method="POST"
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=25) as response:
-                response_body = response.read().decode("utf-8", errors="replace")
-                if response.status < 200 or response.status >= 300:
-                    raise RuntimeError(
-                        "O serviço de email recusou o pedido (HTTP " + str(response.status) + ")."
-                    )
-                try:
-                    result = json.loads(response_body or "{}")
-                except json.JSONDecodeError:
-                    result = {}
-                app.logger.info(
-                    "Email transacional aceite pelo Resend. Destinatário=%s ID=%s",
-                    destino,
-                    result.get("id", "não disponibilizado")
-                )
-                return result
-        except urllib.error.HTTPError as exc:
-            error_body = exc.read().decode("utf-8", errors="replace")
-            app.logger.error(
-                "Resend devolveu HTTP %s ao enviar email. Resposta: %s",
-                exc.code,
-                error_body[:1000]
-            )
-            raise RuntimeError(
-                "O serviço de email recusou o envio (HTTP " + str(exc.code) + ")."
-            ) from exc
-        except urllib.error.URLError as exc:
-            app.logger.error("Falha de ligação HTTPS ao serviço de email: %s", exc.reason)
-            raise RuntimeError(
-                "Não foi possível contactar o serviço de email por HTTPS."
-            ) from exc
-
-    # Fallback para desenvolvimento/local. No Render, configura antes Resend.
-    email_user = os.environ.get("EMAIL_USER")
-    email_pass = os.environ.get("EMAIL_PASS")
-    if not email_user or not email_pass:
-        raise RuntimeError(
-            "Configura RESEND_API_KEY e EMAIL_FROM (recomendado) ou EMAIL_USER e EMAIL_PASS."
-        )
+    remetente = (os.environ.get("GMAIL_SENDER") or "").strip()
+    if not remetente:
+        raise RuntimeError("Falta configurar GMAIL_SENDER no Render.")
 
     msg = EmailMessage()
-    msg["From"] = f"AERON <{email_user}>"
+    msg["From"] = f"AERON <{remetente}>"
     msg["To"] = destino
     msg["Subject"] = str(assunto or "AERON")
-    msg.set_content("Este email contém conteúdo HTML. Abre-o num cliente de email compatível.")
+    msg.set_content(
+        "Este email contém conteúdo HTML. Abre-o num cliente de email compatível."
+    )
     msg.add_alternative(str(corpo_html or ""), subtype="html")
 
-    with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=20) as smtp:
-        smtp.login(email_user, email_pass)
-        smtp.send_message(msg)
+    raw_message = base64.urlsafe_b64encode(msg.as_bytes()).decode("ascii").rstrip("=")
+    access_token = _aeron_gmail_refresh_access_token()
+    payload = json.dumps({"raw": raw_message}).encode("utf-8")
 
+    req = urllib.request.Request(
+        "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+        data=payload,
+        headers={
+            "Authorization": "Bearer " + access_token,
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": "AERON-Mailer/1.0",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=30) as response:
+            result = json.loads(response.read().decode("utf-8") or "{}")
+            app.logger.info(
+                "Email transacional aceite pela Gmail API. Destinatário=%s ID=%s",
+                destino, result.get("id", "não disponibilizado")
+            )
+            return result
+    except urllib.error.HTTPError as exc:
+        details = exc.read().decode("utf-8", errors="replace")
+        app.logger.error("Gmail API recusou o envio (HTTP %s): %s",
+                         exc.code, details[:1000])
+        raise RuntimeError(
+            "A Gmail API recusou o envio (HTTP " + str(exc.code) +
+            "). Verifica a autorização Gmail e os limites da conta."
+        ) from exc
+    except urllib.error.URLError as exc:
+        app.logger.error("Falha de ligação HTTPS à Gmail API: %s", exc.reason)
+        raise RuntimeError("Não foi possível contactar a Gmail API por HTTPS.") from exc
+
+
+# OAuth separado do login Google normal: serve exclusivamente para autorizar
+# o envio transacional de emails pelo Gmail.
+gmail_mailer_oauth = oauth.register(
+    name="gmail_mailer",
+    client_id=os.environ.get("GOOGLE_CLIENT_ID"),
+    client_secret=os.environ.get("GOOGLE_CLIENT_SECRET"),
+    server_metadata_url="https://accounts.google.com/.well-known/openid-configuration",
+    client_kwargs={"scope": "https://www.googleapis.com/auth/gmail.send"},
+)
+
+
+@app.route("/admin/gmail/oauth/start")
+def aeron_gmail_oauth_start():
+    """Inicia a autorização do Gmail apenas para a conta remetente configurada."""
+    user = mobile_user_atual()
+    sender = (os.environ.get("GMAIL_SENDER") or "").strip().lower()
+    if not user:
+        return "Inicia sessão no AERON primeiro.", 401
+    if not sender or (getattr(user, "email", "") or "").strip().lower() != sender:
+        return "Sem autorização para configurar o remetente Gmail.", 403
+    if not os.environ.get("GOOGLE_CLIENT_ID") or not os.environ.get("GOOGLE_CLIENT_SECRET"):
+        return "Faltam GOOGLE_CLIENT_ID e GOOGLE_CLIENT_SECRET no Render.", 503
+
+    redirect_uri = url_for("aeron_gmail_oauth_callback", _external=True)
+    session["aeron_gmail_oauth_user"] = user.id
+    return gmail_mailer_oauth.authorize_redirect(
+        redirect_uri,
+        access_type="offline",
+        prompt="consent",
+        include_granted_scopes="false",
+    )
+
+
+@app.route("/admin/gmail/oauth/callback")
+def aeron_gmail_oauth_callback():
+    """Recebe o refresh token e apresenta-o uma única vez para guardar no Render."""
+    expected_user_id = session.pop("aeron_gmail_oauth_user", None)
+    user = mobile_user_atual()
+    sender = (os.environ.get("GMAIL_SENDER") or "").strip().lower()
+    if not expected_user_id or not user or user.id != expected_user_id:
+        return "Sessão de autorização inválida ou expirada. Recomeça o processo.", 403
+    if not sender or (getattr(user, "email", "") or "").strip().lower() != sender:
+        return "Conta sem autorização para configurar o remetente Gmail.", 403
+
+    try:
+        token = gmail_mailer_oauth.authorize_access_token()
+    except Exception:
+        app.logger.exception("Falha na autorização OAuth da Gmail API.")
+        return "O Google não concluiu a autorização. Consulta os registos do Render.", 400
+
+    refresh_token = token.get("refresh_token")
+    if not refresh_token:
+        return (
+            "O Google não devolveu refresh token. Revoga a autorização anterior "
+            "da aplicação na Conta Google e repete /admin/gmail/oauth/start.",
+            400,
+        )
+
+    # O token é apresentado apenas ao utilizador autenticado e não é escrito nos logs.
+    safe_token = escape(refresh_token)
+    return render_template_string("""
+    <!doctype html><html lang="pt"><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>AERON — autorização Gmail concluída</title>
+    <body style="font-family:Arial,sans-serif;max-width:760px;margin:40px auto;padding:20px">
+      <h2>Autorização Gmail concluída</h2>
+      <p>Copia o valor abaixo e guarda-o no Render como <b>GMAIL_REFRESH_TOKEN</b>.
+      Não o partilhes nem o coloques no código.</p>
+      <textarea readonly style="width:100%;height:110px">""" + str(safe_token) + """</textarea>
+      <p>Depois de guardares a variável no Render, faz deploy/restart e remove esta
+      página do histórico do navegador.</p>
+    </body></html>
+    """)
 
 # =====================================================
 # AERON — EMAILS TRANSACIONAIS E SEGURANÇA DE CONTA
