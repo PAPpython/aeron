@@ -19497,6 +19497,17 @@ def mobile_ai_chat():
         ), 500
 
     # ==========================================
+    # IDIOMA ESCOLHIDO PELO UTILIZADOR
+    # ==========================================
+
+    idioma = data.get("language", "Auto")
+    idiomas_permitidos = {"Auto", "Português", "English", "Français", "Español", "Deutsch", "Italiano", "Nederlands", "Русский", "中文", "日本語"}
+    if not isinstance(idioma, str) or idioma not in idiomas_permitidos:
+        idioma = "Auto"
+    if idioma != "Auto":
+        system_prompt = system_prompt + "\n\nIDIOMA DE RESPOSTA\nResponde sempre em " + idioma + ". Mantém nomes próprios, termos técnicos e excertos de código quando necessário."
+
+    # ==========================================
     # HISTÓRICO
     # ==========================================
 
@@ -21244,21 +21255,22 @@ def aeron_mobile_home():
                 <div id="friends-results"><div class="empty">Pesquisa pessoas para encontrares amigos.</div></div>
             </section>
 
-            <!-- AERON AI -->
-            <section id="aeron-ai-section" class="panel">
-                <div class="section-heading">
-                    <h2 class="section-title">AERON AI</h2>
-                    <p class="section-subtitle">Assistente inteligente da comunidade automóvel.</p>
-                </div>
-                <div class="post">
-                    <div id="ai-chat-history" style="min-height:180px;max-height:55vh;overflow-y:auto;margin-bottom:14px">
-                        <div class="empty">Olá! Sou a AERON AI. Em que posso ajudar?</div>
+            <!-- AERON AI — interface integrada -->
+            <section id="aeron-ai-section" class="panel" style="padding:0;overflow:hidden">
+                <div class="aeron-ai-shell">
+                    <aside class="aeron-ai-sidebar">
+                        <div class="aeron-ai-side-brand"><span class="aeron-ai-mark">✦</span><div><b>AERON AI</b><small>ASSISTENTE INTELIGENTE</small></div></div>
+                        <button type="button" class="aeron-ai-new" id="ai-new-chat">＋ Nova conversa</button>
+                        <div class="aeron-ai-history-title">Conversas <button type="button" id="ai-delete-all" title="Eliminar todas as conversas">⋯</button></div>
+                        <div id="ai-conversation-list" class="aeron-ai-conversation-list"><div class="aeron-ai-history-empty">As tuas conversas aparecem aqui.</div></div>
+                        <button type="button" class="aeron-ai-settings-btn" id="ai-settings-toggle">⚙ Definições</button>
+                    </aside>
+                    <div class="aeron-ai-main">
+                        <header class="aeron-ai-topbar"><div><div id="ai-current-title" class="aeron-ai-current-title">Nova conversa</div><div class="aeron-ai-online"><i></i> AERON AI disponível</div></div><div class="aeron-ai-top-actions"><button type="button" id="ai-rename-chat" title="Alterar título" disabled>✎</button><button type="button" id="ai-clear-chat" title="Limpar conversa" disabled>⌫</button></div></header>
+                        <div id="ai-chat-history" class="aeron-ai-chat-area" aria-live="polite"></div>
+                        <div id="ai-settings-panel" class="aeron-ai-settings-panel" hidden><b>Definições da AERON AI</b><p>Personaliza as respostas e o aspeto das mensagens. O histórico e as preferências ficam guardados neste dispositivo e separados por conta.</p><div class="aeron-ai-settings-grid"><label>Idioma das respostas<select id="ai-language"><option>Auto</option><option>Português</option><option>English</option><option>Français</option><option>Español</option><option>Deutsch</option><option>Italiano</option><option>Nederlands</option><option>Русский</option><option>中文</option><option>日本語</option></select></label><label>Cor das tuas mensagens<input type="color" id="ai-user-color" value="#e7c96d"></label><label>Cor da AERON AI<input type="color" id="ai-assistant-color" value="#8eb9e8"></label><label class="aeron-ai-confirm-setting"><input type="checkbox" id="ai-confirm-delete" checked> Pedir confirmação antes de eliminar conversas</label></div><div class="aeron-ai-settings-actions"><button type="button" id="ai-save-settings">Guardar definições</button><a href="/desktop/ai-terms" target="_blank" rel="noopener">Consultar regras e termos da IA</a></div><p id="ai-settings-status" aria-live="polite"></p></div>
+                        <div class="aeron-ai-composer-wrap"><form id="ai-chat-form" class="aeron-ai-composer"><textarea id="ai-question" rows="1" maxlength="4000" placeholder="Pergunta qualquer coisa à AERON AI..." aria-label="Escreve a tua pergunta"></textarea><button type="submit" id="ai-send-button" aria-label="Enviar pergunta">↑</button></form><div class="aeron-ai-composer-hint"><span>Enter para enviar · Shift + Enter para nova linha</span><span>As respostas da IA podem conter erros.</span></div><p id="ai-status" class="aeron-ai-status" role="status"></p></div>
                     </div>
-                    <form id="ai-chat-form">
-                        <textarea id="ai-question" rows="3" maxlength="4000" placeholder="Faz uma pergunta sobre automóveis..." style="width:100%;padding:13px;border-radius:10px;background:#080d18;color:white;border:1px solid #334155;resize:vertical"></textarea>
-                        <button class="publish-button" type="submit" style="margin-top:10px">Enviar pergunta</button>
-                    </form>
-                    <p id="ai-status" class="form-message" style="color:#94a3b8"></p>
                 </div>
             </section>
 
@@ -23696,126 +23708,166 @@ def aeron_mobile_home():
 
 
             // =============================================
-            // AERON AI
+            // AERON AI — conversas, histórico e interface
             // =============================================
-
+            const aiStorageKey = "aeron_ai_chats_v2_" + {{ aeron_ai_user_id|tojson }};
+            const aiSettingsKey = "aeron_ai_settings_v1_" + {{ aeron_ai_user_id|tojson }};
+            let aiSelectedLanguage = "Auto";
+            let aiConversations = [];
+            let aiCurrentId = null;
+            let aiProcessing = false;
             let aiHistory = [];
-            function abrirAeronAI() {
-                esconderPaineis();
-                document.getElementById("aeron-ai-section").style.display = "block";
-                document.getElementById("menu").style.display = "none";
-                atualizarNavegacao("");
-                document.getElementById("ai-question").focus();
+            let aiConfirmDelete = true;
+            const aiBox = document.getElementById("ai-chat-history");
+            const aiInput = document.getElementById("ai-question");
+            const aiStatus = document.getElementById("ai-status");
+            const aiList = document.getElementById("ai-conversation-list");
+            const aiTitle = document.getElementById("ai-current-title");
+            const aiSend = document.getElementById("ai-send-button");
+
+            const aiEscape = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+            function aiSave() {
+                try { localStorage.setItem(aiStorageKey, JSON.stringify(aiConversations)); }
+                catch (e) { aiStatus.textContent = "Não foi possível guardar o histórico neste dispositivo."; }
             }
-
-            if (!document.getElementById("aeron-ai-markdown-style")) {
-                const markdownStyle = document.createElement("style");
-                markdownStyle.id = "aeron-ai-markdown-style";
-                markdownStyle.textContent = `
-                    .aeron-ai-formatted p { margin: 0 0 9px; }
-                    .aeron-ai-formatted p:last-child { margin-bottom: 0; }
-                    .aeron-ai-formatted strong { font-weight: 800; color: #ffffff; }
-                    .aeron-ai-formatted em { font-style: italic; }
-                    .aeron-ai-formatted h1,.aeron-ai-formatted h2,.aeron-ai-formatted h3 { margin: 12px 0 7px; color: #f5c542; line-height: 1.3; }
-                    .aeron-ai-formatted ul { margin: 7px 0 10px 20px; padding: 0; }
-                    .aeron-ai-formatted li { margin: 4px 0; }
-                    .aeron-ai-formatted code { background: #0b1220; padding: 2px 5px; border-radius: 4px; }
-                `;
-                document.head.appendChild(markdownStyle);
-            }
-
-            function renderAeronMarkdown(conteudo) {
-                const escapar = valor => String(valor)
-                    .replace(/&/g, "&amp;")
-                    .replace(/</g, "&lt;")
-                    .replace(/>/g, "&gt;")
-                    .replace(/"/g, "&quot;")
-                    .replace(/'/g, "&#39;");
-
-                const linhas = escapar(conteudo || "").replace(/\\r/g, "").split("\\n");
-                const saida = [];
-                let listaAberta = false;
-
-                const fecharLista = () => {
-                    if (listaAberta) {
-                        saida.push("</ul>");
-                        listaAberta = false;
-                    }
-                };
-
-                const inline = texto => texto
-                    .replace(/`([^`]+)`/g, "<code>$1</code>")
-                    .replace(/\\*\\*(.+?)\\*\\*/g, "<strong>$1</strong>")
-                    .replace(/__(.+?)__/g, "<strong>$1</strong>")
-                    .replace(/\\*(?!\\s)(.+?)(?<!\\s)\\*/g, "<em>$1</em>")
-                    .replace(/_(?!\\s)(.+?)(?<!\\s)_/g, "<em>$1</em>");
-
-                for (const linhaOriginal of linhas) {
-                    const linha = linhaOriginal.trim();
-                    if (!linha) {
-                        fecharLista();
-                        continue;
-                    }
-
-                    const titulo = linha.match(/^(#{1,3})\\s+(.+)$/);
-                    if (titulo) {
-                        fecharLista();
-                        const nivel = titulo[1].length;
-                        saida.push("<h" + nivel + ">" + inline(titulo[2]) + "</h" + nivel + ">");
-                        continue;
-                    }
-
-                    const item = linha.match(/^(?:[-*•])\\s+(.+)$/);
-                    if (item) {
-                        if (!listaAberta) {
-                            saida.push("<ul>");
-                            listaAberta = true;
-                        }
-                        saida.push("<li>" + inline(item[1]) + "</li>");
-                        continue;
-                    }
-
-                    fecharLista();
-                    saida.push("<p>" + inline(linha) + "</p>");
-                }
-
-                fecharLista();
-                return saida.join("");
-            }
-
-            // Enter envia; Shift+Enter mantém a possibilidade de escrever uma nova linha.
-            document.getElementById("ai-question").addEventListener("keydown", function(e) {
-                if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
-                    e.preventDefault();
-                    document.getElementById("ai-chat-form").requestSubmit();
-                }
-            });
-
-            document.getElementById("ai-chat-form").addEventListener("submit", async function(e) {
-                e.preventDefault();
-                const input = document.getElementById("ai-question");
-                const question = input.value.trim();
-                if (!question) return;
-                const box = document.getElementById("ai-chat-history");
-                const status = document.getElementById("ai-status");
-                const userLine = document.createElement("div"); userLine.className = "post"; userLine.style.marginBottom = "8px"; userLine.textContent = "Tu: " + question; box.appendChild(userLine);
-                input.value = ""; status.textContent = "A AERON AI está a pensar...";
+            function aiLoad() {
                 try {
-                    const r = await fetch("/mobile/ai/chat", {method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({question,history:aiHistory})});
-                    const d = await r.json();
-                    if (!r.ok || d.status !== "ok") { status.textContent = d.msg || "Não foi possível obter resposta."; return; }
-                    const answer = d.answer || "Não consegui gerar uma resposta.";
-                    aiHistory.push({role:"user",content:question},{role:"assistant",content:answer});
-                    const answerBox = document.createElement("div"); answerBox.className = "post"; answerBox.style.borderColor = "#426b94";
-                    const label = document.createElement("strong"); label.textContent = "AERON AI";
-                    const text = document.createElement("div");
-                    text.className = "aeron-ai-formatted";
-                    text.style.cssText = "line-height:1.7;margin-top:8px;overflow-wrap:anywhere";
-                    text.innerHTML = renderAeronMarkdown(answer);
-                    answerBox.append(label,text); box.appendChild(answerBox); box.scrollTop = box.scrollHeight; status.textContent = "";
-                } catch (err) { status.textContent = "Erro de ligação à AERON AI."; }
+                    const data = JSON.parse(localStorage.getItem(aiStorageKey) || "[]");
+                    aiConversations = Array.isArray(data) ? data.filter(c => c && typeof c.id === "string" && Array.isArray(c.messages)).slice(0,100) : [];
+                } catch (e) { aiConversations = []; }
+                aiRenderList();
+                if (aiConversations.length) aiOpenConversation(aiConversations[0].id);
+                else aiShowWelcome();
+            }
+            function aiRenderList() {
+                aiList.replaceChildren();
+                if (!aiConversations.length) { const empty=document.createElement("div"); empty.className="aeron-ai-history-empty"; empty.textContent="As tuas conversas aparecem aqui."; aiList.appendChild(empty); return; }
+                aiConversations.forEach(c => {
+                    const b=document.createElement("button"); b.type="button"; b.className="aeron-ai-history-item"+(c.id===aiCurrentId?" active":"");
+                    const title=document.createElement("span"); title.textContent=c.title || "Nova conversa";
+                    const del=document.createElement("span"); del.className="aeron-ai-history-delete"; del.textContent="×"; del.title="Eliminar conversa";
+                    del.addEventListener("click", e=>{e.stopPropagation();aiDeleteConversation(c.id);});
+                    b.append(title,del); b.addEventListener("click",()=>aiOpenConversation(c.id)); aiList.appendChild(b);
+                });
+            }
+            function aiShowWelcome() {
+                aiCurrentId=null; aiHistory=[]; aiTitle.textContent="Nova conversa";
+                document.getElementById("ai-rename-chat").disabled=true;
+                document.getElementById("ai-clear-chat").disabled=true;
+                aiBox.innerHTML=`<div class="aeron-ai-welcome"><div class="aeron-ai-welcome-mark">✦</div><div class="aeron-ai-eyebrow">AERON INTELLIGENCE</div><h2>Em que posso ajudar?</h2><p>Explora o mundo automóvel, descobre a AERON ou coloca qualquer questão.</p><div class="aeron-ai-suggestions"><button type="button" data-prompt="Conta-me a história e a visão da marca AERON."><b>✦ Conhecer a AERON</b><span>História, visão e identidade da marca</span></button><button type="button" data-prompt="Explica-me o conceito do hipercarro AERON One."><b>🏎 AERON One</b><span>O conceito de hipercarro</span></button><button type="button" data-prompt="Quais são as tecnologias mais importantes nos automóveis modernos?"><b>⚙ Tecnologia automóvel</b><span>Engenharia, motores e inovação</span></button><button type="button" data-prompt="Dá-me ideias interessantes para partilhar na comunidade AERON."><b>◎ Comunidade AERON</b><span>Ideias, conteúdos e participação</span></button></div></div>`;
+                aiBox.querySelectorAll("[data-prompt]").forEach(b=>b.addEventListener("click",()=>{aiInput.value=b.dataset.prompt;aiAutoResize();aiInput.focus();}));
+                aiRenderList();
+            }
+            function aiNewConversation() {
+                aiCurrentId=null; aiHistory=[]; aiInput.value=""; aiStatus.textContent=""; aiShowWelcome(); aiInput.focus();
+            }
+            function aiCreateConversation(question) {
+                const id=(window.crypto&&crypto.randomUUID)?crypto.randomUUID():String(Date.now())+Math.random().toString(16).slice(2);
+                const c={id,title:question.length>34?question.slice(0,34).trim()+"…":question,createdAt:new Date().toISOString(),messages:[]};
+                aiConversations.unshift(c); aiCurrentId=id; aiTitle.textContent=c.title;
+                document.getElementById("ai-rename-chat").disabled=false; document.getElementById("ai-clear-chat").disabled=false;
+                aiRenderList(); aiSave(); return c;
+            }
+            function aiCurrentConversation(){return aiConversations.find(c=>c.id===aiCurrentId)||null;}
+            function aiAppendMessage(role, content, save=true) {
+                const wrap=document.createElement("article"); wrap.className="aeron-ai-message "+(role==="user"?"user":"assistant");
+                const avatar=document.createElement("div"); avatar.className="aeron-ai-message-avatar"; avatar.textContent=role==="user"?"U":"✦";
+                const body=document.createElement("div"); body.className="aeron-ai-message-body";
+                const label=document.createElement("div"); label.className="aeron-ai-message-label"; label.textContent=role==="user"?"TU":"AERON AI";
+                const text=document.createElement("div"); text.className="aeron-ai-formatted";
+                if(role==="user") text.textContent=content; else text.innerHTML=renderAeronMarkdown(content);
+                body.append(label,text); wrap.append(avatar,body); aiBox.appendChild(wrap);
+                if(save){const c=aiCurrentConversation();if(c){c.messages.push({role,content});aiSave();}}
+                aiBox.scrollTop=aiBox.scrollHeight;
+            }
+            function aiOpenConversation(id) {
+                const c=aiConversations.find(x=>x.id===id); if(!c)return;
+                aiCurrentId=id; aiHistory=[]; aiTitle.textContent=c.title||"Conversa";
+                document.getElementById("ai-rename-chat").disabled=false; document.getElementById("ai-clear-chat").disabled=false;
+                aiBox.replaceChildren();
+                c.messages.forEach(m=>{aiAppendMessage(m.role,m.content,false);aiHistory.push({role:m.role,content:m.content});});
+                if(!c.messages.length) aiBox.innerHTML='<div class="aeron-ai-empty-chat">Esta conversa ainda não tem mensagens.</div>';
+                aiRenderList(); aiInput.focus();
+            }
+            function aiDeleteConversation(id) {
+                if(aiConfirmDelete&&!confirm("Queres eliminar esta conversa? Esta ação não pode ser desfeita."))return;
+                aiConversations=aiConversations.filter(c=>c.id!==id); aiSave();
+                if(aiCurrentId===id){if(aiConversations.length)aiOpenConversation(aiConversations[0].id);else aiNewConversation();}
+                else aiRenderList();
+            }
+            function aiClearCurrent() {
+                const c=aiCurrentConversation(); if(!c)return;
+                if(aiConfirmDelete&&!confirm("Queres limpar todas as mensagens desta conversa?"))return;
+                c.messages=[];aiHistory=[];aiSave();aiBox.replaceChildren();aiBox.innerHTML='<div class="aeron-ai-empty-chat">Conversa limpa. Podes começar uma nova pergunta.</div>';
+            }
+            function aiAutoResize(){aiInput.style.height="auto";aiInput.style.height=Math.min(aiInput.scrollHeight,180)+"px";}
+            document.getElementById("ai-new-chat").addEventListener("click",aiNewConversation);
+            document.getElementById("ai-clear-chat").addEventListener("click",aiClearCurrent);
+            document.getElementById("ai-delete-all").addEventListener("click",()=>{if(!aiConversations.length)return;if(aiConfirmDelete&&!confirm("Eliminar todas as conversas guardadas nesta conta neste dispositivo?"))return;aiConversations=[];aiSave();aiNewConversation();});
+            document.getElementById("ai-rename-chat").addEventListener("click",()=>{const c=aiCurrentConversation();if(!c)return;const value=prompt("Novo título da conversa:",c.title||"");if(value&&value.trim()){c.title=value.trim().slice(0,80);aiTitle.textContent=c.title;aiSave();aiRenderList();}});
+            document.getElementById("ai-settings-toggle").addEventListener("click",()=>{const p=document.getElementById("ai-settings-panel");p.hidden=!p.hidden;});
+            function aiLoadSettings(){try{const v=JSON.parse(localStorage.getItem(aiSettingsKey)||"{}");aiSelectedLanguage=v.language||"Auto";aiConfirmDelete=v.confirmDelete!==false;document.getElementById("ai-language").value=aiSelectedLanguage;document.getElementById("ai-confirm-delete").checked=aiConfirmDelete;document.getElementById("ai-user-color").value=v.userColor||"#e7c96d";document.getElementById("ai-assistant-color").value=v.aiColor||"#8eb9e8";document.documentElement.style.setProperty("--aeron-ai-user-color",document.getElementById("ai-user-color").value);document.documentElement.style.setProperty("--aeron-ai-assistant-color",document.getElementById("ai-assistant-color").value);}catch(e){}}
+            document.getElementById("ai-confirm-delete").addEventListener("change",e=>{aiConfirmDelete=e.target.checked;});
+            document.getElementById("ai-save-settings").addEventListener("click",()=>{aiSelectedLanguage=document.getElementById("ai-language").value;aiConfirmDelete=document.getElementById("ai-confirm-delete").checked;const userColor=document.getElementById("ai-user-color").value;const aiColor=document.getElementById("ai-assistant-color").value;try{localStorage.setItem(aiSettingsKey,JSON.stringify({language:aiSelectedLanguage,confirmDelete:aiConfirmDelete,userColor,aiColor}));document.documentElement.style.setProperty("--aeron-ai-user-color",userColor);document.documentElement.style.setProperty("--aeron-ai-assistant-color",aiColor);document.getElementById("ai-settings-status").textContent="Definições guardadas.";}catch(e){document.getElementById("ai-settings-status").textContent="Não foi possível guardar as definições.";}});
+            aiInput.addEventListener("input",aiAutoResize);
+            aiInput.addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();document.getElementById("ai-chat-form").requestSubmit();}});
+            document.getElementById("ai-chat-form").addEventListener("submit",async e=>{
+                e.preventDefault(); if(aiProcessing)return;
+                const question=aiInput.value.trim();if(!question)return;
+                if(question.length>4000){aiStatus.textContent="A pergunta não pode exceder 4000 caracteres.";return;}
+                if(!aiCurrentId)aiCreateConversation(question);
+                const c=aiCurrentConversation();if(!c)return;
+                aiProcessing=true;aiSend.disabled=true;aiSend.textContent="…";aiStatus.textContent="A AERON AI está a pensar…";
+                aiAppendMessage("user",question);aiHistory.push({role:"user",content:question});
+                aiInput.value="";aiAutoResize();
+                const thinking=document.createElement("div");thinking.className="aeron-ai-thinking";thinking.textContent="A AERON AI está a preparar uma resposta…";aiBox.appendChild(thinking);aiBox.scrollTop=aiBox.scrollHeight;
+                try{
+                    const r=await fetch("/mobile/ai/chat",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","Accept":"application/json"},body:JSON.stringify({question,history:aiHistory.slice(0,-1).slice(-8),language:aiSelectedLanguage})});
+                    const d=await r.json().catch(()=>({}));thinking.remove();
+                    if(!r.ok||d.status!=="ok"){
+                        aiStatus.textContent=d.msg||"Não foi possível obter resposta.";
+                        if(r.status===403&&d.remaining){aiStatus.textContent+=" (Tempo restante: "+Math.ceil(d.remaining/60)+" min.)";}
+                        return;
+                    }
+                    const answer=d.answer||"Não consegui gerar uma resposta.";aiAppendMessage("assistant",answer);aiHistory.push({role:"assistant",content:answer});
+                    aiStatus.textContent="";
+                }catch(err){thinking.remove();aiStatus.textContent="Erro de ligação à AERON AI. Verifica a ligação e tenta novamente.";}
+                finally{aiProcessing=false;aiSend.disabled=false;aiSend.textContent="↑";aiInput.focus();}
             });
-
+            function abrirAeronAI(){
+                esconderPaineis();document.getElementById("aeron-ai-section").style.display="block";document.getElementById("menu").style.display="none";atualizarNavegacao("");
+                if(!window.aeronAIInitialized){window.aeronAIInitialized=true;aiLoad();}
+                setTimeout(()=>aiInput.focus(),80);
+            }
+            if(!document.getElementById("aeron-ai-markdown-style")){
+                const markdownStyle=document.createElement("style");markdownStyle.id="aeron-ai-markdown-style";
+                markdownStyle.textContent=`
+                #aeron-ai-section{background:#1e1f22!important;border:1px solid #34363a!important;border-radius:13px!important;color:#e8eaf0}
+                .aeron-ai-shell{display:grid;grid-template-columns:260px minmax(0,1fr);min-height:690px;height:min(78vh,900px);background:#1e1f22;color:#e8eaf0;font-family:Inter,Arial,sans-serif}
+                .aeron-ai-sidebar{display:flex;flex-direction:column;min-width:0;background:#252629;border-right:1px solid #383a3f;padding:18px 13px 12px}
+                .aeron-ai-side-brand{display:flex;align-items:center;gap:11px;padding:4px 8px 22px}.aeron-ai-mark,.aeron-ai-welcome-mark{display:grid;place-items:center;background:linear-gradient(145deg,#4c8ed9,#2763a8);color:white;border-radius:11px;width:39px;height:39px;font-size:23px}.aeron-ai-side-brand b{display:block;font-size:15px;letter-spacing:1.5px}.aeron-ai-side-brand small{display:block;margin-top:3px;color:#9298a3;font-size:9px;letter-spacing:1.2px}
+                .aeron-ai-new{width:100%;padding:12px;border:1px solid #3c4654;border-radius:8px;background:#2d3540;color:#eaf2ff;font-weight:700;text-align:left;cursor:pointer}.aeron-ai-new:hover{background:#374454}
+                .aeron-ai-history-title{display:flex;justify-content:space-between;align-items:center;margin:24px 7px 9px;color:#a6aab3;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.8px}.aeron-ai-history-title button,.aeron-ai-top-actions button{border:0;background:transparent;color:#aeb4bf;cursor:pointer;font-size:20px}.aeron-ai-conversation-list{flex:1;overflow:auto;min-height:80px}.aeron-ai-history-empty{padding:10px;color:#818792;font-size:12px;line-height:1.5}.aeron-ai-history-item{display:flex;align-items:center;gap:8px;width:100%;padding:10px 9px;margin:3px 0;border:0;border-radius:7px;background:transparent;color:#c9cdd5;text-align:left;cursor:pointer;font-size:13px}.aeron-ai-history-item span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}.aeron-ai-history-item:hover,.aeron-ai-history-item.active{background:#34373d;color:#fff}.aeron-ai-history-delete{opacity:0;color:#aeb4bf;font-size:18px}.aeron-ai-history-item:hover .aeron-ai-history-delete{opacity:1}.aeron-ai-settings-btn{margin-top:12px;padding:11px;border:0;border-top:1px solid #3b3d42;background:transparent;color:#b9bec8;text-align:left;cursor:pointer}
+                .aeron-ai-main{display:flex;flex-direction:column;min-width:0;min-height:0;background:#1e1f22}.aeron-ai-topbar{display:flex;align-items:center;justify-content:space-between;padding:15px 24px;border-bottom:1px solid #34363a;min-height:67px}.aeron-ai-current-title{font-size:14px;font-weight:700;color:#e7eaf0}.aeron-ai-online{margin-top:5px;color:#8e949f;font-size:11px}.aeron-ai-online i{display:inline-block;width:7px;height:7px;margin-right:5px;border-radius:50%;background:#48c78e}.aeron-ai-top-actions{display:flex;gap:12px}.aeron-ai-top-actions button:disabled{opacity:.3;cursor:default}
+                .aeron-ai-chat-area{flex:1;overflow:auto;padding:28px clamp(16px,5vw,76px);scroll-behavior:smooth}.aeron-ai-welcome{max-width:680px;margin:6vh auto 20px;text-align:center}.aeron-ai-welcome-mark{width:56px;height:56px;margin:0 auto 20px;border-radius:16px;font-size:30px}.aeron-ai-eyebrow{font-size:10px;letter-spacing:2px;color:#8ca9cb;font-weight:800}.aeron-ai-welcome h2{margin:12px 0 9px;color:#f1f3f6;font-size:clamp(25px,3vw,34px);letter-spacing:-.7px}.aeron-ai-welcome>p{margin:0 auto 27px;max-width:470px;color:#9da3ad;font-size:14px;line-height:1.6}.aeron-ai-suggestions{display:grid;grid-template-columns:1fr 1fr;gap:10px;text-align:left}.aeron-ai-suggestions button{padding:15px;border:1px solid #3a3d43;border-radius:10px;background:#27292e;color:#e5e8ed;text-align:left;cursor:pointer}.aeron-ai-suggestions button:hover{border-color:#5485b8;background:#2c3037}.aeron-ai-suggestions b,.aeron-ai-suggestions span{display:block}.aeron-ai-suggestions b{font-size:13px}.aeron-ai-suggestions span{margin-top:6px;color:#9da3ad;font-size:11px;line-height:1.4}
+                .aeron-ai-message{display:flex;gap:12px;max-width:850px;margin:0 auto 24px;align-items:flex-start}.aeron-ai-message-avatar{flex:0 0 29px;width:29px;height:29px;display:grid;place-items:center;border-radius:9px;background:#354d69;color:#dcecff;font-weight:800;font-size:13px}.aeron-ai-message.user .aeron-ai-message-avatar{background:#41434a;color:var(--aeron-ai-user-color,#e7c96d)}.aeron-ai-message.user .aeron-ai-message-label{color:var(--aeron-ai-user-color,#e7c96d)}.aeron-ai-message.assistant .aeron-ai-message-label{color:var(--aeron-ai-assistant-color,#8eb9e8)}.aeron-ai-message-body{min-width:0;flex:1}.aeron-ai-message-label{margin:2px 0 8px;color:#9ba3af;font-size:10px;font-weight:800;letter-spacing:1px}.aeron-ai-formatted{color:#dce0e7;font-size:14px;line-height:1.75;overflow-wrap:anywhere}.aeron-ai-formatted p{margin:0 0 10px}.aeron-ai-formatted p:last-child{margin-bottom:0}.aeron-ai-formatted strong{color:#fff;font-weight:800}.aeron-ai-formatted em{font-style:italic}.aeron-ai-formatted h1,.aeron-ai-formatted h2,.aeron-ai-formatted h3{margin:15px 0 8px;color:#8eb9e8;line-height:1.3}.aeron-ai-formatted ul{margin:8px 0 12px 21px;padding:0}.aeron-ai-formatted li{margin:4px 0}.aeron-ai-formatted code{background:#111318;padding:2px 5px;border-radius:4px;color:#b8d7f8}.aeron-ai-empty-chat{padding:30px;text-align:center;color:#8e949f;font-size:13px}.aeron-ai-thinking{max-width:850px;margin:0 auto 18px;color:#8e9baa;font-size:12px;animation:aeronAiPulse 1.2s ease-in-out infinite}@keyframes aeronAiPulse{50%{opacity:.45}}
+                .aeron-ai-composer-wrap{padding:12px clamp(14px,4vw,55px) 15px;border-top:1px solid #34363a;background:#202125}.aeron-ai-composer{display:flex;align-items:flex-end;gap:10px;max-width:900px;margin:auto;padding:9px 10px 9px 15px;border:1px solid #454951;border-radius:12px;background:#292b30;box-shadow:0 8px 24px #0002}.aeron-ai-composer:focus-within{border-color:#5b8fc2}.aeron-ai-composer textarea{flex:1;min-width:0;max-height:180px;min-height:27px;padding:4px 0;border:0;outline:0;resize:none;background:transparent;color:#f1f3f6;font:14px/1.6 Arial,sans-serif}.aeron-ai-composer textarea::placeholder{color:#818792}.aeron-ai-composer button{flex:0 0 34px;width:34px;height:34px;border:0;border-radius:9px;background:#4d8bc8;color:#fff;font-size:23px;line-height:1;cursor:pointer}.aeron-ai-composer button:disabled{opacity:.5;cursor:wait}.aeron-ai-composer-hint{display:flex;justify-content:space-between;gap:10px;max-width:900px;margin:8px auto 0;color:#737b87;font-size:10px}.aeron-ai-status{max-width:900px;margin:5px auto 0;min-height:14px;color:#e6b86b;font-size:11px}.aeron-ai-settings-panel{padding:12px 18px;background:#282b31;border-top:1px solid #41444a;color:#d8dce3;font-size:12px}.aeron-ai-settings-panel p{margin:6px 0;color:#9da3ad}.aeron-ai-settings-panel label{display:flex;gap:7px;align-items:center;color:#bfc5ce}.aeron-ai-settings-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:12px}.aeron-ai-settings-grid label{display:flex;flex-direction:column;align-items:flex-start;font-size:11px}.aeron-ai-settings-grid select{width:100%;padding:8px;border:1px solid #454951;border-radius:7px;background:#1e1f22;color:#e8eaf0}.aeron-ai-settings-grid input[type=color]{width:60px;height:34px;border:0;background:transparent}.aeron-ai-settings-grid .aeron-ai-confirm-setting{flex-direction:row;align-items:center}.aeron-ai-settings-actions{display:flex;gap:14px;align-items:center;margin-top:14px;flex-wrap:wrap}.aeron-ai-settings-actions button{padding:9px 13px;border:0;border-radius:7px;background:#4d8bc8;color:white;font-weight:700;cursor:pointer}.aeron-ai-settings-actions a{color:#8eb9e8;font-size:11px}
+                @media(max-width:760px){.aeron-ai-shell{grid-template-columns:1fr;height:calc(100vh - 160px);min-height:610px}.aeron-ai-sidebar{display:none}.aeron-ai-chat-area{padding:20px 14px}.aeron-ai-topbar{padding:12px 15px}.aeron-ai-suggestions{grid-template-columns:1fr}.aeron-ai-welcome{margin:4vh auto 15px}.aeron-ai-composer-hint span:last-child{display:none}}
+                `;document.head.appendChild(markdownStyle);
+            }
+            // Markdown limitado e escapado: nunca interpreta HTML bruto vindo da IA.
+            function renderAeronMarkdown(conteudo) {
+                const escapar = valor => String(valor ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+                const linhas=escapar(conteudo).replace(/\\r/g,"").split("\\n");
+                const saida=[];let lista=false;
+                const fechar=()=>{if(lista){saida.push("</ul>");lista=false;}};
+                const inline=t=>t.replace(/`([^`]+)`/g,"<code>$1</code>").replace(/\\*\\*(.+?)\\*\\*/g,"<strong>$1</strong>").replace(/__(.+?)__/g,"<strong>$1</strong>").replace(/\\*(?!\\s)(.+?)(?<!\\s)\\*/g,"<em>$1</em>").replace(/_(?!\\s)(.+?)(?<!\\s)_/g,"<em>$1</em>");
+                for(const raw of linhas){const line=raw.trim();if(!line){fechar();continue;}const h=line.match(/^(#{1,3})\\s+(.+)$/);if(h){fechar();const n=h[1].length;saida.push("<h"+n+">"+inline(h[2])+"</h"+n+">");continue;}const li=line.match(/^(?:[-*•])\\s+(.+)$/);if(li){if(!lista){saida.push("<ul>");lista=true;}saida.push("<li>"+inline(li[1])+"</li>");continue;}fechar();saida.push("<p>"+inline(line)+"</p>");}fechar();return saida.join("");
+            }
+            // Mantém a renderização Markdown escapada para impedir a execução de HTML enviado pelo utilizador/IA.
+            window.aeronAIInitialized=true;
+            aiLoadSettings();
+            aiLoad();
 
             // =============================================
             // LEITOR QR COM CÂMARA
@@ -24479,7 +24531,7 @@ def aeron_mobile_home():
     </html>
     """
 
-    pagina_home = render_template_string(html_home, user_is_admin=_aeron_is_admin(user))
+    pagina_home = render_template_string(html_home, user_is_admin=_aeron_is_admin(user), aeron_ai_user_id=int(user.id))
 
     if _aeron_is_admin(user):
         pagina_home = pagina_home.replace(
