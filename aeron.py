@@ -2836,6 +2836,7 @@ def change_password():
 
     try:
         db.session.commit()
+        _aeron_notify_password_change(user)
 
     except Exception:
         db.session.rollback()
@@ -3160,6 +3161,9 @@ def login():
             status="error",
             msg="Não foi possível iniciar sessão. Tenta novamente."
         ), 500
+
+    # Enviar aviso para o email principal confirmado após um login bem-sucedido.
+    _aeron_notify_login(user, data.get("platform") or "AERON")
 
     # ================= SESSÃO FLASK =================
 
@@ -7987,6 +7991,7 @@ def google_callback():
 
         db.session.add(nova_sessao)
         db.session.commit()
+        _aeron_notify_login(user, "Google")
 
     # 🔥 TOKEN ÚNICO PARA TKINTER
     global google_login_state
@@ -12338,8 +12343,9 @@ def settings_change_password():
     user.password_changed = datetime.utcnow()
 
     db.session.commit()
+    _aeron_notify_password_change(user)
 
-    return jsonify(status="ok")
+    return jsonify(status="ok", msg="Palavra-passe alterada. Foi enviado um aviso para o email principal, se estiver confirmado.")
 
 @app.route("/api/settings/logout-session", methods=["POST"])
 def logout_session():
@@ -16930,6 +16936,8 @@ def qr_login_desktop_session():
         if experiencia == "tkinter":
             session["aeron_tkinter_native"] = True
 
+        _aeron_notify_login(user, "Entrada autorizada por QR · " + experiencia)
+
         destino = "/tkinter/home" if experiencia == "tkinter" else "/desktop/home"
         resposta = jsonify(status="ok", redirect=destino)
         resposta.headers["Cache-Control"] = "no-store, private"
@@ -17624,7 +17632,7 @@ def _aeron_email_layout(title, intro, button_label, button_url, note):
     <body style="margin:0;padding:32px 12px;background:#08111f;font-family:Arial,sans-serif;color:#eaf1fb">
       <main style="max-width:620px;margin:auto;background:#111d30;border:1px solid #30445f;border-radius:18px;overflow:hidden">
         <header style="padding:28px;text-align:center;background:#0b1729;border-bottom:1px solid #30445f">
-          <div style="font-size:25px;font-weight:900;letter-spacing:5px;color:#e6c96e">AERON</div>
+          <img src="{str(escape(request.url_root.rstrip('/') + '/static/LOGO/AERON.png'))}" alt="Logótipo AERON" width="116" style="display:block;width:116px;max-width:42%;height:auto;margin:0 auto 12px">
           <div style="font-size:11px;letter-spacing:2px;color:#91a5bf;margin-top:6px">MASTERING PERFORMANCE</div>
         </header>
         <section style="padding:30px 28px;text-align:center">
@@ -17636,6 +17644,44 @@ def _aeron_email_layout(title, intro, button_label, button_url, note):
         </section>
       </main>
     </body></html>'''
+
+
+def _aeron_send_security_notice(user, title, intro, note):
+    """Envia alertas de segurança para o email principal confirmado."""
+    destination = (getattr(user, "email", None) or "").strip()
+    if not destination or not bool(getattr(user, "email_verified", False)):
+        return False
+    email_html = _aeron_email_layout(
+        title, intro, "ABRIR AERON",
+        request.url_root.rstrip("/") + "/mobile/", note
+    )
+    mobile_email_envio(destination, "AERON · " + title, email_html)
+    return True
+
+
+def _aeron_notify_login(user, platform=None):
+    try:
+        when = datetime.utcnow().strftime("%d/%m/%Y às %H:%M UTC")
+        platform_label = str(platform or "Dispositivo não identificado")[:80]
+        _aeron_send_security_notice(
+            user, "Novo início de sessão",
+            "Foi iniciado um novo acesso à tua conta AERON.",
+            f"Data e hora: {when}. Plataforma: {platform_label}. Se não reconheces este acesso, altera a tua palavra-passe e termina as sessões que não reconheces."
+        )
+    except Exception:
+        app.logger.exception("Falha ao enviar alerta de novo início de sessão (user_id=%s).", getattr(user, "id", None))
+
+
+def _aeron_notify_password_change(user):
+    try:
+        when = datetime.utcnow().strftime("%d/%m/%Y às %H:%M UTC")
+        _aeron_send_security_notice(
+            user, "Palavra-passe alterada",
+            "A palavra-passe da tua conta AERON foi alterada com sucesso.",
+            f"Data e hora: {when}. Se não fizeste esta alteração, contacta o suporte AERON e protege a tua conta."
+        )
+    except Exception:
+        app.logger.exception("Falha ao enviar alerta de alteração de palavra-passe (user_id=%s).", getattr(user, "id", None))
 
 
 def _aeron_send_primary_verification(user, token):
@@ -18163,7 +18209,6 @@ def aeron_mobile():
                 <a class="google-login" href="/login/google?next=/mobile/home" rel="noopener noreferrer"><svg class="google-logo" viewBox="0 0 48 48" aria-label="Google" role="img" width="21" height="21"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.72 7.18l7.62 5.91c4.45-4.11 7.14-10.16 7.14-17.56z"/><path fill="#FBBC05" d="M10.53 28.59a14.4 14.4 0 0 1 0-9.18l-7.98-6.19a24 24 0 0 0 0 21.56l7.98-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.91-5.89l-7.62-5.91c-2.12 1.42-4.84 2.26-8.29 2.26-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg><span>Continuar com Google</span></a>
                 <a href="/guest" class="guest-entry">👁️ ENTRAR COMO CONVIDADO</a>
                 <p id="message" class="message"></p>
-                <button type="button" class="secondary" style="display:block;width:100%;margin-top:8px" onclick="aeronReenviarConfirmacaoPrincipal()">Reenviar confirmação do email</button>
                 <p id="recovery-link" style="text-align:center;margin-top:16px;font-size:13px">
                     <a href="/recuperacao" style="color:#d6b65b;text-decoration:none">Esqueceste-te do username ou da palavra-passe?</a>
                 </p>
@@ -20762,7 +20807,6 @@ def aeron_mobile_home():
             <button id="aeron-site-informativo-menu" type="button" onclick="window.location.href='/'">🌐 SITE INFORMATIVO</button>
             <a href="/desktop/switch-account" style="display:block;padding:13px 12px;color:#e2e8f0;text-decoration:none;font-size:13px">⇄ Trocar de conta</a>
             <button class="logout" onclick="terminarSessao()">↪ Terminar sessão</button>
-            <details class="aeron-more-info-mobile"><summary>Mais informação</summary><a href="/desktop/terms">Termos e Condições</a><a href="/desktop/info">Site</a></details>
         </div>
 
 
@@ -24899,10 +24943,11 @@ def mobile_change_password():
             user.password_changed = True
 
         db.session.commit()
+        _aeron_notify_password_change(user)
 
         return jsonify(
             status="ok",
-            msg="Palavra-passe alterada com sucesso."
+            msg="Palavra-passe alterada com sucesso. Foi enviado um aviso para o email principal, se estiver confirmado."
         ), 200
 
     except Exception:
@@ -26512,22 +26557,72 @@ def aeron_account_security_setup_page():
     if not user:
         return redirect("/mobile/")
     html = r'''<!doctype html><html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Segurança da conta</title>
-    <style>body{margin:0;background:#080f1c;color:#edf4ff;font-family:Arial,sans-serif;padding:24px 12px}.wrap{max-width:720px;margin:4vh auto;background:#101d30;border:1px solid #30445f;border-radius:18px;padding:26px;box-shadow:0 18px 50px #0007}.brand{text-align:center;color:#e6c96e;font-weight:900;letter-spacing:5px;font-size:25px}.muted{color:#9eafc5;line-height:1.6;font-size:14px}h1{font-size:23px;margin:20px 0 8px}h2{font-size:16px;margin:24px 0 10px;color:#f1d987}label{display:block;font-size:13px;color:#cbd7e6;margin:13px 0 7px}input{box-sizing:border-box;width:100%;padding:13px;border:1px solid #385273;border-radius:9px;background:#081426;color:#fff;outline:none}input:focus{border-color:#d6b65b}.q{padding:14px;border:1px solid #2b405e;border-radius:12px;margin:12px 0;background:#0c192b}.btn{width:100%;border:0;border-radius:10px;padding:14px;margin-top:16px;background:#d6b65b;color:#111827;font-weight:900;cursor:pointer}.secondary{background:#1b3555;color:#eaf2ff}.msg{min-height:24px;color:#9bd5a7;line-height:1.5}.status{padding:12px;border:1px solid #30445f;border-radius:10px;background:#0a1729;margin-top:14px}.small{font-size:12px;color:#8294ad;line-height:1.6}@media(max-width:520px){.wrap{padding:20px 16px;margin:0 auto}}</style></head><body><main class="wrap"><div class="brand">AERON</div><h1>Protege a tua conta</h1><p class="muted">A tua conta foi criada. Antes de começares, configura um email de recuperação e as perguntas de segurança. As respostas ficam guardadas em formato protegido e nunca são enviadas por email.</p>
-    <div class="status" id="primary-status">O email principal precisa de confirmação. Enviámos um link para a tua caixa de entrada.</div>
-    <h2>Email de recuperação</h2><label for="recovery-email">Email alternativo</label><input id="recovery-email" type="email" autocomplete="email" placeholder="exemplo@email.com" required>
-    <h2>Perguntas de recuperação</h2><p class="small">Escolhe perguntas cujas respostas só tu conheças. Podes adicionar até 5.</p>
-    <div id="questions"><div class="q"><label>Pergunta 1</label><input class="question" maxlength="180" placeholder="Ex.: Qual era a alcunha da tua infância?"><label>Resposta 1</label><input class="answer" maxlength="180" autocomplete="off" placeholder="A tua resposta"></div><div class="q"><label>Pergunta 2</label><input class="question" maxlength="180" placeholder="Ex.: Qual foi o teu primeiro carro?"><label>Resposta 2</label><input class="answer" maxlength="180" autocomplete="off" placeholder="A tua resposta"></div></div>
-    <button class="btn" type="button" onclick="addQuestion()" id="add-question">＋ Adicionar pergunta</button><button class="btn" type="button" onclick="saveSetup()" id="save-button">GUARDAR E ENVIAR VERIFICAÇÃO</button>
-    <button class="btn secondary" type="button" onclick="resendPrimary()">Reenviar confirmação do email principal</button><p class="msg" id="message" role="status"></p><p class="small">Só poderás iniciar sessão depois de confirmares o email principal. O email de recuperação só fica ativo depois de também o confirmares.</p><a href="/mobile/" style="color:#e6c96e">Voltar ao início de sessão</a></main>
+    <style>
+    *{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at top,#172b46,#080f1c 62%);color:#edf4ff;font-family:Arial,sans-serif;padding:24px 12px}
+    .wrap{max-width:720px;margin:4vh auto;background:#101d30;border:1px solid #30445f;border-radius:20px;padding:28px;box-shadow:0 18px 50px #0007}
+    .brand{text-align:center;margin-bottom:12px}.brand img{width:112px;max-width:35%;height:auto}.eyebrow{text-align:center;color:#e6c96e;font-size:11px;letter-spacing:3px;font-weight:800}
+    h1{font-size:24px;margin:18px 0 8px;text-align:center}.muted{color:#aabbd0;line-height:1.65;font-size:14px;text-align:center}
+    h2{font-size:16px;margin:0 0 10px;color:#f1d987}label{display:block;font-size:13px;color:#cbd7e6;margin:13px 0 7px}
+    input[type=email],input[type=text]{width:100%;padding:13px;border:1px solid #385273;border-radius:9px;background:#081426;color:#fff;outline:none}
+    input:focus{border-color:#d6b65b}.option{display:flex;align-items:flex-start;gap:12px;padding:15px;border:1px solid #2b405e;border-radius:12px;margin:14px 0;background:#0c192b}
+    .option input{margin-top:3px;accent-color:#d6b65b}.option strong{display:block;color:#f3f6fb;font-size:14px}.option span{display:block;color:#93a6bf;font-size:12px;line-height:1.5;margin-top:4px}
+    .panel{display:none;padding:15px;border:1px solid #2b405e;border-radius:12px;background:#0a1729;margin:10px 0 16px}
+    .q{padding:14px;border:1px solid #2b405e;border-radius:12px;margin:12px 0;background:#0c192b}
+    .btn{width:100%;border:0;border-radius:10px;padding:14px;margin-top:12px;background:#d6b65b;color:#111827;font-weight:900;cursor:pointer}
+    .secondary{background:#1b3555;color:#eaf2ff;border:1px solid #385273}.msg{min-height:24px;color:#9bd5a7;line-height:1.5;margin-top:14px}
+    .small{font-size:12px;color:#8294ad;line-height:1.6}.status{padding:12px;border:1px solid #30445f;border-radius:10px;background:#0a1729;margin-top:16px}
+    @media(max-width:520px){.wrap{padding:21px 16px;margin:0 auto}}
+    </style></head><body><main class="wrap">
+    <div class="brand"><img src="/static/LOGO/AERON.png" alt="Logótipo AERON"></div><div class="eyebrow">SEGURANÇA DA CONTA</div>
+    <h1>Protege a tua conta</h1>
+    <p class="muted">A confirmação do email principal é necessária para iniciar sessão. As opções adicionais abaixo são facultativas: podes ativar apenas as que quiseres ou continuar sem configurar nenhuma.</p>
+    <div class="status" id="primary-status">O email principal precisa de confirmação. Consulta a tua caixa de entrada e confirma o endereço antes de iniciares sessão.</div>
+
+    <label class="option"><input type="checkbox" id="enable-recovery-email" onchange="togglePanel('recovery-panel',this.checked)"><span><strong>Quero adicionar um email de recuperação</strong><span>Opcional. Permite usar um endereço alternativo nos processos de recuperação.</span></span></label>
+    <section class="panel" id="recovery-panel"><h2>Email de recuperação</h2><label for="recovery-email">Email alternativo</label><input id="recovery-email" type="email" autocomplete="email" placeholder="exemplo@email.com"></section>
+
+    <label class="option"><input type="checkbox" id="enable-recovery-questions" onchange="togglePanel('questions-panel',this.checked)"><span><strong>Quero configurar perguntas de recuperação</strong><span>Opcional. As respostas são protegidas e nunca são enviadas por email.</span></span></label>
+    <section class="panel" id="questions-panel"><h2>Perguntas de recuperação</h2><p class="small">Escolhe entre 1 e 5 perguntas e respostas que só tu conheças.</p>
+      <div id="questions"><div class="q"><label>Pergunta 1</label><input class="question" type="text" maxlength="180" placeholder="Escreve a tua pergunta"><label>Resposta 1</label><input class="answer" type="text" maxlength="180" autocomplete="off" placeholder="A tua resposta"></div></div>
+      <button class="btn secondary" type="button" onclick="addQuestion()" id="add-question">＋ Adicionar pergunta</button>
+    </section>
+
+    <button class="btn" type="button" onclick="saveSetup()" id="save-button">GUARDAR E CONTINUAR</button>
+    <button class="btn secondary" type="button" onclick="skipSetup()">CONTINUAR SEM CONFIGURAR</button>
+    <button class="btn secondary" type="button" onclick="window.location.href='/mobile/'">← VOLTAR AO LOGIN NORMAL</button>
+    <p class="msg" id="message" role="status"></p>
+    <p class="small">Podes configurar ou alterar estas opções mais tarde em Privacidade e Segurança. O email principal continua a ter de ser confirmado.</p>
+    </main>
     <script>
-    let questionCount=2;
-    function addQuestion(){if(questionCount>=5)return;questionCount++;const wrap=document.createElement('div');wrap.className='q';wrap.innerHTML='<label>Pergunta '+questionCount+'</label><input class="question" maxlength="180" placeholder="Escreve a tua pergunta"><label>Resposta '+questionCount+'</label><input class="answer" maxlength="180" autocomplete="off" placeholder="A tua resposta">';document.getElementById('questions').appendChild(wrap);if(questionCount>=5)document.getElementById('add-question').disabled=true;}
+    let questionCount=1;
+    function togglePanel(id,show){document.getElementById(id).style.display=show?'block':'none';}
+    function addQuestion(){if(questionCount>=5)return;questionCount++;const wrap=document.createElement('div');wrap.className='q';wrap.innerHTML='<label>Pergunta '+questionCount+'</label><input class="question" type="text" maxlength="180" placeholder="Escreve a tua pergunta"><label>Resposta '+questionCount+'</label><input class="answer" type="text" maxlength="180" autocomplete="off" placeholder="A tua resposta">';document.getElementById('questions').appendChild(wrap);if(questionCount>=5)document.getElementById('add-question').disabled=true;}
     async function post(url,data){const r=await fetch(url,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const d=await r.json();if(!r.ok||d.status!=='ok')throw new Error(d.msg||'Não foi possível concluir o pedido.');return d;}
-    async function saveSetup(){const message=document.getElementById('message');const button=document.getElementById('save-button');const questions=[...document.querySelectorAll('.q')].map(q=>({pergunta:q.querySelector('.question').value.trim(),resposta:q.querySelector('.answer').value.trim()})).filter(q=>q.pergunta||q.resposta);if(!document.getElementById('recovery-email').value.trim()){message.textContent='Introduz o email de recuperação.';return;}if(questions.length<1||questions.some(q=>!q.pergunta||!q.resposta)){message.textContent='Preenche todas as perguntas e respostas que começaste.';return;}button.disabled=true;button.textContent='A GUARDAR...';try{const d=await post('/api/account/security/setup',{recovery_email:document.getElementById('recovery-email').value.trim(),questions});message.textContent=d.msg||'Dados guardados.';if(d.recovery_email_sent)message.textContent+=' Confirma também o email de recuperação.';}catch(e){message.textContent=e.message;}finally{button.disabled=false;button.textContent='GUARDAR E ENVIAR VERIFICAÇÃO';}}
-    async function resendPrimary(){const message=document.getElementById('message');try{const d=await post('/send-verification',{email:{{ user.email|tojson }}});message.textContent=d.msg||'Pedido processado.';}catch(e){message.textContent=e.message;}}
+    function selectedOptions(){
+      const recoveryEnabled=document.getElementById('enable-recovery-email').checked;
+      const questionsEnabled=document.getElementById('enable-recovery-questions').checked;
+      const recoveryEmail=recoveryEnabled?document.getElementById('recovery-email').value.trim():'';
+      const questions=questionsEnabled?[...document.querySelectorAll('.q')].map(q=>({pergunta:q.querySelector('.question').value.trim(),resposta:q.querySelector('.answer').value.trim()})):[];
+      return {recovery_email:recoveryEmail,questions};
+    }
+    async function saveSetup(){
+      const message=document.getElementById('message'),button=document.getElementById('save-button');
+      const recoveryEnabled=document.getElementById('enable-recovery-email').checked;
+      const questionsEnabled=document.getElementById('enable-recovery-questions').checked;
+      const payload=selectedOptions();
+      if(recoveryEnabled&&!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(payload.recovery_email)){message.textContent='Introduz um email de recuperação válido ou desativa essa opção.';return;}
+      if(questionsEnabled&&(payload.questions.length<1||payload.questions.some(q=>!q.pergunta||!q.resposta))){message.textContent='Preenche todas as perguntas e respostas ou desativa essa opção.';return;}
+      button.disabled=true;button.textContent='A GUARDAR...';
+      try{const d=await post('/api/account/security/setup',payload);message.textContent=d.msg||'Opções guardadas.';if(d.recovery_email_sent)message.textContent+=' Confirma também o email de recuperação.';setTimeout(()=>{window.location.href='/mobile/';},1200);}
+      catch(e){message.textContent=e.message;}finally{button.disabled=false;button.textContent='GUARDAR E CONTINUAR';}
+    }
+    async function skipSetup(){
+      const message=document.getElementById('message');
+      try{const d=await post('/api/account/security/setup',{recovery_email:'',questions:[]});message.textContent=d.msg||'Podes continuar sem opções adicionais.';setTimeout(()=>{window.location.href='/mobile/';},800);}
+      catch(e){message.textContent=e.message;}
+    }
     </script></body></html>'''
     return render_template_string(html, user=user)
-
 
 @app.route("/api/account/security", methods=["GET"])
 def aeron_account_security_data():
@@ -26552,37 +26647,57 @@ def aeron_account_security_data():
 def aeron_account_security_setup_save():
     user = _aeron_security_user_from_session(allow_pending=True)
     if not user:
-        return jsonify(status="error", msg="A configuração inicial expirou. Volta a criar sessão."), 401
+        return jsonify(status="error", msg="A configuração inicial expirou. Volta a iniciar o processo."), 401
     data = request.get_json(silent=True) or {}
     recovery_email = str(data.get("recovery_email") or "").strip().lower()
-    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", recovery_email):
-        return jsonify(status="error", msg="Introduz um email de recuperação válido."), 400
-    if recovery_email == (user.email or "").lower():
-        return jsonify(status="error", msg="O email de recuperação deve ser diferente do email principal."), 400
-    if User.query.filter(db.func.lower(User.email_recuperacao) == recovery_email, User.id != user.id).first() or User.query.filter(db.func.lower(User.pending_recovery_email) == recovery_email, User.id != user.id).first():
-        return jsonify(status="error", msg="Este email já está associado a outra conta."), 409
-    try:
-        questions_json = _aeron_recovery_questions_for_storage(data.get("questions", []))
-    except ValueError as exc:
-        return jsonify(status="error", msg=str(exc)), 400
-    user.perguntas_recuperacao = questions_json
-    already_verified = recovery_email == (user.email_recuperacao or "").lower() and user.recovery_email_status == "verified"
+    if recovery_email:
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", recovery_email):
+            return jsonify(status="error", msg="Introduz um email de recuperação válido."), 400
+        if recovery_email == (user.email or "").lower():
+            return jsonify(status="error", msg="O email de recuperação deve ser diferente do email principal."), 400
+        if User.query.filter(db.func.lower(User.email_recuperacao) == recovery_email, User.id != user.id).first() or User.query.filter(db.func.lower(User.pending_recovery_email) == recovery_email, User.id != user.id).first():
+            return jsonify(status="error", msg="Este email já está associado a outra conta."), 409
+
+    raw_questions = data.get("questions", [])
+    if not isinstance(raw_questions, list):
+        return jsonify(status="error", msg="Formato das perguntas inválido."), 400
+    if raw_questions:
+        try:
+            questions_json = _aeron_recovery_questions_for_storage(raw_questions)
+        except ValueError as exc:
+            return jsonify(status="error", msg=str(exc)), 400
+    else:
+        questions_json = "[]"
+
     token = None
-    if not already_verified:
-        token = _aeron_new_expiring_token()
-        user.pending_recovery_email = recovery_email
-        user.pending_recovery_token = token
-        user.recovery_email_status = "pending"
+    if recovery_email:
+        already_verified = recovery_email == (user.email_recuperacao or "").lower() and user.recovery_email_status == "verified"
+        if not already_verified:
+            token = _aeron_new_expiring_token()
+            user.pending_recovery_email = recovery_email
+            user.pending_recovery_token = token
+            user.recovery_email_status = "pending"
+    else:
+        user.pending_recovery_email = None
+        user.pending_recovery_token = None
+        if not getattr(user, "email_recuperacao", None):
+            user.recovery_email_status = "not_configured"
+
+    user.perguntas_recuperacao = questions_json
     try:
         db.session.commit()
         if token:
             _aeron_send_recovery_verification(user, token, recovery_email)
-        return jsonify(status="ok", recovery_email_sent=bool(token), msg=("Perguntas guardadas. Enviámos um link para confirmar o email de recuperação." if token else "Perguntas guardadas. O email de recuperação já estava confirmado."))
+        return jsonify(
+            status="ok",
+            recovery_email_sent=bool(token),
+            msg=("Opções guardadas. Enviámos um link para confirmares o email de recuperação." if token
+                 else "Opções de segurança guardadas. Podes continuar para o início de sessão.")
+        )
     except Exception:
         db.session.rollback()
         app.logger.exception("Erro na configuração inicial de segurança da conta.")
-        return jsonify(status="error", msg="Os dados foram validados, mas não foi possível concluir o envio. Tenta novamente."), 503
-
+        return jsonify(status="error", msg="Não foi possível guardar as opções. Tenta novamente."), 503
 
 @app.route("/api/account/security/questions", methods=["POST"])
 def aeron_account_security_save_questions():
@@ -31203,12 +31318,28 @@ def aeron_send_own_account_data_email():
         account_status = "Ativa"
 
     safe = lambda value: html.escape(str(value if value is not None else "—"), quote=True)
+    recovery_email = (getattr(user, "email_recuperacao", None) or "").strip() or "Não configurado"
+    recovery_status = str(getattr(user, "recovery_email_status", None) or "Não configurado")
+    try:
+        recovery_items = json.loads(getattr(user, "perguntas_recuperacao", None) or "[]")
+        recovery_questions = [
+            str(item.get("pergunta") or "").strip()
+            for item in recovery_items
+            if isinstance(item, dict) and str(item.get("pergunta") or "").strip()
+        ]
+    except Exception:
+        recovery_questions = []
+    recovery_questions_label = " · ".join(recovery_questions) if recovery_questions else "Não configuradas"
+
     rows = [
         ("Nome de perfil", safe(display_name)),
         ("Nome de utilizador", safe(username)),
         ("Identificador público", safe(public_id)),
         ("Email principal", safe(destination)),
         ("Email confirmado", safe(verified_label)),
+        ("Email de recuperação", safe(recovery_email)),
+        ("Estado do email de recuperação", safe(recovery_status)),
+        ("Perguntas de recuperação", safe(recovery_questions_label)),
         ("Cargo", safe(role)),
         ("Moedas AERON", safe(getattr(user, "moedas", 0) or 0)),
         ("Avisos registados", safe(getattr(user, "avisos", 0) or 0)),
