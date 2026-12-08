@@ -17287,7 +17287,11 @@ def mobile_email_envio(destino, assunto, corpo_html):
             headers={
                 "Authorization": "Bearer " + resend_api_key,
                 "Content-Type": "application/json",
-                "Accept": "application/json"
+                "Accept": "application/json",
+                # Identifica explicitamente o cliente da aplicação.
+                # Evita o User-Agent genérico Python-urllib/3.x que pode
+                # ser bloqueado por regras anti-bot do gateway.
+                "User-Agent": "AERON-Mailer/1.0"
             },
             method="POST"
         )
