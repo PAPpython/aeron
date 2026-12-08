@@ -17390,8 +17390,8 @@ def aeron_gmail_oauth_start():
         return "Inicia sessão no AERON primeiro.", 401
     if not sender or (getattr(user, "email", "") or "").strip().lower() != sender:
         return "Sem autorização para configurar o remetente Gmail.", 403
-    if not os.environ.get("GOOGLE_CLIENT_ID") or not os.environ.get("GOOGLE_CLIENT_SECRET"):
-        return "Faltam GOOGLE_CLIENT_ID e GOOGLE_CLIENT_SECRET no Render.", 503
+   if not os.environ.get("GMAIL_OAUTH_CLIENT_ID") or not os.environ.get("GMAIL_OAUTH_CLIENT_SECRET"):
+        return "Faltam GMAIL_OAUTH_CLIENT_ID e GMAIL_OAUTH_CLIENT_SECRET no Render.", 503
 
     redirect_uri = url_for("aeron_gmail_oauth_callback", _external=True)
     session["aeron_gmail_oauth_user"] = user.id
