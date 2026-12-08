@@ -17265,16 +17265,18 @@ def mobile_privacidade(user):
     return "publica" if bool(publico) else "privada"
 
 
+
 def _aeron_gmail_refresh_access_token():
     """Obtém um access token temporário usando o refresh token do Gmail."""
-    client_id = (os.environ.get("GOOGLE_CLIENT_ID") or "").strip()
-    client_secret = (os.environ.get("GOOGLE_CLIENT_SECRET") or "").strip()
+
+    client_id = (os.environ.get("GMAIL_OAUTH_CLIENT_ID") or "").strip()
+    client_secret = (os.environ.get("GMAIL_OAUTH_CLIENT_SECRET") or "").strip()
     refresh_token = (os.environ.get("GMAIL_REFRESH_TOKEN") or "").strip()
 
     if not all((client_id, client_secret, refresh_token)):
         raise RuntimeError(
-            "Gmail API não configurada. Define GOOGLE_CLIENT_ID, "
-            "GOOGLE_CLIENT_SECRET e GMAIL_REFRESH_TOKEN no Render."
+            "Gmail API não configurada. Define GMAIL_OAUTH_CLIENT_ID, "
+            "GMAIL_OAUTH_CLIENT_SECRET e GMAIL_REFRESH_TOKEN no Render."
         )
 
     payload = urllib.parse.urlencode({
@@ -17290,24 +17292,39 @@ def _aeron_gmail_refresh_access_token():
         headers={"Content-Type": "application/x-www-form-urlencoded"},
         method="POST",
     )
+
     try:
         with urllib.request.urlopen(req, timeout=25) as response:
             data = json.loads(response.read().decode("utf-8"))
+
     except urllib.error.HTTPError as exc:
         details = exc.read().decode("utf-8", errors="replace")
-        app.logger.error("Google OAuth token refresh falhou (HTTP %s): %s",
-                         exc.code, details[:700])
+        app.logger.error(
+            "Google OAuth token refresh falhou (HTTP %s): %s",
+            exc.code,
+            details[:700]
+        )
         raise RuntimeError(
-            "O Google não aceitou a renovação OAuth. Verifica o refresh token "
-            "e o estado da aplicação OAuth."
+            "O Google não aceitou a renovação OAuth. "
+            "Verifica o refresh token e as credenciais Gmail."
         ) from exc
+
     except urllib.error.URLError as exc:
-        app.logger.error("Falha de ligação ao Google OAuth: %s", exc.reason)
-        raise RuntimeError("Não foi possível contactar o serviço OAuth do Google.") from exc
+        app.logger.error(
+            "Falha de ligação ao Google OAuth: %s",
+            exc.reason
+        )
+        raise RuntimeError(
+            "Não foi possível contactar o serviço OAuth do Google."
+        ) from exc
 
     access_token = data.get("access_token")
+
     if not access_token:
-        raise RuntimeError("O Google não devolveu um access token.")
+        raise RuntimeError(
+            "O Google não devolveu um access token."
+        )
+
     return access_token
 
 
