@@ -17404,26 +17404,35 @@ gmail_mailer_oauth = oauth.register(
 
 
 
+
 @app.route("/admin/gmail/oauth/start")
 def aeron_gmail_oauth_start():
     """Inicia a autorização do Gmail apenas para a conta remetente configurada."""
     user = mobile_user_atual()
     sender = (os.environ.get("GMAIL_SENDER") or "").strip().lower()
+
     if not user:
         return "Inicia sessão no AERON primeiro.", 401
+
     if not sender or (getattr(user, "email", "") or "").strip().lower() != sender:
         return "Sem autorização para configurar o remetente Gmail.", 403
-   if not os.environ.get("GMAIL_OAUTH_CLIENT_ID") or not os.environ.get("GMAIL_OAUTH_CLIENT_SECRET"):
+
+    gmail_client_id = (os.environ.get("GMAIL_OAUTH_CLIENT_ID") or "").strip()
+    gmail_client_secret = (os.environ.get("GMAIL_OAUTH_CLIENT_SECRET") or "").strip()
+
+    if not gmail_client_id or not gmail_client_secret:
         return "Faltam GMAIL_OAUTH_CLIENT_ID e GMAIL_OAUTH_CLIENT_SECRET no Render.", 503
 
     redirect_uri = url_for("aeron_gmail_oauth_callback", _external=True)
     session["aeron_gmail_oauth_user"] = user.id
+
     return gmail_mailer_oauth.authorize_redirect(
         redirect_uri,
         access_type="offline",
         prompt="consent",
         include_granted_scopes="false",
     )
+
 
 
 @app.route("/admin/gmail/oauth/callback")
