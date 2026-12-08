@@ -24450,7 +24450,6 @@ def aeron_mobile_home():
     async function aeronEnviarDadosConta(){
       const botao=document.getElementById("aeron-send-account-data");
       if(!botao)return;
-      if(!confirm("Queres enviar um resumo dos dados da tua conta para o email verificado associado à tua conta?"))return;
       const textoOriginal=botao.textContent;
       botao.disabled=true;
       botao.textContent="⏳ A preparar email...";
@@ -31294,10 +31293,17 @@ def aeron_send_own_account_data_email():
         return jsonify(status="error", msg="Não foi possível identificar a tua conta. Inicia sessão novamente."), 401
 
     destination = (getattr(user, "email", None) or "").strip().lower()
-    if not destination or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", destination) or not bool(getattr(user, "email_verified", False)):
+    # O email principal tem de estar confirmado para a conta funcionar e
+    # também para permitir o envio deste resumo de dados.
+    if not destination or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", destination):
         return jsonify(
             status="error",
-            msg="Para proteger os teus dados, primeiro tens de confirmar um email principal válido na tua conta."
+            msg="A tua conta ainda não tem um endereço de email principal válido. Atualiza o email nas definições da conta."
+        ), 400
+    if not bool(getattr(user, "email_verified", False)):
+        return jsonify(
+            status="error",
+            msg="Para utilizar esta funcionalidade, confirma primeiro o email principal da tua conta AERON."
         ), 403
 
     now = time.time()
@@ -31330,7 +31336,6 @@ def aeron_send_own_account_data_email():
 
     safe = lambda value: html.escape(str(value if value is not None else "—"), quote=True)
     recovery_email = (getattr(user, "email_recuperacao", None) or "").strip() or "Não configurado"
-    recovery_status = str(getattr(user, "recovery_email_status", None) or "Não configurado")
     try:
         recovery_items = json.loads(getattr(user, "perguntas_recuperacao", None) or "[]")
         recovery_questions = [
@@ -31349,7 +31354,6 @@ def aeron_send_own_account_data_email():
         ("Email principal", safe(destination)),
         ("Email confirmado", safe(verified_label)),
         ("Email de recuperação", safe(recovery_email)),
-        ("Estado do email de recuperação", safe(recovery_status)),
         ("Perguntas de recuperação", safe(recovery_questions_label)),
         ("Cargo", safe(role)),
         ("Moedas AERON", safe(getattr(user, "moedas", 0) or 0)),
@@ -31368,6 +31372,18 @@ def aeron_send_own_account_data_email():
 
     logo_url = (os.environ.get("AERON_PUBLIC_URL") or request.url_root.rstrip("/")).rstrip("/") + "/static/LOGO/AERON.png"
     logo_url = safe(logo_url)
+    public_base = (os.environ.get("AERON_PUBLIC_URL") or request.url_root).rstrip("/")
+    issued_at = int(time.time())
+    confirmation_payload = f"{user.id}:{issued_at}"
+    confirmation_signature = hmac.new(
+        str(app.config["SECRET_KEY"]).encode("utf-8"),
+        confirmation_payload.encode("utf-8"),
+        hashlib.sha256
+    ).hexdigest()
+    confirm_url = (
+        f"{public_base}/account/data-confirm/{user.id}/{issued_at}/{confirmation_signature}"
+    )
+    ticket_url = f"{public_base}/suporte/new"
     email_html = f"""<!doctype html>
 <html lang="pt">
 <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
@@ -31382,15 +31398,18 @@ def aeron_send_own_account_data_email():
     <div style="padding:24px;">
       <div style="padding:15px 17px;margin-bottom:20px;border:1px solid #66562e;border-radius:13px;background:#211e16;">
         <div style="font-size:13px;font-weight:700;color:#f0d98f;margin-bottom:5px;">Pedido concluído</div>
-        <div style="font-size:13px;line-height:1.6;color:#d8d2c2;">Este resumo foi enviado para o email principal confirmado na tua conta AERON. Por segurança, não inclui palavras-passe, códigos, tokens, respostas de recuperação ou dados privados de outras pessoas.</div>
+        <div style="font-size:13px;line-height:1.6;color:#d8d2c2;">Este resumo foi enviado para o email principal confirmado na tua conta AERON. A confirmação do email principal continua obrigatória para utilizar a conta. Por segurança, não inclui palavras-passe, códigos, tokens, respostas de recuperação ou dados privados de outras pessoas.</div>
       </div>
       <h2 style="margin:0 0 12px;font-size:17px;color:#f0d98f;">Informações da conta</h2>
       <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="border-collapse:collapse;border:1px solid #26364d;border-radius:12px;overflow:hidden;background:#101d30;">
         {table_rows}
       </table>
-      <div style="margin-top:22px;padding:17px;border-radius:13px;background:#101d30;border:1px solid #26364d;">
-        <div style="font-size:14px;font-weight:700;color:#fff;margin-bottom:6px;">Precisas de corrigir alguma informação?</div>
-        <p style="margin:0;color:#b9c7d8;font-size:13px;line-height:1.6;">Abre a AERON, consulta as definições da tua conta ou contacta o suporte oficial através da aplicação.</p>
+      <div style="margin-top:22px;padding:18px;border-radius:13px;background:#101d30;border:1px solid #26364d;text-align:center;">
+        <div style="font-size:15px;font-weight:700;color:#fff;margin-bottom:8px;">Confirma os dados da tua conta</div>
+        <p style="margin:0 0 15px;color:#b9c7d8;font-size:13px;line-height:1.6;">Depois de reveres o resumo, escolhe uma das opções:</p>
+        <a href="{confirm_url}" style="display:inline-block;margin:5px;padding:13px 18px;border-radius:9px;background:#16834b;color:#fff;font-size:14px;font-weight:700;text-decoration:none;">SIM, os meus dados estão corretos</a>
+        <a href="{ticket_url}" style="display:inline-block;margin:5px;padding:13px 18px;border-radius:9px;background:#a83232;color:#fff;font-size:14px;font-weight:700;text-decoration:none;">NÃO, está algo errado</a>
+        <p style="margin:12px 0 0;color:#9fb0c5;font-size:12px;line-height:1.5;">A segunda opção abre a página AERON para criares um ticket de suporte.</p>
       </div>
       <p style="margin:22px 0 0;color:#71839a;font-size:11px;line-height:1.6;text-align:center;">Mensagem automática da AERON. Não respondas diretamente a este email.<br>Protege este conteúdo e não o reencaminhes para pessoas que não conheces.</p>
     </div>
@@ -31418,6 +31437,30 @@ def aeron_send_own_account_data_email():
         status="ok",
         msg="O resumo dos dados da tua conta foi enviado para o teu email principal confirmado."
     ), 200
+
+
+@app.route("/account/data-confirm/<int:confirmed_user_id>/<int:issued_at>/<signature>", methods=["GET"])
+def aeron_confirm_account_data_correct(confirmed_user_id, issued_at, signature):
+    """Confirma, através de um link assinado e temporário, que o titular reviu os dados."""
+    if int(time.time()) - issued_at > 7 * 24 * 60 * 60 or issued_at > int(time.time()) + 300:
+        return "Este link de confirmação expirou. Pede um novo resumo dos teus dados.", 410
+    payload = f"{confirmed_user_id}:{issued_at}"
+    expected = hmac.new(
+        str(app.config["SECRET_KEY"]).encode("utf-8"),
+        payload.encode("utf-8"),
+        hashlib.sha256
+    ).hexdigest()
+    if not hmac.compare_digest(str(signature), expected):
+        return "Link de confirmação inválido.", 403
+    user = db.session.get(User, confirmed_user_id)
+    if not user or not bool(getattr(user, "email_verified", False)):
+        return "Não foi possível confirmar os dados desta conta.", 403
+    app.logger.info("Titular confirmou os dados da conta por email (user_id=%s).", user.id)
+    return ("<!doctype html><html lang='pt'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+            "<title>AERON · Dados confirmados</title><body style='margin:0;background:#080d18;color:#eef4ff;font:16px Arial;display:grid;place-items:center;min-height:100vh'>"
+            "<main style='max-width:520px;margin:20px;padding:30px;background:#101d30;border:1px solid #354d6c;border-radius:16px;text-align:center'>"
+            "<h1 style='color:#d7bd69'>✓ Dados confirmados</h1><p>Obrigado! Registámos que confirmaste que os dados apresentados no email estão corretos.</p>"
+            "<a href='/mobile' style='color:#d7bd69'>Voltar à AERON</a></main></body></html>"), 200
 
 if __name__ == "__main__":
     with app.app_context():
