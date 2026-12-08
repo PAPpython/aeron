@@ -17372,13 +17372,19 @@ def mobile_email_envio(destino, assunto, corpo_html):
 
 # OAuth separado do login Google normal: serve exclusivamente para autorizar
 # o envio transacional de emails pelo Gmail.
+
+# OAuth separado do login Google normal:
+# serve exclusivamente para autorizar o envio transacional de emails.
 gmail_mailer_oauth = oauth.register(
     name="gmail_mailer",
-    client_id=os.environ.get("GOOGLE_CLIENT_ID"),
-    client_secret=os.environ.get("GOOGLE_CLIENT_SECRET"),
+    client_id=(os.environ.get("GMAIL_OAUTH_CLIENT_ID") or "").strip(),
+    client_secret=(os.environ.get("GMAIL_OAUTH_CLIENT_SECRET") or "").strip(),
     server_metadata_url="https://accounts.google.com/.well-known/openid-configuration",
-    client_kwargs={"scope": "https://www.googleapis.com/auth/gmail.send"},
+    client_kwargs={
+        "scope": "https://www.googleapis.com/auth/gmail.send"
+    },
 )
+
 
 
 @app.route("/admin/gmail/oauth/start")
