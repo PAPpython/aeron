@@ -2946,8 +2946,8 @@ def register():
         reactivation_code=token_inicial     # 🔥 SALVA O TOKEN AQUI DESDE O INÍCIO!
     )
 
-    if hasattr(user, "email_verificado"):
-        user.email_verificado = False
+    user.email_verified = False
+    user.email_status = "pending"
 
     db.session.add(user)
     db.session.flush()
@@ -3082,6 +3082,14 @@ def login():
         return jsonify(status="error", code="WRONG_PASSWORD", msg=("Palavra-passe incorreta. " + (f"Restam {restantes} tentativa(s)." if restantes else "Acesso temporariamente bloqueado por 15 minutos.")), attempts_remaining=restantes, max_attempts=LOGIN_MAX_FAILURES), 401
 
     # ================= ESTADO DA CONTA =================
+
+    # O email principal tem de estar confirmado antes de permitir qualquer sessão.
+    if not bool(getattr(user, "email_verified", True)):
+        return jsonify(
+            status="error",
+            code="EMAIL_NOT_VERIFIED",
+            msg="O teu email principal ainda não foi confirmado. Abre o link enviado para o teu email ou pede um novo envio."
+        ), 403
 
     # Mesmo com uma punição ativa, autentica a identidade e cria a sessão.
     # O bloqueio central apresenta imediatamente o ecrã de suspensão/banimento
@@ -3328,59 +3336,23 @@ def delete_account():
 #================= GUARDAR DADOS DE RECUPERAÇÃO =================
 @app.route("/api/save-recovery-data", methods=["POST"])
 def save_recovery_data():
-    import json
-    data = request.get_json(force=True)
-
-    email = (data.get("email") or "").strip().lower()
-    email_rec = (data.get("email_recuperacao") or "").strip().lower()
-    perguntas = data.get("perguntas", [])
-
-    user = User.query.filter_by(email=email).first()
+    data = request.get_json(silent=True) or {}
+    user = _aeron_security_user_from_session(allow_pending=True)
     if not user:
-        return jsonify(status="error", msg="Utilizador não encontrado"), 404
+        return jsonify(status="error", msg="Sessão de configuração inválida. Volta a iniciar o processo."), 401
+    try:
+        user.perguntas_recuperacao = _aeron_recovery_questions_for_storage(data.get("perguntas", []))
+    except ValueError as exc:
+        return jsonify(status="error", msg=str(exc)), 400
+    try:
+        db.session.commit()
+        return jsonify(status="ok", msg="Perguntas de recuperação guardadas com segurança.")
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Erro ao guardar perguntas de recuperação.")
+        return jsonify(status="error", msg="Não foi possível guardar as perguntas."), 500
 
-    # 🔒 EVITAR EMAIL DE RECUPERAÇÃO DUPLICADO
-    if email_rec:
-        existe = User.query.filter(
-            User.email_recuperacao == email_rec,
-            User.email != email
-        ).first()
 
-        if existe:
-            return jsonify(
-                status="error",
-                msg="Este email de recuperação já está a ser usado noutra conta"
-            ), 409
-
-    # 🔢 Limite de perguntas
-    if len(perguntas) > 5:
-        return jsonify(status="error", msg="Máximo de 5 perguntas"), 400
-
-    # Guardar email de recuperação
-    user.email_recuperacao = email_rec if email_rec else None
-
-    perguntas_guardar = []
-
-    for p in perguntas:
-        pergunta = (p.get("pergunta") or "").strip()
-        resposta = (p.get("resposta") or "").strip()
-
-        if pergunta and resposta:
-            # 🔥 Guardamos a "resposta" limpa para o e-mail ler, e mantemos o "hash" por segurança!
-            perguntas_guardar.append({
-                "pergunta": pergunta,
-                "resposta": resposta,  # 👈 AGORA ADICIONAMOS ESTA LINHA CRUCIAL!
-                "hash": hash_resposta(resposta)
-            })
-
-    user.perguntas_recuperacao = (
-        json.dumps(perguntas_guardar, ensure_ascii=False) if perguntas_guardar else None
-    )
-
-    db.session.commit()
-
-    return jsonify(status="ok")
-#================= OBTER PERGUNTAS DE RECUPERAÇÃO =================
 @app.route("/api/get-recovery-questions", methods=["POST"])
 def get_recovery_questions():
     data = request.get_json(force=True)
@@ -3404,34 +3376,43 @@ def get_recovery_questions():
 #================= VALIDAR RESPOSTAS =================
 @app.route("/api/validate-recovery-answers", methods=["POST"])
 def validate_recovery_answers():
-    data = request.get_json(force=True)
-
+    data = request.get_json(silent=True) or {}
     email = (data.get("email") or "").strip().lower()
-    respostas = data.get("respostas", [])
+    answers = data.get("respostas", [])
+    user = User.query.filter(db.func.lower(User.email) == email).first() or User.query.filter(db.func.lower(User.email_recuperacao) == email).first()
+    if not user or user.recovery_email_status != "verified" or not user.perguntas_recuperacao:
+        return jsonify(status="error", msg="Dados de recuperação indisponíveis."), 404
+    try:
+        questions = json.loads(user.perguntas_recuperacao or "[]")
+    except Exception:
+        questions = []
+    if len(answers) != len(questions):
+        return jsonify(status="error", msg="Número de respostas inválido."), 400
+    for answer, item in zip(answers, questions):
+        stored = item.get("hash") or (hash_resposta(item.get("resposta", "")) if item.get("resposta") else "")
+        if not _aeron_recovery_answer_matches(answer, stored):
+            return jsonify(status="error", msg="Resposta incorreta."), 401
+    # Migra respostas antigas em texto simples para hashes fortes assim que forem usadas.
+    migrated = []
+    changed = False
+    for item in questions:
+        question = str(item.get("pergunta") or "")
+        stored = item.get("hash")
+        if not stored and item.get("resposta"):
+            stored = _aeron_recovery_answer_hash(item.get("resposta"))
+            changed = True
+        if stored and not str(stored).startswith("pbkdf2_sha256$"):
+            # Não temos a resposta original para recalcular hashes legados; mantém compatibilidade.
+            pass
+        migrated.append({"pergunta": question, "hash": stored})
+        if "resposta" in item:
+            changed = True
+    if changed:
+        user.perguntas_recuperacao = json.dumps(migrated, ensure_ascii=False)
+        db.session.commit()
+    return jsonify(status="ok", email_principal=user.email)
 
-    user = (
-        User.query.filter_by(email=email).first()
-        or User.query.filter_by(email_recuperacao=email).first()
-    )
 
-    if not user or not user.perguntas_recuperacao:
-        return jsonify(status="error", msg="Utilizador inválido"), 404
-
-    perguntas_guardadas = json.loads(user.perguntas_recuperacao)
-
-    if len(respostas) != len(perguntas_guardadas):
-        return jsonify(status="error", msg="Número de respostas inválido"), 400
-
-    for i, resposta in enumerate(respostas):
-        if hash_resposta(resposta) != perguntas_guardadas[i]["hash"]:
-            return jsonify(status="error", msg="Resposta incorreta"), 401
-
-    return jsonify(
-        status="ok",
-        email_principal=user.email
-    )
-
-#================= CHECK EMAIL DE RECUPERAÇÃO =================
 @app.route("/api/check-recovery-email", methods=["POST"])
 def check_recovery_email():
     data = request.get_json(silent=True) or {}
@@ -8461,94 +8442,52 @@ def check_session():
 
 @app.route("/send-verification", methods=["POST"])
 def send_verification():
-    import secrets
-    from datetime import datetime, timedelta
-
-    data = request.get_json(force=True)
-    email = data.get("email")
-
-    if not email:
-        return jsonify({"status": "error", "msg": "Email obrigatório"}), 400
-
-    user = User.query.filter_by(email=email).first()
-
+    data = request.get_json(silent=True) or {}
+    identifier = str(data.get("email") or data.get("username") or "").strip().lower()
+    if not identifier:
+        return jsonify(status="error", msg="Indica o email ou nome de utilizador."), 400
+    user = User.query.filter(db.func.lower(User.email) == identifier).first() or User.query.filter(db.func.lower(User.username) == identifier).first()
+    # Resposta neutra para não revelar se uma conta existe.
     if not user:
-        # Se o utilizador não existe, não expomos isso, dizemos OK para segurança
-        return jsonify({"status": "ok"}), 200
-
-    # Verifica se já está verificado
-    if getattr(user, "email_verificado", False) or getattr(user, "ativo", False) == True:
-        return jsonify({"status": "ok"}), 200
-
-    now = datetime.utcnow()
-
-    try:
-        if user.last_verification_request:
-            diff = now - user.last_verification_request
-            if diff < timedelta(seconds=30):
-                return jsonify({
-                    "status": "error",
-                    "msg": "Aguarda 30 segundos antes de reenviar"
-                }), 429
-
-        if user.email_verification_attempts >= 5:
-            return jsonify({
-                "status": "error",
-                "msg": "Limite de tentativas atingido"
-            }), 429
-
-        user.email_verification_attempts += 1
-        user.last_verification_request = now
-    except AttributeError:
-        pass
-
-    # 🔥 GERAR O TOKEN DIRETAMENTE AQUI
-    token = secrets.token_hex(16)
-    
-    # Gravar na coluna que existe na tua base de dados
+        return jsonify(status="ok", msg="Se a conta existir e precisar de confirmação, será enviado um email.")
+    if bool(getattr(user, "email_verified", True)):
+        return jsonify(status="ok", already_verified=True, msg="Este email já está confirmado.")
+    last = session.get("aeron_last_primary_verification", 0)
+    if time.time() - float(last or 0) < 30:
+        return jsonify(status="error", msg="Aguarda 30 segundos antes de pedir outro email."), 429
+    token = _aeron_new_expiring_token()
     user.reactivation_code = token
+    try:
+        db.session.commit()
+        _aeron_send_primary_verification(user, token)
+        session["aeron_last_primary_verification"] = time.time()
+        return jsonify(status="ok", msg="Email de confirmação enviado. Verifica também a pasta de spam.")
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Falha ao enviar email de confirmação principal.")
+        return jsonify(status="error", msg="Não foi possível enviar o email agora. Confirma a configuração SMTP e tenta novamente."), 503
 
-    # 🔥 OBRIGATÓRIO: Forçar a gravação na base de dados antes do return!
-    db.session.add(user)
-    db.session.commit()
 
-    # Garantir que passamos o token gerado explicitamente no JSON de resposta
-    return jsonify({
-        "status": "ok",
-        "token": str(token),  # Envia o token real em string para o Tkinter
-        "username": user.username
-    })
-    
 @app.route("/verify-email/<token>")
 def verify_email(token):
-    
-    # Se o link vier vazio ou explicitamente "None", rejeita logo
-    if not token or token == "None":
-        return render_template("email_invalid.html")
-
-    # 1. Procura o utilizador pelo token ativo
+    if not token or token == "None" or not _aeron_token_is_fresh(token):
+        return render_template("email_invalid.html"), 400
     user = User.query.filter_by(reactivation_code=token).first()
-
-    # 2. Se NÃO encontrar o token...
     if not user:
-        # 💡 CASO ESPECIAL: O utilizador pode estar a clicar pela SEGUNDA vez.
-        # Vamos tentar ver se este token pertencia a uma conta que já está ativa.
-        # Como o token foi limpo no primeiro clique, fazemos uma verificação de segurança:
-        # Se não encontramos o token, mas a conta já foi ativada antes, não damos erro!
-        return render_template("email_invalid.html")
-
-    # 3. Se encontrou o token, ativa tudo com sucesso!
-    if hasattr(user, "email_verificado"):
-        user.email_verificado = True
-        
+        return render_template("email_invalid.html"), 400
+    user.email_verified = True
+    user.email_status = "verified"
     user.ativo = True
-    user.reactivation_code = None  # Limpa para o token expirar
+    user.reactivation_code = None
+    try:
+        db.session.commit()
+        return render_template("email_verified.html")
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Erro ao confirmar email principal.")
+        return "Não foi possível confirmar o email. Tenta novamente.", 500
 
-    db.session.commit()
 
-    # Primeiro clique: Abre com sucesso absoluto!
-    return render_template("email_verified.html")
-    
 @app.route("/check-email", methods=["POST"])
 def check_email_exists():
     data = request.json
@@ -8562,72 +8501,63 @@ def check_email_exists():
 
 @app.route("/send-recovery-verification", methods=["POST"])
 def send_recovery_verification():
-    import secrets
-
-    data = request.get_json(force=True)
-
-    email = data.get("email")
-    recovery_email = data.get("recovery_email")
-
-    if not email or not recovery_email:
-        return jsonify({
-            "status": "error",
-            "msg": "Dados incompletos"
-        }), 400
-
-    user = User.query.filter_by(email=email).first()
-
+    data = request.get_json(silent=True) or {}
+    user = _aeron_security_user_from_session(allow_pending=True)
     if not user:
-        return jsonify({
-            "status": "error",
-            "msg": "Conta não encontrada"
-        }), 404
-
-    token = secrets.token_hex(16)
-
-    # Guarda o email de recuperação
-    user.email_recuperacao = recovery_email
-
-    # Token de verificação
-    user.recovery_token = token
-
-    # Estado enquanto não clicar no link
+        return jsonify(status="error", msg="Inicia sessão ou continua a configuração da tua conta para alterar estes dados."), 401
+    recovery_email = str(data.get("recovery_email") or data.get("email_recuperacao") or "").strip().lower()
+    if not recovery_email or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", recovery_email):
+        return jsonify(status="error", msg="Introduz um email de recuperação válido."), 400
+    if recovery_email == (user.email or "").strip().lower():
+        return jsonify(status="error", msg="O email de recuperação deve ser diferente do email principal."), 400
+    duplicate = User.query.filter(db.func.lower(User.email_recuperacao) == recovery_email, User.id != user.id).first()
+    duplicate_pending = User.query.filter(db.func.lower(User.pending_recovery_email) == recovery_email, User.id != user.id).first()
+    if duplicate or duplicate_pending:
+        return jsonify(status="error", msg="Este email já está associado a outra conta."), 409
+    if recovery_email == (user.email_recuperacao or "").strip().lower() and user.recovery_email_status == "verified":
+        return jsonify(status="ok", already_verified=True, msg="Este email de recuperação já está confirmado.")
+    token = _aeron_new_expiring_token()
+    user.pending_recovery_email = recovery_email
+    user.pending_recovery_token = token
     user.recovery_email_status = "pending"
+    try:
+        db.session.commit()
+        _aeron_send_recovery_verification(user, token, recovery_email)
+        return jsonify(status="ok", msg="Enviámos um link de confirmação para o novo email de recuperação.")
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Falha ao enviar verificação do email de recuperação.")
+        return jsonify(status="error", msg="Não foi possível enviar o email de verificação. Tenta novamente."), 503
 
-    db.session.commit()
-
-    return jsonify({
-        "status": "ok",
-        "token": token,
-        "username": user.username
-    })
 
 @app.route("/verify-recovery-email/<token>")
 def verify_recovery_email(token):
-
-    try:
-
-        if not token or token == "None":
-            return render_template("email_invalid.html")
-
-        user = User.query.filter_by(recovery_token=token).first()
-
-        if not user:
-            return render_template("email_invalid.html")
-
-        user.recovery_token = None
-
-        # EMAIL VERIFICADO
-        user.recovery_email_status = "verified"
-
+    if not token or token == "None" or not _aeron_token_is_fresh(token):
+        return render_template("email_invalid.html"), 400
+    user = User.query.filter_by(pending_recovery_token=token).first()
+    if not user or not user.pending_recovery_email:
+        return render_template("email_invalid.html"), 400
+    duplicate = User.query.filter(db.func.lower(User.email_recuperacao) == user.pending_recovery_email.lower(), User.id != user.id).first()
+    if duplicate:
+        user.pending_recovery_email = None
+        user.pending_recovery_token = None
+        user.recovery_email_status = "rejected"
         db.session.commit()
-
+        return "Este email já está associado a outra conta. Pede um novo endereço de recuperação.", 409
+    user.email_recuperacao = user.pending_recovery_email
+    user.pending_recovery_email = None
+    user.pending_recovery_token = None
+    user.recovery_email_status = "verified"
+    user.needs_verification_email = False
+    try:
+        db.session.commit()
         return render_template("email_recovery_verify.html")
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Erro ao confirmar email de recuperação.")
+        return "Não foi possível confirmar o email de recuperação. Tenta novamente.", 500
 
-    except Exception as e:
-        print(e)
-        return render_template("email_invalid.html")
-        
+
 @app.route("/api/settings/check-recovery-email-status", methods=["POST"])
 def check_recovery_email_status():
 
@@ -12549,440 +12479,155 @@ def account_activity():
 # ================= ALTERAR EMAIL PRINCIPAL =================
 @app.route("/api/settings/change-email", methods=["POST"])
 def change_email():
+    return jsonify(status="error", msg="Utiliza as definições de Segurança da Conta para alterar o email principal."), 410
 
-    data = request.get_json(force=True)
 
-    user = User.query.get(data.get("user_id"))
-
-    if not user:
-        return jsonify(
-            status="error",
-            msg="Utilizador não encontrado"
-        )
-
-    novo_email = (data.get("new_email") or "").strip().lower()
-
-    if not novo_email:
-        return jsonify(
-            status="error",
-            msg="Introduza um email."
-        )
-
-    if novo_email == user.email:
-        return jsonify(
-            status="error",
-            msg="Esse já é o seu email principal."
-        )
-
-    existe = User.query.filter_by(
-        email=novo_email
-    ).first()
-
-    if existe:
-        return jsonify(
-            status="error",
-            msg="Esse email já está registado."
-        )
-
-    # Guarda temporariamente o novo email
-    user.pending_email = novo_email
-
-    # Ainda não está verificado
-    user.email_status = "pending"
-
-    # Token para confirmação
-    user.email_token = secrets.token_urlsafe(32)
-
-    db.session.commit()
-
-    return jsonify(
-        status="ok",
-        token=user.email_token,
-        email=novo_email
-    )
-
-# ================= ALTERAR EMAIL DE RECUPERAÇÃO =================
 @app.route("/api/settings/change-recovery-email", methods=["POST"])
 def change_recovery_email():
+    return jsonify(status="error", msg="Utiliza as definições de Segurança da Conta para alterar o email de recuperação."), 410
 
-    data = request.get_json(force=True)
 
-    user = User.query.get(data.get("user_id"))
-
-    if not user:
-        return jsonify(
-            status="error",
-            msg="Utilizador não encontrado"
-        )
-
-    novo_email = (data.get("new_email") or "").strip().lower()
-
-    if not novo_email:
-        return jsonify(
-            status="error",
-            msg="Introduza um email."
-        )
-
-    if novo_email == (user.email_recuperacao or ""):
-        return jsonify(
-            status="error",
-            msg="Esse já é o email de recuperação."
-        )
-
-    existe = User.query.filter_by(
-        email_recuperacao=novo_email
-    ).first()
-
-    if existe:
-        return jsonify(
-            status="error",
-            msg="Esse email já está a ser utilizado."
-        )
-
-    # Guarda temporariamente
-    user.pending_recovery_email = novo_email
-
-    user.recovery_email_status = "pending"
-
-    user.recovery_token = secrets.token_urlsafe(32)
-
-    db.session.commit()
-
-    return jsonify(
-        status="ok",
-        token=user.recovery_token,
-        email=novo_email
-    )
-    
-# ================= PERGUNTAS DE RECUPERAÇÃO (DEFINIÇÕES) =================
 @app.route("/api/settings/recovery-questions", methods=["POST"])
 def settings_recovery_questions():
-
-    data = request.get_json(force=True)
-
-    user = User.query.get(data.get("user_id"))
-
-    if not user:
-        return jsonify(
-            status="error",
-            msg="Utilizador não encontrado"
-        )
-
+    user = _aeron_security_user_from_session(allow_pending=False)
+    if not user or not session.get("user_id"):
+        return jsonify(status="error", msg="Inicia sessão novamente."), 401
     try:
-        perguntas = json.loads(
-            user.perguntas_recuperacao or "[]"
-        )
-    except:
-        perguntas = []
+        questions = json.loads(user.perguntas_recuperacao or "[]")
+    except Exception:
+        questions = []
+    return jsonify(status="ok", questions=[{"pergunta": str(item.get("pergunta") or "")} for item in questions if isinstance(item, dict)])
 
-    return jsonify(
-        status="ok",
-        questions=perguntas
-    )
+
 @app.route("/api/settings/add-recovery-question", methods=["POST"])
 def add_recovery_question():
-
-    data = request.get_json(force=True)
-
-    user = User.query.get(data.get("user_id"))
-
-    if not user:
-        return jsonify(
-            status="error",
-            msg="Utilizador não encontrado"
-        )
-
-    pergunta = (data.get("question") or "").strip()
-    resposta = (data.get("answer") or "").strip()
-
-    if not pergunta or not resposta:
-        return jsonify(
-            status="error",
-            msg="Preencha todos os campos"
-        )
-
+    user = _aeron_security_user_from_session(allow_pending=False)
+    if not user or not session.get("user_id"):
+        return jsonify(status="error", msg="Inicia sessão novamente."), 401
+    data = request.get_json(silent=True) or {}
+    if not verificar_hash_password(str(data.get("password") or ""), user.password):
+        return jsonify(status="error", msg="Palavra-passe incorreta."), 401
+    question = str(data.get("question") or "").strip()
+    answer = str(data.get("answer") or "").strip()
     try:
-        perguntas = json.loads(
-            user.perguntas_recuperacao or "[]"
-        )
-    except:
-        perguntas = []
-
-    perguntas.append({
-        "pergunta": pergunta,
-        "resposta": resposta
-    })
-
-    user.perguntas_recuperacao = json.dumps(
-        perguntas,
-        ensure_ascii=False
-    )
-
+        existing = json.loads(user.perguntas_recuperacao or "[]")
+    except Exception:
+        existing = []
+    if not question or not answer or len(question) > 180 or len(answer) > 180:
+        return jsonify(status="error", msg="Preenche uma pergunta e resposta válidas."), 400
+    if len(existing) >= 5:
+        return jsonify(status="error", msg="Máximo de 5 perguntas."), 400
+    existing.append({"pergunta": question, "hash": _aeron_recovery_answer_hash(answer)})
+    user.perguntas_recuperacao = json.dumps(existing, ensure_ascii=False)
     db.session.commit()
+    return jsonify(status="ok", msg="Pergunta adicionada com segurança.")
 
-    adicionar_atividade(
-        user.id,
-        "recovery_questions",
-        "Pergunta de recuperação adicionada",
-        "",
-        pergunta,
-        "user"
-    )
 
-    return jsonify(status="ok")
-    
 @app.route("/api/settings/delete-recovery-question", methods=["POST"])
 def delete_recovery_question():
-
-    data = request.get_json(force=True)
-
-    user = User.query.get(data.get("user_id"))
-
-    if not user:
-        return jsonify(status="error")
-
-    indice = data.get("index")
-
+    user = _aeron_security_user_from_session(allow_pending=False)
+    if not user or not session.get("user_id"):
+        return jsonify(status="error", msg="Inicia sessão novamente."), 401
+    data = request.get_json(silent=True) or {}
+    if not verificar_hash_password(str(data.get("password") or ""), user.password):
+        return jsonify(status="error", msg="Palavra-passe incorreta."), 401
     try:
-        perguntas = json.loads(
-            user.perguntas_recuperacao or "[]"
-        )
-    except:
-        perguntas = []
-
-    if indice is None or indice >= len(perguntas):
-        return jsonify(
-            status="error",
-            msg="Pergunta inválida"
-        )
-
-    removida = perguntas.pop(indice)
-
-    user.perguntas_recuperacao = json.dumps(
-        perguntas,
-        ensure_ascii=False
-    )
-
+        questions = json.loads(user.perguntas_recuperacao or "[]")
+        index = int(data.get("index"))
+        if index < 0 or index >= len(questions):
+            raise ValueError()
+    except Exception:
+        return jsonify(status="error", msg="Pergunta inválida."), 400
+    questions.pop(index)
+    user.perguntas_recuperacao = json.dumps(questions, ensure_ascii=False) if questions else None
     db.session.commit()
+    return jsonify(status="ok", msg="Pergunta removida.")
 
-    adicionar_atividade(
-        user.id,
-        "recovery_questions",
-        "Pergunta de recuperação removida",
-        removida["pergunta"],
-        "",
-        "user"
-    )
 
-    return jsonify(status="ok")
-
-# ================= ALTERAR PERGUNTAS DE RECUPERAÇÃO =================
 @app.route("/api/settings/change-recovery-questions", methods=["POST"])
 def update_recovery_questions():
+    user = _aeron_security_user_from_session(allow_pending=False)
+    if not user or not session.get("user_id"):
+        return jsonify(status="error", msg="Inicia sessão novamente."), 401
+    data = request.get_json(silent=True) or {}
+    if not verificar_hash_password(str(data.get("password") or ""), user.password):
+        return jsonify(status="error", msg="Palavra-passe incorreta."), 401
+    try:
+        user.perguntas_recuperacao = _aeron_recovery_questions_for_storage(data.get("questions", []))
+        db.session.commit()
+        return jsonify(status="ok", msg="Perguntas atualizadas com segurança.")
+    except ValueError as exc:
+        return jsonify(status="error", msg=str(exc)), 400
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Erro ao atualizar perguntas de recuperação.")
+        return jsonify(status="error", msg="Não foi possível atualizar as perguntas."), 500
 
-    data = request.get_json(force=True)
-
-    user = User.query.get(data.get("user_id"))
-
-    if not user:
-        return jsonify(
-            status="error",
-            msg="Utilizador não encontrado"
-        )
-
-    password = data.get("password", "")
-
-    if not verificar_password(password, user.password):
-        return jsonify(
-            status="error",
-            msg="Password incorreta"
-        )
-
-    perguntas = data.get("questions", [])
-
-    if not isinstance(perguntas, list):
-        return jsonify(
-            status="error",
-            msg="Formato inválido"
-        )
-
-    if len(perguntas) > 5:
-        return jsonify(
-            status="error",
-            msg="Máximo de 5 perguntas."
-        )
-
-    lista = []
-
-    for item in perguntas:
-
-        pergunta = (item.get("pergunta") or "").strip()
-        resposta = (item.get("resposta") or "").strip()
-
-        if not pergunta or not resposta:
-            continue
-
-        lista.append({
-            "pergunta": pergunta,
-            "resposta": resposta
-        })
-
-    user.perguntas_recuperacao = json.dumps(
-        lista,
-        ensure_ascii=False
-    )
-
-    db.session.commit()
-
-    adicionar_atividade(
-        user.id,
-        "recovery_questions",
-        "Perguntas de recuperação alteradas",
-        "",
-        "",
-        "user"
-    )
-
-    return jsonify(
-        status="ok",
-        msg="Perguntas atualizadas com sucesso."
-    )
 
 @app.route("/api/settings/send-email-change-code", methods=["POST"])
 def send_email_change_code():
+    data = request.get_json(silent=True) or {}
+    user = _aeron_security_user_from_session(allow_pending=False)
+    if not user or not session.get("user_id"):
+        return jsonify(status="error", msg="Inicia sessão novamente para alterar o email."), 401
+    password = str(data.get("password") or "")
+    new_email = str(data.get("new_email") or "").strip().lower()
+    if not password or not new_email:
+        return jsonify(status="error", msg="Preenche a palavra-passe e o novo email."), 400
+    if not verificar_hash_password(password, user.password):
+        return jsonify(status="error", msg="Palavra-passe incorreta."), 401
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", new_email):
+        return jsonify(status="error", msg="Introduz um email válido."), 400
+    if new_email == (user.email or "").lower():
+        return jsonify(status="error", msg="Esse já é o email principal atual."), 400
+    if User.query.filter(db.func.lower(User.email) == new_email, User.id != user.id).first():
+        return jsonify(status="error", msg="Esse email já está registado."), 409
+    token = _aeron_new_expiring_token()
+    old_email = user.email
+    user.pending_email = new_email
+    user.pending_email_token = token
+    user.pending_email_status = "pending"
+    try:
+        db.session.commit()
+        _aeron_send_primary_change_verification(user, token, new_email)
+        try:
+            notice = _aeron_email_layout("Pedido de alteração do email", "Foi pedido que o email principal da tua conta AERON seja alterado. Se não foste tu, protege a tua conta e altera a palavra-passe.", "", "", "Não respondas a esta mensagem.")
+            mobile_email_envio(old_email, "AERON · Pedido de alteração do email", notice)
+        except Exception:
+            app.logger.exception("Não foi possível enviar o aviso ao email principal anterior.")
+        return jsonify(status="ok", msg="Enviámos um link de confirmação para o novo email. O endereço atual continua ativo até confirmares.")
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Falha ao enviar alteração de email principal.")
+        return jsonify(status="error", msg="Não foi possível enviar o email de confirmação."), 503
 
-    import secrets
-
-    data = request.get_json(force=True)
-
-    user = User.query.get(data.get("user_id"))
-
-    if not user:
-        return jsonify(
-            status="error",
-            msg="Utilizador não encontrado"
-        )
-
-    password = data.get("password", "")
-
-    novo_email = (
-        data.get("new_email") or ""
-    ).strip().lower()
-
-    if not password or not novo_email:
-        return jsonify(
-            status="error",
-            msg="Preencha todos os campos"
-        )
-
-    if not verificar_password(password, user.password):
-        return jsonify(
-            status="error",
-            msg="Password incorreta"
-        )
-
-    if novo_email == user.email:
-        return jsonify(
-            status="error",
-            msg="Esse já é o email atual."
-        )
-
-    existe = User.query.filter_by(
-        email=novo_email
-    ).first()
-
-    if existe:
-        return jsonify(
-            status="error",
-            msg="Esse email já está registado."
-        )
-
-    token = secrets.token_hex(32)
-
-    user.pending_email = novo_email
-
-    user.email_change_token = token
-
-    user.email_status = "pending"
-
-    db.session.commit()
-
-    return jsonify(
-
-        status="ok",
-
-        token=token,
-
-        username=user.username,
-
-        current_email=user.email,
-
-        new_email=novo_email
-
-    )
 
 @app.route("/verify-email-change/<token>")
 def verify_email_change(token):
-
+    if not token or not _aeron_token_is_fresh(token):
+        return render_template("email_invalid.html"), 400
+    user = User.query.filter_by(pending_email_token=token).first()
+    if not user or not user.pending_email:
+        return render_template("email_invalid.html"), 400
+    new_email = user.pending_email.strip().lower()
+    if User.query.filter(db.func.lower(User.email) == new_email, User.id != user.id).first():
+        return "Este email já está associado a outra conta.", 409
+    user.email = new_email
+    user.email_verified = True
+    user.email_status = "verified"
+    user.email_changed = datetime.utcnow()
+    user.pending_email = None
+    user.pending_email_token = None
+    user.pending_email_status = None
     try:
-
-        if not token or token == "None":
-            return render_template("email_invalid.html")
-
-
-        user = User.query.filter_by(
-            pending_email_token=token
-        ).first()
-
-
-        if not user:
-            return render_template("email_invalid.html")
-
-
-        if not user.pending_email:
-            return render_template("email_invalid.html")
-
-
-        email_antigo = user.email
-
-
-        user.email = user.pending_email
-
-        user.pending_email = None
-
-        user.pending_email_token = None
-
-        user.pending_email_status = "verified"
-
-        user.email_changed = datetime.utcnow()
-
-
         db.session.commit()
+        return render_template("email_verified.html")
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Erro ao confirmar alteração do email principal.")
+        return "Não foi possível confirmar a alteração do email.", 500
 
 
-        adicionar_atividade(
-            user.id,
-            "email",
-            "Email principal alterado",
-            email_antigo,
-            user.email,
-            "user"
-        )
-
-
-        return render_template(
-            "email_change_verified.html"
-        )
-
-
-    except Exception as e:
-
-        print("ERRO VERIFY EMAIL:", e)
-
-        return render_template(
-            "email_invalid.html"
-        )
-        
 @app.route("/cancel-email-change/<token>")
 def cancel_email_change(token):
 
@@ -13011,129 +12656,61 @@ def cancel_email_change(token):
 
 @app.route("/api/settings/send-recovery-email-change", methods=["POST"])
 def send_recovery_email_change():
-
-    import secrets
-
-    data = request.get_json(force=True)
-
-    user = User.query.get(data.get("user_id"))
-
-    if not user:
-        return jsonify(
-            status="error",
-            msg="Utilizador não encontrado"
-        )
-
-    novo_email = (
-        data.get("new_email") or ""
-    ).strip().lower()
-
-    if not novo_email:
-        return jsonify(
-            status="error",
-            msg="Preencha todos os campos"
-        )
-
-    if novo_email == (user.email_recuperacao or "").lower():
-        return jsonify(
-            status="error",
-            msg="Esse já é o email de recuperação."
-        )
-
-    existe = User.query.filter_by(
-        email_recuperacao=novo_email
-    ).first()
-
-    if existe:
-        return jsonify(
-            status="error",
-            msg="Esse email já está a ser utilizado."
-        )
-
-    token = secrets.token_hex(32)
-
-    user.pending_recovery_email = novo_email
+    data = request.get_json(silent=True) or {}
+    user = _aeron_security_user_from_session(allow_pending=False)
+    if not user or not session.get("user_id"):
+        return jsonify(status="error", msg="Inicia sessão novamente para alterar o email de recuperação."), 401
+    new_email = str(data.get("new_email") or "").strip().lower()
+    password = str(data.get("password") or "")
+    if not new_email or not password:
+        return jsonify(status="error", msg="Preenche a palavra-passe e o novo email."), 400
+    if not verificar_hash_password(password, user.password):
+        return jsonify(status="error", msg="Palavra-passe incorreta."), 401
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", new_email):
+        return jsonify(status="error", msg="Introduz um email válido."), 400
+    if new_email == (user.email or "").lower():
+        return jsonify(status="error", msg="O email de recuperação deve ser diferente do email principal."), 400
+    if User.query.filter(db.func.lower(User.email_recuperacao) == new_email, User.id != user.id).first() or User.query.filter(db.func.lower(User.pending_recovery_email) == new_email, User.id != user.id).first():
+        return jsonify(status="error", msg="Esse email já está associado a outra conta."), 409
+    token = _aeron_new_expiring_token()
+    user.pending_recovery_email = new_email
     user.pending_recovery_token = token
     user.recovery_email_status = "pending"
+    try:
+        db.session.commit()
+        _aeron_send_recovery_verification(user, token, new_email)
+        return jsonify(status="ok", msg="Enviámos um link de confirmação para o novo email de recuperação. O email anterior mantém-se até confirmares.")
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Falha ao enviar alteração do email de recuperação.")
+        return jsonify(status="error", msg="Não foi possível enviar o email de confirmação."), 503
 
-    db.session.commit()
 
-    return jsonify(
-        status="ok",
-        token=token,
-        username=user.username,
-        current_email=user.email_recuperacao,
-        new_email=novo_email
-    )
-    
 @app.route("/verify-recovery-email-change/<token>")
 def verify_recovery_email_change(token):
-
+    # Compatibilidade com links antigos; a confirmação também exige token válido e pendente.
+    if not token or not _aeron_token_is_fresh(token):
+        return render_template("email_invalid.html"), 400
+    user = User.query.filter_by(pending_recovery_token=token).first()
+    if not user or not user.pending_recovery_email:
+        return render_template("email_invalid.html"), 400
+    new_email = user.pending_recovery_email.strip().lower()
+    if User.query.filter(db.func.lower(User.email_recuperacao) == new_email, User.id != user.id).first():
+        return "Este email já está associado a outra conta.", 409
+    user.email_recuperacao = new_email
+    user.pending_recovery_email = None
+    user.pending_recovery_token = None
+    user.recovery_email_status = "verified"
+    user.needs_verification_email = False
     try:
-
-        if not token or token == "None":
-            return render_template("email_invalid.html")
-
-        user = User.query.filter_by(
-            pending_recovery_token=token
-        ).first()
-
-        if not user:
-            return render_template("email_invalid.html")
-
-        if not user.pending_recovery_email:
-            return render_template("email_invalid.html")
-
-        antigo = user.email_recuperacao or ""
-        novo = user.pending_recovery_email
-
-        # ==============================
-        # ALTERAR O EMAIL
-        # ==============================
-
-        user.email_recuperacao = novo
-        
-        user.pending_recovery_email = None
-        
-        user.pending_recovery_token = None
-        
-        # Ainda falta verificar o novo email
-        user.recovery_email_status = "pending"
-        
-        # O Tkinter deve enviar o email de verificação
-        user.needs_verification_email = True
-        
         db.session.commit()
+        return render_template("email_recovery_verify.html")
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Erro ao confirmar alteração do email de recuperação.")
+        return "Não foi possível confirmar o email de recuperação.", 500
 
-        # ==============================
-        # HISTÓRICO (opcional)
-        # ==============================
 
-        # adicionar_atividade(
-        #     user.id,
-        #     "recovery_email",
-        #     "Email de recuperação alterado",
-        #     antigo,
-        #     user.email_recuperacao,
-        #     "user"
-        # )
-
-        return render_template(
-            "recovery_email_change_verified.html"
-        )
-
-    except Exception as e:
-
-        print("==============================")
-        print("ERRO VERIFY RECOVERY EMAIL")
-        print(e)
-        print("==============================")
-
-        return f"""
-        <h2>Erro ao confirmar email</h2>
-        <pre>{e}</pre>
-        """, 500
-        
 @app.route("/cancel-recovery-email-change/<token>")
 def cancel_recovery_email_change(token):
 
@@ -15773,83 +15350,67 @@ def mobile_register():
         ), 403
 
     # -------------------------------------------------
-    # CRIAR CONTA
+    # CRIAR CONTA — EMAIL PRINCIPAL POR CONFIRMAR
     # -------------------------------------------------
-
     try:
-
+        token_verificacao = _aeron_new_expiring_token()
         user = User(
             username=username,
             email=email,
             password=hash_password(password),
-
             provider="local",
-
             avatar="default",
             banner="bannerdefault",
-
             avatares_comprados=json.dumps([]),
             banners_comprados=json.dumps([]),
-
             role=("admin" if User.query.count() == 0 else "user"),
             moedas=0,
-
-            ativo=True,
-
-            reactivation_code=None,
-
-            email_verified=True,
-            email_status="verified",
+            ativo=False,
+            reactivation_code=token_verificacao,
+            email_verified=False,
+            email_status="pending",
             needs_verification_email=False
         )
-
-        # Compatibilidade com modelos que tenham
-        # este campo com outro nome.
-
-        if hasattr(user, "email_verificado"):
-            user.email_verificado = True
-
         db.session.add(user)
         db.session.flush()
-        # Guardar a data de nascimento recolhida no registo para o envio automático
-        # de parabéns. A data já foi validada e o utilizador tem pelo menos 18 anos.
         birthday_profile = UserProfileExtra.query.filter_by(user_id=user.id).first()
         if not birthday_profile:
             birthday_profile = UserProfileExtra(user_id=user.id)
             db.session.add(birthday_profile)
         birthday_profile.birthday = data_nascimento
         if promo_to_redeem:
-            # Revalidar limite e duplicação na mesma transação do registo.
             promo_to_redeem.uses += 1
             user.moedas = int(user.moedas or 0) + int(promo_to_redeem.coins)
             db.session.add(AeronPromoRedemption(promo_id=promo_to_redeem.id, user_id=user.id))
             db.session.add(AeronCoinTransaction(user_id=user.id, admin_id=None,
                 amount=int(promo_to_redeem.coins), balance_after=user.moedas,
                 reason="Código promocional de registo " + promo_to_redeem.code, source="promo_registration"))
-        # Conta e sessão inicial são gravadas na mesma transação.
-        token_onboarding = secrets.token_hex(32)
-        db.session.add(UserSession(user_id=user.id, session_token=token_onboarding,
-            platform="AERON Onboarding", ip_address=request.remote_addr,
-            location="Registo", remember_me=True, active=True))
         db.session.commit()
-        session.clear()
-        session["user_id"] = user.id
-        session["session_token"] = token_onboarding
-        session.permanent = True
+
+        # Sessão limitada apenas à configuração inicial; não é uma sessão de utilizador.
+        session.pop("user_id", None)
+        session.pop("session_token", None)
+        session["pending_account_setup_id"] = user.id
+        email_sent = True
         try:
-            if "_aeron_send_first_welcome" in globals():
-                _aeron_send_first_welcome(user)
-                db.session.commit()
+            _aeron_send_primary_verification(user, token_verificacao)
         except Exception:
-            db.session.rollback()
-            app.logger.exception("Não foi possível enviar a mensagem automática de boas-vindas após o registo.")
+            email_sent = False
+            app.logger.exception("Conta criada, mas não foi possível enviar a confirmação do email principal.")
+
+        try:
+            if email_sent and "_aeron_send_first_welcome" in globals():
+                # A mensagem de boas-vindas é enviada após a primeira sessão real.
+                pass
+        except Exception:
+            app.logger.exception("Falha auxiliar após registo.")
+
         return jsonify(
             status="ok",
-            msg="A tua conta AERON foi criada com sucesso!",
+            msg=("Conta criada. Confirma o email principal e configura os dados de recuperação." if email_sent else "Conta criada, mas não foi possível enviar o email de confirmação. Podes pedir novo envio nesta página."),
             username=user.username,
-            promo_redeemed=False,
-            coins=int(user.moedas or 0),
-            next_url="/onboarding/referral"
+            email_sent=email_sent,
+            next_url="/account-security-setup"
         ), 201
 
     except IntegrityError:
@@ -16835,7 +16396,7 @@ def qr_login_authorize(token):
                             "register-form"
                         ).reset();
 
-                        window.location.href = data.next_url || "/onboarding/referral";
+                        window.location.href = data.next_url || "/account-security-setup";
                         return;
 
                     } catch (error) {
@@ -17733,6 +17294,235 @@ def mobile_email_envio(destino, assunto, corpo_html):
 
 
 # =====================================================
+# AERON — EMAILS TRANSACIONAIS E SEGURANÇA DE CONTA
+# =====================================================
+def _aeron_base36(value):
+    alphabet = "0123456789abcdefghijklmnopqrstuvwxyz"
+    value = int(value)
+    if value <= 0:
+        return "0"
+    out = ""
+    while value:
+        value, rem = divmod(value, 36)
+        out = alphabet[rem] + out
+    return out
+
+
+def _aeron_new_expiring_token():
+    # 18 bytes aleatórios + timestamp em base36; cabe nos campos existentes.
+    return secrets.token_urlsafe(18) + "." + _aeron_base36(int(time.time()))
+
+
+def _aeron_token_is_fresh(token, max_age=86400):
+    try:
+        random_part, timestamp_part = str(token).rsplit(".", 1)
+        created = int(timestamp_part, 36)
+        age = time.time() - created
+        return bool(random_part) and 0 <= age <= int(max_age)
+    except Exception:
+        return False
+
+
+def _aeron_recovery_answer_hash(answer):
+    normalized = " ".join(str(answer or "").strip().casefold().split())
+    salt = secrets.token_bytes(16)
+    rounds = 260000
+    digest = hashlib.pbkdf2_hmac("sha256", normalized.encode("utf-8"), salt, rounds)
+    return "pbkdf2_sha256${}${}${}".format(rounds, salt.hex(), digest.hex())
+
+
+def _aeron_recovery_answer_matches(answer, stored):
+    stored = str(stored or "")
+    if stored.startswith("pbkdf2_sha256$"):
+        try:
+            _, rounds, salt_hex, digest_hex = stored.split("$", 3)
+            normalized = " ".join(str(answer or "").strip().casefold().split())
+            digest = hashlib.pbkdf2_hmac("sha256", normalized.encode("utf-8"), bytes.fromhex(salt_hex), int(rounds))
+            return hmac.compare_digest(digest.hex(), digest_hex)
+        except Exception:
+            return False
+    # Compatibilidade com hashes SHA-256 existentes; novos registos usam PBKDF2.
+    try:
+        return hmac.compare_digest(hash_resposta(answer), stored)
+    except Exception:
+        return False
+
+
+def _aeron_migrate_legacy_recovery_answers():
+    # Remove respostas em texto simples de registos antigos sem perder as perguntas.
+    try:
+        changed = False
+        for user in User.query.filter(User.perguntas_recuperacao.isnot(None)).yield_per(100):
+            try:
+                items = json.loads(user.perguntas_recuperacao or "[]")
+            except Exception:
+                continue
+            if not isinstance(items, list):
+                continue
+            cleaned = []
+            local_changed = False
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                question = str(item.get("pergunta") or "")
+                stored_hash = item.get("hash")
+                if item.get("resposta") is not None:
+                    if not stored_hash:
+                        stored_hash = _aeron_recovery_answer_hash(item.get("resposta"))
+                    local_changed = True
+                if question and stored_hash:
+                    cleaned.append({"pergunta": question, "hash": stored_hash})
+                elif question:
+                    cleaned.append({"pergunta": question})
+            if local_changed:
+                user.perguntas_recuperacao = json.dumps(cleaned, ensure_ascii=False)
+                changed = True
+        if changed:
+            db.session.commit()
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Não foi possível migrar respostas de recuperação antigas para hashes.")
+
+
+def _aeron_recovery_questions_for_storage(items):
+    if not isinstance(items, list) or not 1 <= len(items) <= 5:
+        raise ValueError("Adiciona entre 1 e 5 perguntas de recuperação.")
+    saved = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        question = str(item.get("pergunta") or item.get("question") or "").strip()
+        answer = str(item.get("resposta") or item.get("answer") or "").strip()
+        if not question or not answer:
+            raise ValueError("Preenche a pergunta e a respetiva resposta.")
+        if len(question) > 180 or len(answer) > 180:
+            raise ValueError("As perguntas e respostas devem ter no máximo 180 caracteres.")
+        saved.append({"pergunta": question, "hash": _aeron_recovery_answer_hash(answer)})
+    if not 1 <= len(saved) <= 5:
+        raise ValueError("Adiciona entre 1 e 5 perguntas de recuperação.")
+    return json.dumps(saved, ensure_ascii=False)
+
+
+try:
+    with app.app_context():
+        _aeron_migrate_legacy_recovery_answers()
+except Exception:
+    app.logger.exception("Falha na migração de dados de recuperação AERON.")
+
+
+def _aeron_security_user_from_session(allow_pending=True):
+    uid = session.get("user_id")
+    if uid:
+        try:
+            user = db.session.get(User, int(uid))
+        except (TypeError, ValueError):
+            user = None
+        if user and not getattr(user, "apagado", False):
+            return user
+    if allow_pending:
+        pending_uid = session.get("pending_account_setup_id")
+        if pending_uid:
+            try:
+                user = db.session.get(User, int(pending_uid))
+            except (TypeError, ValueError):
+                user = None
+            if user and not getattr(user, "apagado", False):
+                return user
+    return None
+
+
+def _aeron_email_layout(title, intro, button_label, button_url, note):
+    safe_title = str(escape(title))
+    safe_intro = str(escape(intro))
+    safe_label = str(escape(button_label))
+    safe_note = str(escape(note))
+    safe_url = str(escape(button_url))
+    return f'''<!doctype html><html lang="pt"><head><meta charset="utf-8"></head>
+    <body style="margin:0;padding:32px 12px;background:#08111f;font-family:Arial,sans-serif;color:#eaf1fb">
+      <main style="max-width:620px;margin:auto;background:#111d30;border:1px solid #30445f;border-radius:18px;overflow:hidden">
+        <header style="padding:28px;text-align:center;background:#0b1729;border-bottom:1px solid #30445f">
+          <div style="font-size:25px;font-weight:900;letter-spacing:5px;color:#e6c96e">AERON</div>
+          <div style="font-size:11px;letter-spacing:2px;color:#91a5bf;margin-top:6px">MASTERING PERFORMANCE</div>
+        </header>
+        <section style="padding:30px 28px;text-align:center">
+          <h1 style="font-size:22px;margin:0 0 16px;color:#f4d982">{safe_title}</h1>
+          <p style="font-size:15px;line-height:1.7;color:#d4deeb">{safe_intro}</p>
+          <p style="margin:28px 0"><a href="{safe_url}" style="display:inline-block;padding:14px 24px;border-radius:10px;background:#d6b65b;color:#101827;text-decoration:none;font-weight:800">{safe_label}</a></p>
+          <p style="font-size:12px;line-height:1.6;color:#9eafc5">{safe_note}</p>
+          <p style="font-size:11px;line-height:1.6;color:#73859e;word-break:break-all">Se o botão não funcionar, copia este endereço para o navegador:<br>{safe_url}</p>
+        </section>
+      </main>
+    </body></html>'''
+
+
+def _aeron_send_primary_verification(user, token):
+    link = request.url_root.rstrip("/") + "/verify-email/" + token
+    html = _aeron_email_layout(
+        "Confirma o teu email principal",
+        "A tua conta AERON foi criada. Confirma que este endereço de email te pertence para poderes iniciar sessão.",
+        "CONFIRMAR EMAIL", link,
+        "Este link é pessoal e expira em 24 horas. Se não criaste esta conta, ignora esta mensagem."
+    )
+    mobile_email_envio(user.email, "AERON · Confirmação do email", html)
+
+
+def _aeron_send_recovery_verification(user, token, destination):
+    link = request.url_root.rstrip("/") + "/verify-recovery-email/" + token
+    html = _aeron_email_layout(
+        "Confirma o email de recuperação",
+        "Foi pedido que este endereço seja usado para recuperar a tua conta AERON.",
+        "CONFIRMAR EMAIL DE RECUPERAÇÃO", link,
+        "O endereço só fica associado à conta depois desta confirmação. O link expira em 24 horas."
+    )
+    mobile_email_envio(destination, "AERON · Verificação do email de recuperação", html)
+
+
+def _aeron_send_primary_change_verification(user, token, destination):
+    link = request.url_root.rstrip("/") + "/verify-email-change/" + token
+    html = _aeron_email_layout(
+        "Confirma o novo email principal",
+        "Foi pedido que este endereço passe a ser o email principal da tua conta AERON.",
+        "CONFIRMAR NOVO EMAIL", link,
+        "O email atual mantém-se ativo até confirmares esta alteração. O link expira em 24 horas."
+    )
+    mobile_email_envio(destination, "AERON · Alteração do email principal", html)
+
+
+def _aeron_send_account_report(user):
+    created = user.created_at.strftime("%d/%m/%Y %H:%M UTC") if getattr(user, "created_at", None) else "Não disponível"
+    recovery = getattr(user, "email_recuperacao", None) or "Não configurado"
+    recovery_status = getattr(user, "recovery_email_status", None) or "Não configurado"
+    primary_status = "Confirmado" if bool(getattr(user, "email_verified", False)) else "Por confirmar"
+    account_status = "Ativa" if bool(getattr(user, "ativo", False)) else "Inativa / por ativar"
+    rows = [
+        ("ID AERON", getattr(user, "public_id", None) or str(user.id)),
+        ("Nome de utilizador", getattr(user, "username", "-")),
+        ("Nome de perfil", getattr(user, "nome", None) or "Não definido"),
+        ("Email principal", getattr(user, "email", "-")),
+        ("Estado do email principal", primary_status),
+        ("Email de recuperação", recovery),
+        ("Estado do email de recuperação", recovery_status),
+        ("Tipo de conta", getattr(user, "role", None) or "Utilizador"),
+        ("Estado da conta", account_status),
+        ("Data de criação", created),
+    ]
+    table_rows = "".join(
+        "<tr><td style='padding:10px;border-bottom:1px solid #263852;color:#9eafc5'>" + str(escape(label)) +
+        "</td><td style='padding:10px;border-bottom:1px solid #263852;color:#edf4ff;font-weight:700'>" + str(escape(value)) + "</td></tr>"
+        for label, value in rows
+    )
+    html = f'''<!doctype html><html lang="pt"><head><meta charset="utf-8"></head>
+    <body style="margin:0;padding:28px 12px;background:#08111f;font-family:Arial,sans-serif;color:#eaf1fb">
+      <main style="max-width:680px;margin:auto;background:#111d30;border:1px solid #30445f;border-radius:18px;overflow:hidden">
+        <header style="padding:26px;text-align:center;background:#0b1729;border-bottom:1px solid #30445f"><div style="font-size:24px;font-weight:900;letter-spacing:5px;color:#e6c96e">AERON</div><div style="font-size:11px;letter-spacing:2px;color:#91a5bf;margin-top:6px">RELATÓRIO DA CONTA</div></header>
+        <section style="padding:26px"><h1 style="font-size:21px;color:#f4d982">Os teus dados de conta</h1><p style="color:#cbd7e6;line-height:1.6">Este relatório contém apenas informações básicas de identificação e estado da conta que podem ajudar-te a consultar os teus dados.</p>
+        <table style="width:100%;border-collapse:collapse;font-size:13px">{table_rows}</table>
+        <p style="margin-top:22px;font-size:11px;color:#8294ad;line-height:1.6">Por segurança, este relatório não inclui palavras-passe, códigos, tokens, respostas de recuperação, mensagens privadas, endereços IP ou histórico de atividade.</p></section>
+      </main></body></html>'''
+    mobile_email_envio(user.email, "AERON · Relatório dos dados da tua conta", html)
+
+
+# =====================================================
 # IDENTIFICAR UTILIZADOR
 # =====================================================
 
@@ -18190,6 +17980,7 @@ def aeron_mobile():
                 <a class="google-login" href="/login/google?next=/mobile/home" rel="noopener noreferrer"><svg class="google-logo" viewBox="0 0 48 48" aria-label="Google" role="img" width="21" height="21"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.72 7.18l7.62 5.91c4.45-4.11 7.14-10.16 7.14-17.56z"/><path fill="#FBBC05" d="M10.53 28.59a14.4 14.4 0 0 1 0-9.18l-7.98-6.19a24 24 0 0 0 0 21.56l7.98-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.91-5.89l-7.62-5.91c-2.12 1.42-4.84 2.26-8.29 2.26-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg><span>Continuar com Google</span></a>
                 <a href="/guest" class="guest-entry">👁️ ENTRAR COMO CONVIDADO</a>
                 <p id="message" class="message"></p>
+                <button type="button" class="secondary" style="display:block;width:100%;margin-top:8px" onclick="aeronReenviarConfirmacaoPrincipal()">Reenviar confirmação do email</button>
                 <p id="recovery-link" style="text-align:center;margin-top:16px;font-size:13px">
                     <a href="/recuperacao" style="color:#d6b65b;text-decoration:none">Esqueceste-te do username ou da palavra-passe?</a>
                 </p>
@@ -18311,9 +18102,8 @@ def aeron_mobile():
                         return;
                     }
                     document.getElementById("register-form").reset();
-                    document.getElementById("username").value = username;
-                    mostrarLogin();
-                    document.getElementById("message").textContent = "Conta criada com sucesso! Já podes iniciar sessão.";
+                    window.location.href = data.next_url || "/account-security-setup";
+                    return;
                 } catch (error) {
                     message.textContent = "Erro de ligação ao servidor.";
                     await carregarCaptcha();
@@ -18322,6 +18112,16 @@ def aeron_mobile():
                     button.textContent = "REGISTAR";
                 }
             });
+
+            async function aeronReenviarConfirmacaoPrincipal() {
+                const identifier = document.getElementById("username").value.trim();
+                const messageNode = document.getElementById("message");
+                if (!identifier) { messageNode.textContent = "Introduz primeiro o teu email ou username."; return; }
+                try {
+                    const response = await fetch("/send-verification", {method:"POST", credentials:"same-origin", headers:{"Content-Type":"application/json"}, body:JSON.stringify({email:identifier})});
+                    const data = await response.json(); messageNode.textContent = data.msg || "Pedido processado.";
+                } catch (error) { messageNode.textContent = "Não foi possível contactar o servidor."; }
+            }
 
             form.addEventListener("submit", async function(event) {
 
@@ -21298,7 +21098,12 @@ def aeron_mobile_home():
                     </div>
 
                     <div class="detail-value" id="privacy-email">A carregar...</div>
-                    <button class="publish-button" type="button" style="margin-top:10px" onclick="avisarAlteracaoEmail('principal')">Alterar email principal</button>
+                    <div style="display:grid;grid-template-columns:1fr;gap:8px;margin-top:10px">
+                      <input id="aeron-new-primary-email" type="email" class="publish-input" placeholder="Novo email principal" autocomplete="email">
+                      <input id="aeron-primary-email-password" type="password" class="publish-input" placeholder="Confirma a tua palavra-passe">
+                      <button class="publish-button" type="button" onclick="aeronAlterarEmailPrincipal()">Enviar confirmação do novo email</button>
+                      <p id="aeron-primary-email-message" style="font-size:12px;color:#94a3b8;margin:0"></p>
+                    </div>
 
                     <hr style="border:0;border-top:1px solid #263247;margin:18px 0">
 
@@ -21307,7 +21112,23 @@ def aeron_mobile_home():
                     </div>
 
                     <div class="detail-value" id="privacy-recovery">A carregar...</div>
-                    <button class="publish-button" type="button" style="margin-top:10px" onclick="avisarAlteracaoEmail('recuperacao')">Alterar email de recuperação</button>
+                    <div style="display:grid;grid-template-columns:1fr;gap:8px;margin-top:10px">
+                      <input id="aeron-new-recovery-email" type="email" class="publish-input" placeholder="Novo email de recuperação" autocomplete="email">
+                      <input id="aeron-recovery-email-password" type="password" class="publish-input" placeholder="Confirma a tua palavra-passe">
+                      <button class="publish-button" type="button" onclick="aeronAlterarEmailRecuperacao()">Enviar confirmação do email de recuperação</button>
+                      <p id="aeron-recovery-email-message" style="font-size:12px;color:#94a3b8;margin:0"></p>
+                    </div>
+                    <hr style="border:0;border-top:1px solid #263247;margin:18px 0">
+                    <h3>Perguntas de recuperação</h3>
+                    <p style="color:#94a3b8;font-size:12px;line-height:1.5">As respostas nunca são mostradas novamente. Para as alterar, introduz novas perguntas e respostas e confirma a tua palavra-passe.</p>
+                    <div id="aeron-recovery-question-editor">
+                      <div class="aeron-recovery-q"><input class="aeron-recovery-question publish-input" maxlength="180" placeholder="Pergunta 1"><input class="aeron-recovery-answer publish-input" maxlength="180" placeholder="Resposta 1" autocomplete="off"></div>
+                      <div class="aeron-recovery-q"><input class="aeron-recovery-question publish-input" maxlength="180" placeholder="Pergunta 2"><input class="aeron-recovery-answer publish-input" maxlength="180" placeholder="Resposta 2" autocomplete="off"></div>
+                    </div>
+                    <button class="publish-button" type="button" onclick="aeronAdicionarPerguntaRecuperacao()">＋ Adicionar pergunta</button>
+                    <input id="aeron-recovery-questions-password" type="password" class="publish-input" placeholder="Palavra-passe para guardar as perguntas" style="margin-top:10px">
+                    <button class="publish-button" type="button" onclick="aeronGuardarPerguntasRecuperacao()">Guardar perguntas de recuperação</button>
+                    <p id="aeron-recovery-questions-message" style="font-size:12px;color:#94a3b8;margin:6px 0"></p>
 
                     <hr style="border:0;border-top:1px solid #263247;margin:18px 0">
 
@@ -21338,6 +21159,8 @@ def aeron_mobile_home():
                             onclick="alterarPassword()">
                         Alterar palavra-passe
                     </button>
+                    <button class="publish-button" type="button" style="width:100%;margin-bottom:12px" onclick="aeronEnviarRelatorioConta()">📨 Enviar relatório dos meus dados por email</button>
+                    <p id="aeron-account-report-message" style="font-size:12px;color:#94a3b8;margin:0 0 12px"></p>
 
                     <button class="publish-button"
                             style="width:100%;background:#991b1b;color:white"
@@ -23949,14 +23772,70 @@ def aeron_mobile_home():
                     utilizador.privacidade === "privada"
                     ? "Tornar conta pública"
                     : "Tornar conta privada";
+                aeronCarregarEstadoSeguranca();
 
                 window.scrollTo({top: 0, behavior: "smooth"});
             }
 
 
+            async function aeronSecurityPost(url, payload) {
+                const response = await fetch(url, {method:"POST", credentials:"same-origin", headers:{"Content-Type":"application/json"}, body:JSON.stringify(payload || {})});
+                const data = await response.json();
+                if (!response.ok || !["ok", "already_sent"].includes(data.status)) throw new Error(data.msg || "Não foi possível concluir o pedido.");
+                return data;
+            }
             function avisarAlteracaoEmail(tipo) {
-                const campo = tipo === "principal" ? "email principal" : "email de recuperação";
-                alert("Por segurança, cada utilizador deve alterar o " + campo + " diretamente na aplicação AERON. Esta alteração não pode ser feita pela versão web/mobile.");
+                const id = tipo === "principal" ? "aeron-new-primary-email" : "aeron-new-recovery-email";
+                const field = document.getElementById(id);
+                if (field) { field.focus(); field.scrollIntoView({behavior:"smooth", block:"center"}); }
+            }
+            async function aeronAlterarEmailPrincipal() {
+                const out = document.getElementById("aeron-primary-email-message");
+                try {
+                    const data = await aeronSecurityPost("/api/account/security/change-primary-email", {new_email:document.getElementById("aeron-new-primary-email").value.trim(), password:document.getElementById("aeron-primary-email-password").value});
+                    out.textContent = data.msg; document.getElementById("aeron-primary-email-password").value = "";
+                } catch (error) { out.textContent = error.message; }
+            }
+            async function aeronAlterarEmailRecuperacao() {
+                const out = document.getElementById("aeron-recovery-email-message");
+                try {
+                    const data = await aeronSecurityPost("/api/account/security/change-recovery-email", {new_email:document.getElementById("aeron-new-recovery-email").value.trim(), password:document.getElementById("aeron-recovery-email-password").value});
+                    out.textContent = data.msg; document.getElementById("aeron-recovery-email-password").value = "";
+                } catch (error) { out.textContent = error.message; }
+            }
+            function aeronAdicionarPerguntaRecuperacao() {
+                const editor = document.getElementById("aeron-recovery-question-editor");
+                if (!editor || editor.querySelectorAll(".aeron-recovery-q").length >= 5) return;
+                const n = editor.querySelectorAll(".aeron-recovery-q").length + 1;
+                const row = document.createElement("div"); row.className = "aeron-recovery-q";
+                const q = document.createElement("input"); q.className = "aeron-recovery-question publish-input"; q.maxLength = 180; q.placeholder = "Pergunta " + n;
+                const a = document.createElement("input"); a.className = "aeron-recovery-answer publish-input"; a.maxLength = 180; a.placeholder = "Resposta " + n; a.autocomplete = "off";
+                row.append(q, a); editor.appendChild(row);
+            }
+            async function aeronGuardarPerguntasRecuperacao() {
+                const out = document.getElementById("aeron-recovery-questions-message");
+                const questions = [...document.querySelectorAll("#aeron-recovery-question-editor .aeron-recovery-q")].map(row => ({pergunta:row.querySelector(".aeron-recovery-question").value.trim(), resposta:row.querySelector(".aeron-recovery-answer").value.trim()})).filter(x => x.pergunta || x.resposta);
+                try {
+                    const data = await aeronSecurityPost("/api/account/security/questions", {questions, password:document.getElementById("aeron-recovery-questions-password").value});
+                    out.textContent = data.msg; document.getElementById("aeron-recovery-questions-password").value = "";
+                } catch (error) { out.textContent = error.message; }
+            }
+            async function aeronEnviarRelatorioConta() {
+                const out = document.getElementById("aeron-account-report-message");
+                out.textContent = "A enviar relatório...";
+                try { const data = await aeronSecurityPost("/api/account/security/report", {}); out.textContent = data.msg; }
+                catch (error) { out.textContent = error.message; }
+            }
+            async function aeronCarregarEstadoSeguranca() {
+                try {
+                    const response = await fetch("/api/account/security", {credentials:"same-origin", cache:"no-store"});
+                    if (!response.ok) return;
+                    const data = await response.json();
+                    const primary = document.getElementById("privacy-email");
+                    const recovery = document.getElementById("privacy-recovery");
+                    if (primary) primary.textContent = (data.email || "Não definido") + (data.email_verified ? " · Confirmado" : " · Por confirmar");
+                    if (recovery) recovery.textContent = (data.recovery_email || data.pending_recovery_email || "Não definido") + " · " + (data.recovery_email_status || "Não configurado");
+                } catch (error) { console.warn("Não foi possível carregar o estado de segurança.", error); }
             }
 
             async function alternarPrivacidadeConta() {
@@ -26408,6 +26287,189 @@ def _rate_ticket_legacy(ticket_id):
         db.session.rollback()
         print("ERRO AO SUBMETER AVALIAÇÃO:", str(e))
         return "Ocorreu um erro ao guardar a avaliação.", 500
+
+# =====================================================
+# AERON — CONFIGURAÇÃO INICIAL E DEFINIÇÕES DE SEGURANÇA
+# =====================================================
+@app.route("/account-security-setup", methods=["GET"])
+def aeron_account_security_setup_page():
+    user = _aeron_security_user_from_session(allow_pending=True)
+    if not user:
+        return redirect("/mobile/")
+    html = r'''<!doctype html><html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Segurança da conta</title>
+    <style>body{margin:0;background:#080f1c;color:#edf4ff;font-family:Arial,sans-serif;padding:24px 12px}.wrap{max-width:720px;margin:4vh auto;background:#101d30;border:1px solid #30445f;border-radius:18px;padding:26px;box-shadow:0 18px 50px #0007}.brand{text-align:center;color:#e6c96e;font-weight:900;letter-spacing:5px;font-size:25px}.muted{color:#9eafc5;line-height:1.6;font-size:14px}h1{font-size:23px;margin:20px 0 8px}h2{font-size:16px;margin:24px 0 10px;color:#f1d987}label{display:block;font-size:13px;color:#cbd7e6;margin:13px 0 7px}input{box-sizing:border-box;width:100%;padding:13px;border:1px solid #385273;border-radius:9px;background:#081426;color:#fff;outline:none}input:focus{border-color:#d6b65b}.q{padding:14px;border:1px solid #2b405e;border-radius:12px;margin:12px 0;background:#0c192b}.btn{width:100%;border:0;border-radius:10px;padding:14px;margin-top:16px;background:#d6b65b;color:#111827;font-weight:900;cursor:pointer}.secondary{background:#1b3555;color:#eaf2ff}.msg{min-height:24px;color:#9bd5a7;line-height:1.5}.status{padding:12px;border:1px solid #30445f;border-radius:10px;background:#0a1729;margin-top:14px}.small{font-size:12px;color:#8294ad;line-height:1.6}@media(max-width:520px){.wrap{padding:20px 16px;margin:0 auto}}</style></head><body><main class="wrap"><div class="brand">AERON</div><h1>Protege a tua conta</h1><p class="muted">A tua conta foi criada. Antes de começares, configura um email de recuperação e as perguntas de segurança. As respostas ficam guardadas em formato protegido e nunca são enviadas por email.</p>
+    <div class="status" id="primary-status">O email principal precisa de confirmação. Enviámos um link para a tua caixa de entrada.</div>
+    <h2>Email de recuperação</h2><label for="recovery-email">Email alternativo</label><input id="recovery-email" type="email" autocomplete="email" placeholder="exemplo@email.com" required>
+    <h2>Perguntas de recuperação</h2><p class="small">Escolhe perguntas cujas respostas só tu conheças. Podes adicionar até 5.</p>
+    <div id="questions"><div class="q"><label>Pergunta 1</label><input class="question" maxlength="180" placeholder="Ex.: Qual era a alcunha da tua infância?"><label>Resposta 1</label><input class="answer" maxlength="180" autocomplete="off" placeholder="A tua resposta"></div><div class="q"><label>Pergunta 2</label><input class="question" maxlength="180" placeholder="Ex.: Qual foi o teu primeiro carro?"><label>Resposta 2</label><input class="answer" maxlength="180" autocomplete="off" placeholder="A tua resposta"></div></div>
+    <button class="btn" type="button" onclick="addQuestion()" id="add-question">＋ Adicionar pergunta</button><button class="btn" type="button" onclick="saveSetup()" id="save-button">GUARDAR E ENVIAR VERIFICAÇÃO</button>
+    <button class="btn secondary" type="button" onclick="resendPrimary()">Reenviar confirmação do email principal</button><p class="msg" id="message" role="status"></p><p class="small">Só poderás iniciar sessão depois de confirmares o email principal. O email de recuperação só fica ativo depois de também o confirmares.</p><a href="/mobile/" style="color:#e6c96e">Voltar ao início de sessão</a></main>
+    <script>
+    let questionCount=2;
+    function addQuestion(){if(questionCount>=5)return;questionCount++;const wrap=document.createElement('div');wrap.className='q';wrap.innerHTML='<label>Pergunta '+questionCount+'</label><input class="question" maxlength="180" placeholder="Escreve a tua pergunta"><label>Resposta '+questionCount+'</label><input class="answer" maxlength="180" autocomplete="off" placeholder="A tua resposta">';document.getElementById('questions').appendChild(wrap);if(questionCount>=5)document.getElementById('add-question').disabled=true;}
+    async function post(url,data){const r=await fetch(url,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const d=await r.json();if(!r.ok||d.status!=='ok')throw new Error(d.msg||'Não foi possível concluir o pedido.');return d;}
+    async function saveSetup(){const message=document.getElementById('message');const button=document.getElementById('save-button');const questions=[...document.querySelectorAll('.q')].map(q=>({pergunta:q.querySelector('.question').value.trim(),resposta:q.querySelector('.answer').value.trim()})).filter(q=>q.pergunta||q.resposta);if(!document.getElementById('recovery-email').value.trim()){message.textContent='Introduz o email de recuperação.';return;}if(questions.length<1||questions.some(q=>!q.pergunta||!q.resposta)){message.textContent='Preenche todas as perguntas e respostas que começaste.';return;}button.disabled=true;button.textContent='A GUARDAR...';try{const d=await post('/api/account/security/setup',{recovery_email:document.getElementById('recovery-email').value.trim(),questions});message.textContent=d.msg||'Dados guardados.';if(d.recovery_email_sent)message.textContent+=' Confirma também o email de recuperação.';}catch(e){message.textContent=e.message;}finally{button.disabled=false;button.textContent='GUARDAR E ENVIAR VERIFICAÇÃO';}}
+    async function resendPrimary(){const message=document.getElementById('message');try{const d=await post('/send-verification',{email:{{ user.email|tojson }}});message.textContent=d.msg||'Pedido processado.';}catch(e){message.textContent=e.message;}}
+    </script></body></html>'''
+    return render_template_string(html, user=user)
+
+
+@app.route("/api/account/security", methods=["GET"])
+def aeron_account_security_data():
+    user = _aeron_security_user_from_session(allow_pending=False)
+    if not user or not session.get("user_id"):
+        return jsonify(status="error", msg="Inicia sessão para consultar as definições."), 401
+    try:
+        stored = json.loads(user.perguntas_recuperacao or "[]")
+    except Exception:
+        stored = []
+    return jsonify(status="ok", username=user.username, email=user.email,
+        email_verified=bool(getattr(user, "email_verified", False)),
+        recovery_email=user.email_recuperacao,
+        recovery_email_status=user.recovery_email_status or "not_configured",
+        pending_recovery_email=user.pending_recovery_email,
+        questions=[{"pergunta": str(item.get("pergunta") or "")} for item in stored if isinstance(item, dict)],
+        public_id=getattr(user, "public_id", None),
+        created_at=user.created_at.strftime("%d/%m/%Y %H:%M UTC") if user.created_at else None)
+
+
+@app.route("/api/account/security/setup", methods=["POST"])
+def aeron_account_security_setup_save():
+    user = _aeron_security_user_from_session(allow_pending=True)
+    if not user:
+        return jsonify(status="error", msg="A configuração inicial expirou. Volta a criar sessão."), 401
+    data = request.get_json(silent=True) or {}
+    recovery_email = str(data.get("recovery_email") or "").strip().lower()
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", recovery_email):
+        return jsonify(status="error", msg="Introduz um email de recuperação válido."), 400
+    if recovery_email == (user.email or "").lower():
+        return jsonify(status="error", msg="O email de recuperação deve ser diferente do email principal."), 400
+    if User.query.filter(db.func.lower(User.email_recuperacao) == recovery_email, User.id != user.id).first() or User.query.filter(db.func.lower(User.pending_recovery_email) == recovery_email, User.id != user.id).first():
+        return jsonify(status="error", msg="Este email já está associado a outra conta."), 409
+    try:
+        questions_json = _aeron_recovery_questions_for_storage(data.get("questions", []))
+    except ValueError as exc:
+        return jsonify(status="error", msg=str(exc)), 400
+    user.perguntas_recuperacao = questions_json
+    already_verified = recovery_email == (user.email_recuperacao or "").lower() and user.recovery_email_status == "verified"
+    token = None
+    if not already_verified:
+        token = _aeron_new_expiring_token()
+        user.pending_recovery_email = recovery_email
+        user.pending_recovery_token = token
+        user.recovery_email_status = "pending"
+    try:
+        db.session.commit()
+        if token:
+            _aeron_send_recovery_verification(user, token, recovery_email)
+        return jsonify(status="ok", recovery_email_sent=bool(token), msg=("Perguntas guardadas. Enviámos um link para confirmar o email de recuperação." if token else "Perguntas guardadas. O email de recuperação já estava confirmado."))
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Erro na configuração inicial de segurança da conta.")
+        return jsonify(status="error", msg="Os dados foram validados, mas não foi possível concluir o envio. Tenta novamente."), 503
+
+
+@app.route("/api/account/security/questions", methods=["POST"])
+def aeron_account_security_save_questions():
+    user = _aeron_security_user_from_session(allow_pending=False)
+    if not user or not session.get("user_id"):
+        return jsonify(status="error", msg="Inicia sessão novamente."), 401
+    data = request.get_json(silent=True) or {}
+    password = str(data.get("password") or "")
+    if not password or not verificar_hash_password(password, user.password):
+        return jsonify(status="error", msg="Palavra-passe incorreta."), 401
+    try:
+        user.perguntas_recuperacao = _aeron_recovery_questions_for_storage(data.get("questions", []))
+        db.session.commit()
+        return jsonify(status="ok", msg="Perguntas de recuperação atualizadas com segurança.")
+    except ValueError as exc:
+        return jsonify(status="error", msg=str(exc)), 400
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Erro ao atualizar perguntas de recuperação.")
+        return jsonify(status="error", msg="Não foi possível atualizar as perguntas."), 500
+
+
+@app.route("/api/account/security/change-primary-email", methods=["POST"])
+def aeron_account_security_change_primary_email():
+    user = _aeron_security_user_from_session(allow_pending=False)
+    if not user or not session.get("user_id"):
+        return jsonify(status="error", msg="Inicia sessão novamente."), 401
+    data = request.get_json(silent=True) or {}
+    new_email = str(data.get("new_email") or "").strip().lower()
+    password = str(data.get("password") or "")
+    if not password or not verificar_hash_password(password, user.password):
+        return jsonify(status="error", msg="Confirma a tua palavra-passe para continuar."), 401
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", new_email):
+        return jsonify(status="error", msg="Introduz um email válido."), 400
+    if new_email == (user.email or "").lower():
+        return jsonify(status="error", msg="Esse já é o teu email principal."), 400
+    if User.query.filter(db.func.lower(User.email) == new_email, User.id != user.id).first():
+        return jsonify(status="error", msg="Esse email já está associado a outra conta."), 409
+    token = _aeron_new_expiring_token()
+    old_email = user.email
+    user.pending_email = new_email
+    user.pending_email_token = token
+    user.pending_email_status = "pending"
+    try:
+        db.session.commit()
+        _aeron_send_primary_change_verification(user, token, new_email)
+        try:
+            mobile_email_envio(old_email, "AERON · Pedido de alteração do email", _aeron_email_layout("Pedido de alteração do email", "Foi pedido que o email principal da tua conta AERON seja alterado. Se não foste tu, altera a tua palavra-passe.", "", "", "O email atual permanece associado até a alteração ser confirmada."))
+        except Exception:
+            app.logger.exception("Falha ao enviar aviso para o email anterior.")
+        return jsonify(status="ok", msg="Enviámos a confirmação para o novo email. O atual continua ativo até confirmares.")
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Erro ao enviar confirmação do novo email principal.")
+        return jsonify(status="error", msg="Não foi possível enviar a confirmação."), 503
+
+
+@app.route("/api/account/security/change-recovery-email", methods=["POST"])
+def aeron_account_security_change_recovery_email():
+    user = _aeron_security_user_from_session(allow_pending=False)
+    if not user or not session.get("user_id"):
+        return jsonify(status="error", msg="Inicia sessão novamente."), 401
+    data = request.get_json(silent=True) or {}
+    new_email = str(data.get("new_email") or "").strip().lower()
+    password = str(data.get("password") or "")
+    if not password or not verificar_hash_password(password, user.password):
+        return jsonify(status="error", msg="Confirma a tua palavra-passe para continuar."), 401
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", new_email) or new_email == (user.email or "").lower():
+        return jsonify(status="error", msg="Introduz um email de recuperação válido e diferente do email principal."), 400
+    if User.query.filter(db.func.lower(User.email_recuperacao) == new_email, User.id != user.id).first() or User.query.filter(db.func.lower(User.pending_recovery_email) == new_email, User.id != user.id).first():
+        return jsonify(status="error", msg="Esse email já está associado a outra conta."), 409
+    token = _aeron_new_expiring_token()
+    user.pending_recovery_email = new_email
+    user.pending_recovery_token = token
+    user.recovery_email_status = "pending"
+    try:
+        db.session.commit()
+        _aeron_send_recovery_verification(user, token, new_email)
+        return jsonify(status="ok", msg="Enviámos a confirmação para o novo email de recuperação. Só ficará ativo depois de confirmares.")
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Erro ao enviar confirmação do novo email de recuperação.")
+        return jsonify(status="error", msg="Não foi possível enviar a confirmação."), 503
+
+
+@app.route("/api/account/security/report", methods=["POST"])
+def aeron_account_security_send_report():
+    user = _aeron_security_user_from_session(allow_pending=False)
+    if not user or not session.get("user_id"):
+        return jsonify(status="error", msg="Inicia sessão para enviar o relatório."), 401
+    last = float(session.get("aeron_account_report_sent_at", 0) or 0)
+    if time.time() - last < 60:
+        return jsonify(status="already_sent", msg="O relatório já foi enviado recentemente. Verifica a tua caixa de entrada."), 200
+    try:
+        _aeron_send_account_report(user)
+        session["aeron_account_report_sent_at"] = time.time()
+        return jsonify(status="ok", msg="Relatório enviado com sucesso para o teu email principal.")
+    except Exception:
+        app.logger.exception("Erro ao enviar relatório de dados da conta.")
+        return jsonify(status="error", msg="Não foi possível enviar o relatório. Tenta novamente mais tarde."), 503
+
+
 
 # =====================================================================
 # AERON SECURITY PATCH — server-side authorization and official routing
