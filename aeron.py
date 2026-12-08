@@ -7771,7 +7771,7 @@ def aeron_setup_full_reset():
                 app.logger.exception("A base de dados foi reiniciada, mas alguns ficheiros enviados não puderam ser removidos.")
 
         session.clear()
-        return render_template_string(r"""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Novo começo</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#080d18;color:#eef4ff;font:15px Arial;padding:22px}.card{width:min(650px,100%);padding:36px;text-align:center;background:#101d30;border:1px solid #d6ad42;border-radius:22px;box-shadow:0 20px 60px #0008}.logo{width:120px;height:120px;object-fit:contain}.gold{color:#e7c96d}.muted{color:#b4c2d5;line-height:1.8}a{display:inline-block;margin-top:18px;padding:12px 18px;border-radius:10px;background:#d7b85f;color:#101827;text-decoration:none;font-weight:900}</style><main class="card"><img class="logo" src="/static/LOGO/AERON.png" alt="AERON"><h1 class="gold">Um novo começo para a AERON</h1><p class="muted">Foi bom viver esta história, mas será ainda melhor recomeçar.</p><p class="muted">A reposição foi concluída e os dados da base de dados foram apagados. Remove agora a variável <strong>AERON_FULL_RESET_KEY</strong> do Render antes de reabrir o registo.</p><a href="/desktop">Voltar ao início</a></main></html>""", 200)
+        return render_template_string(r"""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Novo começo</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#080d18;color:#eef4ff;font:15px Arial;padding:22px}.card{width:min(650px,100%);padding:36px;text-align:center;background:#101d30;border:1px solid #d6ad42;border-radius:22px;box-shadow:0 20px 60px #0008}.logo{width:120px;height:120px;object-fit:contain}.gold{color:#e7c96d}.muted{color:#b4c2d5;line-height:1.8}a{display:inline-block;margin-top:18px;padding:12px 18px;border-radius:10px;background:#d7b85f;color:#101827;text-decoration:none;font-weight:900}</style><main class="card"><img class="logo" src="/static/LOGO/AERON.png" alt="AERON"><h1 class="gold">Um novo começo para a AERON</h1><p class="muted">Foi bom viver esta história, mas será ainda melhor recomeçar.</p><p class="muted">A reposição foi concluída e os dados da base de dados foram apagados. Remove agora a variável <strong>AERON_FULL_RESET_KEY</strong> do Render antes de reabrir o registo.</p><a href="/desktop">Voltar ao início</a></main></html>"""), 200
     except Exception:
         db.session.rollback()
         app.logger.exception("Falha na reinicialização total da base de dados AERON.")
@@ -8465,7 +8465,7 @@ def send_verification():
     except Exception:
         db.session.rollback()
         app.logger.exception("Falha ao enviar email de confirmação principal.")
-        return jsonify(status="error", msg="Não foi possível enviar o email agora. Confirma a configuração SMTP e tenta novamente."), 503
+        return jsonify(status="error", msg="Não foi possível enviar o email agora. Confirma a configuração do serviço de email e tenta novamente."), 503
 
 
 @app.route("/verify-email/<token>")
@@ -17255,40 +17255,91 @@ def mobile_privacidade(user):
 
 
 def mobile_email_envio(destino, assunto, corpo_html):
+    """Envia email por API HTTPS (recomendado no Render) ou SMTP local.
 
-    # IMPORTANTE:
-    # Os nomes têm de corresponder às variáveis do Render.
+    O Render pode bloquear ligações SMTP de saída. A API Resend usa HTTPS/443,
+    evitando depender das portas SMTP 465/587.
+    Variáveis recomendadas: RESEND_API_KEY e EMAIL_FROM.
+    """
+    destino = str(destino or "").strip()
+    if not destino:
+        raise ValueError("O destinatário do email está vazio.")
 
+    resend_api_key = (os.environ.get("RESEND_API_KEY") or "").strip()
+    email_from = (os.environ.get("EMAIL_FROM") or "").strip()
+
+    if resend_api_key:
+        if not email_from:
+            raise RuntimeError(
+                "Falta configurar EMAIL_FROM com um remetente verificado no Resend."
+            )
+
+        payload = {
+            "from": email_from,
+            "to": [destino],
+            "subject": str(assunto or "AERON"),
+            "html": str(corpo_html or "")
+        }
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        req = urllib.request.Request(
+            "https://api.resend.com/emails",
+            data=body,
+            headers={
+                "Authorization": "Bearer " + resend_api_key,
+                "Content-Type": "application/json",
+                "Accept": "application/json"
+            },
+            method="POST"
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=25) as response:
+                response_body = response.read().decode("utf-8", errors="replace")
+                if response.status < 200 or response.status >= 300:
+                    raise RuntimeError(
+                        "O serviço de email recusou o pedido (HTTP " + str(response.status) + ")."
+                    )
+                try:
+                    result = json.loads(response_body or "{}")
+                except json.JSONDecodeError:
+                    result = {}
+                app.logger.info(
+                    "Email transacional aceite pelo Resend. Destinatário=%s ID=%s",
+                    destino,
+                    result.get("id", "não disponibilizado")
+                )
+                return result
+        except urllib.error.HTTPError as exc:
+            error_body = exc.read().decode("utf-8", errors="replace")
+            app.logger.error(
+                "Resend devolveu HTTP %s ao enviar email. Resposta: %s",
+                exc.code,
+                error_body[:1000]
+            )
+            raise RuntimeError(
+                "O serviço de email recusou o envio (HTTP " + str(exc.code) + ")."
+            ) from exc
+        except urllib.error.URLError as exc:
+            app.logger.error("Falha de ligação HTTPS ao serviço de email: %s", exc.reason)
+            raise RuntimeError(
+                "Não foi possível contactar o serviço de email por HTTPS."
+            ) from exc
+
+    # Fallback para desenvolvimento/local. No Render, configura antes Resend.
     email_user = os.environ.get("EMAIL_USER")
     email_pass = os.environ.get("EMAIL_PASS")
-
     if not email_user or not email_pass:
         raise RuntimeError(
-            "EMAIL_USER ou EMAIL_PASS não estão configurados no Render."
+            "Configura RESEND_API_KEY e EMAIL_FROM (recomendado) ou EMAIL_USER e EMAIL_PASS."
         )
 
     msg = EmailMessage()
-
     msg["From"] = f"AERON <{email_user}>"
     msg["To"] = destino
-    msg["Subject"] = assunto
+    msg["Subject"] = str(assunto or "AERON")
+    msg.set_content("Este email contém conteúdo HTML. Abre-o num cliente de email compatível.")
+    msg.add_alternative(str(corpo_html or ""), subtype="html")
 
-    msg.set_content(
-        "Este email contém conteúdo HTML. "
-        "Abre-o num cliente de email compatível."
-    )
-
-    msg.add_alternative(
-        corpo_html,
-        subtype="html"
-    )
-
-    with smtplib.SMTP_SSL(
-        "smtp.gmail.com",
-        465,
-        timeout=30
-    ) as smtp:
-
+    with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=20) as smtp:
         smtp.login(email_user, email_pass)
         smtp.send_message(msg)
 
