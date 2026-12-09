@@ -2672,6 +2672,7 @@ nav{display:flex;align-items:center;gap:4px;flex:1;min-width:0;flex-wrap:wrap}.s
 main{min-width:0}.hero{min-height:690px;padding:70px clamp(25px,7vw,100px);display:flex;flex-direction:column;justify-content:center;position:relative;overflow:hidden;background:linear-gradient(90deg,#030711ed,#03071170),url('{{ hero_image }}') center/cover no-repeat}
 .eyebrow{color:#e1c263;letter-spacing:4px;text-transform:uppercase;font-size:11px;font-weight:900}.hero h1{font-size:clamp(46px,8vw,100px);letter-spacing:clamp(5px,1.3vw,16px);margin:18px 0 8px}.hero h2{font-size:clamp(15px,2vw,22px);letter-spacing:5px;color:#b9d7f5;margin:0}.hero p{max-width:670px;line-height:1.9;color:#c5d0df;font-size:16px}
 .btn{display:inline-flex;align-items:center;justify-content:center;margin:12px 10px 0 0;padding:13px 18px;border-radius:10px;background:#d7b85f;color:#101827;text-decoration:none;font-weight:900;font-size:13px}.btn.alt{background:#1b2b43;color:#eef4fb;border:1px solid #435b7b}
+.download-actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:12px}.download-actions .btn{margin:0;min-height:48px}.download-actions .btn:hover{filter:brightness(1.12);transform:translateY(-1px)}
 section.content{padding:75px clamp(25px,7vw,100px);border-bottom:1px solid #1e2d43}.content h2{font-size:clamp(28px,4vw,48px);margin:10px 0 22px;color:#f2d77e}.content h3{color:#e5c76b;letter-spacing:2px;font-size:12px}.content p,.content li{line-height:1.9;color:#c4cfdd}.content p{max-width:950px}.split{display:grid;grid-template-columns:1fr 1fr;gap:35px;align-items:center}.split img{width:100%;max-height:440px;object-fit:contain;border-radius:16px;background:#0b1423}.gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:18px}.gallery-card{margin:0;background:#101b2c;border:1px solid #263b58;border-radius:14px;overflow:hidden}.gallery-card img{width:100%;height:220px;object-fit:contain;background:#070d18}.gallery-card figcaption{padding:12px;color:#d9c477;font-size:12px}
 .feedback{background:linear-gradient(145deg,#13243b,#080f1c);border:1px solid #334b6b;border-radius:18px;padding:25px;max-width:760px}.feedback input,.feedback textarea{width:100%;padding:13px;margin:7px 0 14px;border:1px solid #435b7b;border-radius:9px;background:#07101e;color:white;font:inherit}.feedback button{border:0;cursor:pointer}
 footer{padding:45px 25px;text-align:center;color:#9aa9bd;line-height:1.9}footer img{width:90px;height:90px;object-fit:contain}
@@ -2682,7 +2683,10 @@ footer{padding:45px 25px;text-align:center;color:#9aa9bd;line-height:1.9}footer 
 <div class="top-actions"><a class="login" href="/desktop">Iniciar sessão →</a><a class="register-top" href="/desktop?registar=1">Registar</a></div></aside>
 <main><header class="hero" id="inicio"><span class="eyebrow">1 ano de fabricação do projeto</span><h1>AERON</h1><h2>MASTERING PERFORMANCE</h2>
 <p>Uma visão automóvel criada por Rúben Cordeiro. Um protótipo conceptual que combina exclusividade, design e desempenho, com a ambição de um dia poder ganhar forma no mundo real.</p>
-<div><a class="btn" href="#historia">Descobrir a marca</a></div></header>
+<div class="download-actions">
+<a class="btn" href="https://github.com/PAPpython/aeron/releases/download/v0.1/AERON.exe">↓ AERON PARA WINDOWS</a>
+<a class="btn alt" href="https://github.com/PAPpython/aeron/raw/refs/heads/main/APLICA%C3%87%C3%83O.exe/AERON.apk">↓ AERON PARA SMARTPHONE</a>
+</div></header>
 <section class="content" id="historia"><h3>A ORIGEM DA MARCA</h3><h2>O sonho transformou-se em realidade.</h2>
 <p>A AERON é uma marca conceptual criada por Rúben Cordeiro em 01/07/2024. O projeto nasceu da ideia de desenvolver um hypercar original, reunindo referências de engenharia, estética e arquitetura automóvel num protótipo próprio. A visão é que, no futuro, o conceito possa inspirar uma construção real e uma marca com identidade própria.</p>
 <p><strong>MASTERING</strong> representa a procura de domínio, precisão e exclusividade. <strong>PERFORMANCE</strong> representa a ambição de competir através da velocidade, eficiência e engenharia.</p></section>
@@ -20151,8 +20155,12 @@ def aeron_downloads_alias():
 
 @app.route("/desktop/download")
 def aeron_desktop_download():
-    url = (os.environ.get("AERON_WINDOWS_DOWNLOAD_URL") or "").strip()
-    android_url = (os.environ.get("AERON_ANDROID_DOWNLOAD_URL") or "").strip()
+    # URLs oficiais por defeito; as variáveis de ambiente podem substituí-las
+    # quando for publicada uma nova versão, sem ser necessário alterar o código.
+    url = (os.environ.get("AERON_WINDOWS_DOWNLOAD_URL") or
+           "https://github.com/PAPpython/aeron/releases/download/v0.1/AERON.exe").strip()
+    android_url = (os.environ.get("AERON_ANDROID_DOWNLOAD_URL") or
+                   "https://github.com/PAPpython/aeron/raw/refs/heads/main/APLICA%C3%87%C3%83O.exe/AERON.apk").strip()
 
     if url.startswith(("https://", "http://")):
         windows_action = f'<a class="btn" href="{escape(url)}" rel="noopener">↓ Transferir AERON para Windows</a>'
@@ -20170,8 +20178,8 @@ def aeron_desktop_download():
 
     action = windows_action + android_action
     status = windows_status + android_status
-    conteudo = f"""<h2>A experiência AERON no Windows</h2><p>Também podes experimentar a nova interface web AERON TKINTER em <a href="/tkinter" style="color:#e7c96d">/tkinter</a>, com navegação lateral e as mesmas funcionalidades da experiência Desktop.</p><p>A versão para computador foi pensada para proporcionar acesso confortável à plataforma num ecrã maior, mantendo a identidade visual e as principais áreas da experiência AERON.</p><p>O objetivo é reunir num único ambiente a comunidade, os perfis, as publicações, as conversas e as ferramentas de participação.</p>{status}<h2>Antes de instalar</h2><p>Transfere apenas instaladores disponibilizados nesta página. Confirma a origem do ficheiro antes de o executares, evita fontes desconhecidas e mantém o sistema operativo atualizado.</p><h2>Compatibilidade</h2><p>Esta versão destina-se a computadores com Windows. A compatibilidade pode variar consoante a versão do sistema operativo e os componentes instalados.</p><h2>Atualizações</h2><p>Serão disponibilizadas novas versões sempre que existam melhorias, correções ou funcionalidades relevantes. Recomenda-se utilizar a versão mais recente publicada.</p><h2>Projeto académico</h2><p>AERON é um projeto desenvolvido por Rúben Cordeiro no âmbito da Prova de Aptidão Profissional, com foco na experiência digital, comunidade e cultura automóvel.</p><div class="actions">{action}</div>"""
-    return aeron_info_page("Download AERON", "Aplicação para computador · Windows.", conteudo, "/desktop/download")
+    conteudo = f"""<h2>Escolhe a tua versão AERON</h2><p>Transfere a aplicação para o dispositivo que utilizas. A versão Windows é disponibilizada como instalador executável e a versão para smartphone como ficheiro APK para Android.</p>{status}<h2>A experiência AERON no Windows</h2><p>A versão para computador foi pensada para proporcionar acesso confortável à plataforma num ecrã maior, mantendo a identidade visual e as principais áreas da experiência AERON. Também podes experimentar a interface web AERON TKINTER em <a href="/tkinter" style="color:#e7c96d">/tkinter</a>.</p><p>O objetivo é reunir num único ambiente a comunidade, os perfis, as publicações, as conversas e as ferramentas de participação.</p><h2>Antes de instalar</h2><p>Transfere apenas instaladores disponibilizados nesta página. Confirma a origem do ficheiro antes de o executares, evita fontes desconhecidas e mantém o sistema operativo atualizado.</p><h2>Compatibilidade</h2><p>Esta versão destina-se a computadores com Windows. A compatibilidade pode variar consoante a versão do sistema operativo e os componentes instalados.</p><h2>Atualizações</h2><p>Serão disponibilizadas novas versões sempre que existam melhorias, correções ou funcionalidades relevantes. Recomenda-se utilizar a versão mais recente publicada.</p><h2>Projeto académico</h2><p>AERON é um projeto desenvolvido por Rúben Cordeiro no âmbito da Prova de Aptidão Profissional, com foco na experiência digital, comunidade e cultura automóvel.</p><div class="actions">{action}</div>"""
+    return aeron_info_page("Download AERON", "Aplicações oficiais para Windows e smartphones Android.", conteudo, "/desktop/download")
 
 
 @app.route("/desktop/info")
