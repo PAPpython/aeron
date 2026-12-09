@@ -29961,11 +29961,94 @@ def _aeron_reconcile_public_ids_once():
         app.logger.exception("Não foi possível reconciliar os IDs públicos AERON sem renumerar contas.")
     return None
 
+def _aeron_special_group_eligible(user):
+    """Indica se a conta pode participar no grupo permanente especial."""
+    if not user:
+        return False
+    try:
+        if getattr(user, "apagado", False) or getattr(user, "banido", False):
+            return False
+        if not getattr(user, "ativo", True) or getattr(user, "desativado_em", None) is not None:
+            return False
+        return _aeron_public_category(user) in ("admin", "verified", "sponsor")
+    except Exception:
+        app.logger.exception("Erro ao verificar elegibilidade para o grupo especial AERON.")
+        return False
+
+
+def _aeron_special_group():
+    """Obtém o grupo especial permanente, criando-o se ainda não existir."""
+    group = AeronCommunityGroup.query.filter_by(name=AERON_SPECIAL_MESSAGE_GROUP_NAME).first()
+    if group:
+        return group
+
+    owner = User.query.filter_by(id=1).first()
+    if not owner:
+        owner = User.query.order_by(User.id.asc()).first()
+    if not owner:
+        return None
+
+    group = AeronCommunityGroup(
+        name=AERON_SPECIAL_MESSAGE_GROUP_NAME,
+        description="Grupo permanente para utilizadores verificados, administradores e patrocinadores AERON.",
+        visibility="private",
+        owner_id=owner.id,
+    )
+    db.session.add(group)
+    db.session.flush()
+    return group
+
+
+def _aeron_sync_special_message_group():
+    """Cria/sincroniza os membros elegíveis sem alterar outras comunidades."""
+    group = _aeron_special_group()
+    if not group:
+        return None
+
+    eligible_users = [u for u in User.query.order_by(User.id.asc()).all() if _aeron_special_group_eligible(u)]
+    eligible_ids = {u.id for u in eligible_users}
+    current_members = AeronCommunityGroupMember.query.filter_by(group_id=group.id).all()
+    current_by_user = {m.user_id: m for m in current_members}
+    changed = False
+
+    for user in eligible_users:
+        member = current_by_user.get(user.id)
+        if member:
+            if member.status != "member":
+                member.status = "member"
+                changed = True
+            if user.id == group.owner_id and member.role != "owner":
+                member.role = "owner"
+                changed = True
+        else:
+            db.session.add(AeronCommunityGroupMember(
+                group_id=group.id,
+                user_id=user.id,
+                role="owner" if user.id == group.owner_id else "member",
+                status="member",
+            ))
+            changed = True
+
+    # Retirar apenas a participação no grupo especial de quem deixou de ser elegível.
+    for member in current_members:
+        if member.user_id not in eligible_ids and member.status == "member":
+            member.status = "removed"
+            changed = True
+
+    if changed or db.session.new:
+        db.session.commit()
+    return group
+
+
 @app.before_request
 def _aeron_keep_special_message_group_synced():
-    # A sincronização é aditiva e não interfere nas restantes comunidades.
+    # Uma falha de sincronização deste grupo nunca deve bloquear o site inteiro.
     if "AeronCommunityGroup" in globals() and "AeronCommunityGroupMember" in globals():
-        _aeron_sync_special_message_group()
+        try:
+            _aeron_sync_special_message_group()
+        except Exception:
+            db.session.rollback()
+            app.logger.exception("Não foi possível sincronizar o grupo especial AERON; o pedido continuará normalmente.")
 
 
 @app.route("/api/aeron/special-group", methods=["GET"])
