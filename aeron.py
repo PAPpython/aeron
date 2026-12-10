@@ -21346,6 +21346,8 @@ def aeron_mobile_home():
                 #message-chat.aeron-chat { display:none; width:100%; margin:20px 0 0 !important; padding:20px !important; border:1px solid #334a68 !important; border-radius:20px !important; background:linear-gradient(155deg,#111e31 0%,#0b1422 100%) !important; box-shadow:0 16px 42px #0005; }
                 #message-chat > div:first-child { min-height:66px; padding:0 0 16px; border-bottom:1px solid #2a3c55; gap:14px !important; }
                 #message-chat #chat-profile-link { flex:1; min-width:180px; }
+                #message-chat #aeron-private-call-buttons { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+                #message-chat #aeron-private-call-buttons button { min-width:42px; min-height:40px; cursor:pointer; touch-action:manipulation; }
                 #message-chat #chat-avatar { width:50px !important; height:50px !important; border:2px solid #d6b65b; }
                 #message-chat #chat-title { display:block; font-size:16px; line-height:1.35; }
                 #message-chat #chat-username { margin-top:3px; font-size:12px; }
@@ -23438,7 +23440,7 @@ def aeron_mobile_home():
                     if (chatForm) chatForm.style.display = "";
                     if (chatHeader && !callBar) {
                         callBar=document.createElement("div");callBar.id="aeron-private-call-buttons";callBar.style.cssText="display:flex;gap:6px;align-items:center;flex-wrap:wrap";
-                        [["📞","voice","Chamada de voz"],["📹","video","Videochamada"]].forEach(([label,mode,title])=>{const btn=document.createElement("button");btn.type="button";btn.className="publish-button";btn.title=title;btn.setAttribute("aria-label",title);btn.style.cssText="background:#263b57;color:#f5d77e;padding:9px 11px;min-width:40px";btn.textContent=label;btn.onclick=async()=>{const callWindow=window.open('about:blank','_blank');try{const r=await fetch("/api/aeron/private-calls",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({to_user_id:conversaAtual.id,mode})});const d=await r.json();if(!r.ok)throw Error(d.error||"Não foi possível iniciar a chamada.");if(callWindow){callWindow.opener=null;callWindow.location.href=d.url;}else{window.location.href=d.url;}}catch(e){if(callWindow)callWindow.close();alert(e.message)}};callBar.appendChild(btn)});
+                        [["📞","voice","Chamada de voz"],["📹","video","Videochamada"]].forEach(([label,mode,title])=>{const btn=document.createElement("button");btn.type="button";btn.className="publish-button";btn.title=title;btn.setAttribute("aria-label",title);btn.style.cssText="background:#263b57;color:#f5d77e;padding:9px 11px;min-width:40px;cursor:pointer";btn.textContent=label;btn.onclick=()=>{const destinatario=conversaAtual&&Number(conversaAtual.id);if(!destinatario){alert("Abre primeiro uma conversa válida.");return;}iniciarChamadaPrivada(destinatario,mode);};callBar.appendChild(btn)});
                         chatHeader.insertBefore(callBar,chatHeader.firstChild);
                     }
                 }
