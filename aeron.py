@@ -27448,7 +27448,7 @@ def aeron_auto_hub():
 const currentUserId={{ current_user_id }};
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 async function api(url,opts={}){const r=await fetch(url,{credentials:'same-origin',headers:{'Content-Type':'application/json',...(opts.headers||{})},...opts});let d={};try{d=await r.json()}catch(e){}if(!r.ok)throw new Error(d.error||d.msg||'Não foi possível concluir o pedido.');return d}
-async function uploadAutoImage(file){if(!file)return '';const fd=new FormData();fd.append('image',file);const r=await fetch('/api/auto/upload-image',{method:'POST',credentials:'same-origin',body:fd});const d=await r.json();if(!r.ok)throw new Error(d.error||'Falha ao carregar imagem.');return d.image_url}
+async function uploadAutoImage(file){if(!file)return '';const fd=new FormData();fd.append('image',file);const r=await fetch('/api/auto/upload-image',{method:'POST',credentials:'same-origin',body:fd});let d={};try{d=await r.json()}catch(_){}if(!r.ok)throw new Error(d.error||'Falha ao carregar imagem.');if(d.storage!=='cloudinary'||!String(d.image_url||'').startsWith('https://res.cloudinary.com/'))throw new Error('A imagem não foi confirmada no Cloudinary. Nada foi guardado.');return d.image_url}
 async function formDataWithUploadedImage(form,fileField,urlField){const fd=new FormData(form);const data=Object.fromEntries(fd.entries());const file=fd.get(fileField);delete data[fileField];if(file&&file.size)data[urlField]=await uploadAutoImage(file);return data}
 document.querySelectorAll('[data-tab]').forEach(b=>b.addEventListener('click',()=>{document.querySelectorAll('[data-tab]').forEach(x=>x.classList.toggle('active',x===b));document.querySelectorAll('.panel').forEach(x=>x.classList.toggle('active',x.id==='panel-'+b.dataset.tab));if(b.dataset.tab==='garage')loadGarage();if(b.dataset.tab==='wishlist')loadWishlist();if(b.dataset.tab==='clubs')loadClubs();if(b.dataset.tab==='groups')loadGroups();if(b.dataset.tab==='market')loadMarket();if(b.dataset.tab==='news')loadNews('all')}));
 function cardVehicle(v,collection){const img=v.photo_url||'';return `<article class="card">${img?`<img class="item-img" src="${esc(img)}" alt="${esc(v.make)} ${esc(v.model)}" loading="lazy">`:`<div class="item-img" style="display:grid;place-items:center;color:#7890ad">Imagem não disponível</div>`}<h3>${esc(v.make)} ${esc(v.model)}</h3><span class="tag">${esc(v.year||'Ano não indicado')}</span> ${v.version?`<span class="tag">${esc(v.version)}</span>`:''}<p class="muted">${esc(v.description||'')}</p><button class="btn danger" onclick="deleteVehicle(${v.id},'${collection}')">Remover</button></article>`}
@@ -27812,32 +27812,53 @@ async function aeronBlockProfile(){if(!confirm('Queres bloquear este utilizador?
 
 @app.route("/api/auto/upload-image", methods=["POST"])
 def aeron_auto_upload_image():
+    """Guarda imagens da Garagem, Lista de Desejos, Marketplace e áreas Auto.
+
+    Estas imagens têm de ficar num serviço externo persistente. Nunca usar o
+    disco efémero do Render como alternativa silenciosa.
+    """
     user = _aeron_auto_user()
     if not user:
         return _aeron_auto_json_error("Inicia sessão para continuar.", 401)
+
     image = request.files.get("image")
     if not image or not image.filename:
         return _aeron_auto_json_error("Seleciona uma imagem.")
+
     ext = os.path.splitext(image.filename)[1].lower()
     if ext not in (".png", ".jpg", ".jpeg", ".webp", ".gif"):
         return _aeron_auto_json_error("Formato não permitido. Usa PNG, JPG, WEBP ou GIF.")
+
     image.stream.seek(0, os.SEEK_END)
     size = image.stream.tell()
     image.stream.seek(0)
+    if size <= 0:
+        return _aeron_auto_json_error("O ficheiro enviado está vazio.")
     if size > 8 * 1024 * 1024:
         return _aeron_auto_json_error("A imagem não pode ultrapassar 8 MB.")
+
+    # Exigir configuração explícita: mesmo que a variável RENDER não esteja
+    # presente por algum motivo, esta rota nunca devolve URLs /uploads/... .
+    cloud_name = (os.environ.get("CLOUDINARY_CLOUD_NAME") or "").strip()
+    upload_preset = (os.environ.get("CLOUDINARY_UPLOAD_PRESET") or "").strip()
+    if not cloud_name or not upload_preset:
+        app.logger.error("Upload Auto recusado: faltam CLOUDINARY_CLOUD_NAME/CLOUDINARY_UPLOAD_PRESET.")
+        return _aeron_auto_json_error(
+            "O armazenamento permanente de imagens não está configurado. "
+            "Verifica CLOUDINARY_CLOUD_NAME e CLOUDINARY_UPLOAD_PRESET nas Environment Variables do Render.",
+            503
+        )
+
     try:
         cloud_url = _aeron_cloudinary_upload(image, folder="aeron/auto")
+        if not cloud_url or not cloud_url.startswith("https://res.cloudinary.com/"):
+            raise RuntimeError("O Cloudinary não devolveu um URL permanente válido.")
     except Exception as upload_error:
+        app.logger.exception("Falha ao guardar imagem AERON Auto no Cloudinary.")
         return _aeron_auto_json_error(str(upload_error), 503)
-    if cloud_url:
-        return jsonify(status="ok", image_url=cloud_url, storage="cloudinary"), 201
 
-    filename = secrets.token_hex(18) + ext
-    folder = os.path.join(app.config.get("UPLOAD_FOLDER", UPLOAD_FOLDER), "aeron_auto")
-    os.makedirs(folder, exist_ok=True)
-    image.save(os.path.join(folder, filename))
-    return jsonify(status="ok", image_url=request.host_url.rstrip("/") + "/uploads/aeron_auto/" + filename, storage="local-development"), 201
+    # O cliente grava este URL em photo_url/image_url na base de dados.
+    return jsonify(status="ok", image_url=cloud_url, storage="cloudinary"), 201
 
 
 @app.route("/uploads/aeron_auto/<path:filename>")
