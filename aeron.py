@@ -70,6 +70,69 @@ os.makedirs(os.path.join(UPLOAD_FOLDER, "messages"), exist_ok=True)
 os.makedirs(os.path.join(UPLOAD_FOLDER, "posts"), exist_ok=True)
 app.config["MAX_CONTENT_LENGTH"] = int(os.environ.get("AERON_MAX_UPLOAD_BYTES", 20 * 1024 * 1024))
 
+
+def _aeron_cloudinary_upload(file_storage, folder="aeron"):
+    """Envia um ficheiro para Cloudinary usando um unsigned upload preset.
+
+    No Render, não grava imagens no disco efémero. Requer CLOUDINARY_CLOUD_NAME
+    e CLOUDINARY_UPLOAD_PRESET nas Environment Variables. Localmente, se não
+    houver configuração, devolve None para permitir o fluxo local de desenvolvimento.
+    """
+    cloud_name = (os.environ.get("CLOUDINARY_CLOUD_NAME") or "").strip()
+    upload_preset = (os.environ.get("CLOUDINARY_UPLOAD_PRESET") or "").strip()
+    if not cloud_name or not upload_preset:
+        if os.environ.get("RENDER"):
+            raise RuntimeError(
+                "O armazenamento de imagens ainda não está configurado. "
+                "Cria uma conta gratuita no Cloudinary e configura "
+                "CLOUDINARY_CLOUD_NAME e CLOUDINARY_UPLOAD_PRESET no Render."
+            )
+        return None
+
+    filename = os.path.basename(file_storage.filename or "upload")
+    content_type = file_storage.mimetype or "application/octet-stream"
+    payload = file_storage.read()
+    if not payload:
+        raise ValueError("O ficheiro enviado está vazio.")
+
+    boundary = "----AERON" + secrets.token_hex(16)
+    parts = []
+    def field(name, value):
+        parts.append((
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="{name}"\r\n\r\n'
+            f"{value}\r\n"
+        ).encode("utf-8"))
+    field("upload_preset", upload_preset)
+    field("folder", folder)
+    parts.append((
+        f"--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="file"; filename="{filename.replace(chr(34), "")}"\r\n'
+        f"Content-Type: {content_type}\r\n\r\n"
+    ).encode("utf-8") + payload + b"\r\n")
+    parts.append(f"--{boundary}--\r\n".encode("utf-8"))
+    body = b"".join(parts)
+    req = urllib.request.Request(
+        f"https://api.cloudinary.com/v1_1/{cloud_name}/auto/upload",
+        data=body,
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=45) as response:
+            result = json.loads(response.read().decode("utf-8"))
+        secure_url = result.get("secure_url")
+        if not secure_url:
+            raise RuntimeError("O Cloudinary não devolveu o endereço da imagem.")
+        return secure_url
+    except urllib.error.HTTPError as exc:
+        details = exc.read().decode("utf-8", errors="replace")[:500]
+        app.logger.error("Cloudinary upload HTTP %s: %s", exc.code, details)
+        raise RuntimeError("Não foi possível guardar a imagem no armazenamento externo. Verifica o Cloudinary.") from exc
+    except (urllib.error.URLError, TimeoutError) as exc:
+        app.logger.exception("Falha de ligação ao Cloudinary")
+        raise RuntimeError("Não foi possível contactar o armazenamento de imagens. Tenta novamente.") from exc
+
 google_login_state = {
     "logged": False,
     "exists": False,
@@ -1595,6 +1658,16 @@ class Post(db.Model):
         default=datetime.utcnow
     )
 
+class PostView(db.Model):
+    """Regista utilizadores autenticados que visualizaram uma publicação."""
+    __tablename__ = "post_views"
+    id = db.Column(db.Integer, primary_key=True)
+    post_id = db.Column(db.String, db.ForeignKey("posts.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    viewed_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    __table_args__ = (db.UniqueConstraint("post_id", "user_id", name="uq_post_view_user"),)
+
+
 class Comment(db.Model):
     __tablename__ = "comments"
 
@@ -2657,6 +2730,11 @@ def home():
         )
         for url, filename, folder in gallery
     ) or '<p class="muted">As imagens da galeria serão apresentadas assim que estiverem disponíveis na pasta static.</p>'
+    current_user = mobile_user_atual() if "mobile_user_atual" in globals() else None
+    account_avatar = "/avatar/" + os.path.basename(str(getattr(current_user, "avatar", "") or "default.png")) if current_user else ""
+    if current_user and str(getattr(current_user, "avatar", "") or "").startswith(("http://", "https://")):
+        account_avatar = current_user.avatar
+    account_profile_url = _aeron_profile_url(current_user) if current_user and "_aeron_profile_url" in globals() else "/desktop/home"
     return render_template_string(r"""<!doctype html>
 <html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="AERON — Mastering Performance. Conhece a história, o protótipo AERON One e a visão da marca.">
@@ -2680,7 +2758,14 @@ footer{padding:45px 25px;text-align:center;color:#9aa9bd;line-height:1.9}footer 
 </style></head><body><div class="shell">
 <aside><a class="brand" href="/"><img src="/static/LOGO/AERON.png" alt="AERON">AERON</a>
 <nav class="site-nav"><a href="#inicio">Início</a><a href="#historia">História</a><a href="#aeron-one">AERON One</a><a href="#motor">Motor W16</a><a href="#galeria">Galeria</a><a href="#logotipo">Logótipo</a><a href="#informacao">Informação</a><a href="#feedback">Feedback</a></nav>
-<div class="top-actions"><a class="login" href="/desktop">Iniciar sessão →</a><a class="register-top" href="/desktop?registar=1">Registar</a></div></aside>
+<div class="top-actions">
+{% if current_user %}
+<a class="account-chip" href="{{ account_profile_url }}" style="display:flex;align-items:center;gap:9px;padding:7px 10px;border:1px solid #435b7b;border-radius:12px;text-decoration:none;color:#f1d77e;font-weight:800;font-size:12px"><img src="{{ account_avatar }}" alt="Avatar" style="width:34px;height:34px;border-radius:50%;object-fit:cover">{{ current_user.username }}</a>
+<details style="position:relative"><summary style="cursor:pointer;list-style:none;padding:10px 13px;border:1px solid #435b7b;border-radius:10px;color:#e7c96d;font-weight:900">⋮</summary><div style="position:absolute;right:0;top:44px;z-index:500;min-width:190px;padding:8px;background:#101d30;border:1px solid #435b7b;border-radius:12px;box-shadow:0 12px 30px #0009"><a href="/desktop/switch-account" style="display:block;padding:11px;color:#e7c96d;text-decoration:none">⇄ Trocar de conta</a><a href="/desktop/logout" style="display:block;padding:11px;color:#ff9b9b;text-decoration:none">↪ Terminar sessão</a></div></details>
+{% else %}
+<a class="login" href="/desktop">Iniciar sessão →</a><a class="register-top" href="/desktop?registar=1">Registar</a>
+{% endif %}
+</div></aside>
 <main><header class="hero" id="inicio"><span class="eyebrow">1 ano de fabricação do projeto</span><h1>AERON</h1><h2>MASTERING PERFORMANCE</h2>
 <p>Uma visão automóvel criada por Rúben Cordeiro. Um protótipo conceptual que combina exclusividade, design e desempenho, com a ambição de um dia poder ganhar forma no mundo real.</p>
 <div class="download-actions">
@@ -2709,7 +2794,8 @@ footer{padding:45px 25px;text-align:center;color:#9aa9bd;line-height:1.9}footer 
 <p>“AERON é liberdade em estado puro.”</p></footer></main></div><script>
 (function(){const f=document.getElementById('aeron-feedback-form');if(!f)return;f.addEventListener('submit',function(e){e.preventDefault();const name=document.getElementById('feedback-name').value.trim();const choice=document.getElementById('feedback-choice').value;const message=document.getElementById('feedback-message').value.trim();if(!name||!choice||!message)return;const body='Feedback AERON\n\nNome: '+name+'\nOpinião: '+choice+'\nMensagem: '+message;const url='https://api.whatsapp.com/send/?phone=351930653530&text='+encodeURIComponent(body)+'&type=phone_number&app_absent=0';window.open(url,'_blank','noopener');document.getElementById('feedback-status').textContent='A conversa WhatsApp foi preparada. Confirma o envio na aplicação.';});})();
 </script></body></html>""",
-        hero_image=hero_image, engine_image=engine_image, design_image=design_image, logo_design_image=logo_design_image, gallery_html=gallery_html
+        hero_image=hero_image, engine_image=engine_image, design_image=design_image, logo_design_image=logo_design_image, gallery_html=gallery_html,
+        current_user=current_user, account_avatar=account_avatar, account_profile_url=account_profile_url
     )
 
 @app.route("/layout=desktop")
@@ -2925,6 +3011,19 @@ def check_email():
         exists=User.query.filter_by(email=email).first() is not None
     )
 # ================= REGISTRAR =================
+
+
+# Nomes reservados: apenas a primeira conta (ID interno 1) pode usar "admin".
+def _aeron_validate_new_username(username):
+    value = str(username or "").strip().lower()
+    if not value:
+        return "Indica um nome de utilizador."
+    if re.match(r"^test(?:e)?", value, re.I):
+        return "Este nome de utilizador está reservado e não pode ser utilizado."
+    if value == "admin" and User.query.count() > 0:
+        return "O nome 'admin' está reservado à primeira conta de administração da AERON."
+    return None
+
 @app.route("/register", methods=["POST"])
 def register():
     import secrets  # Garantir o import para gerar o token
@@ -2937,6 +3036,9 @@ def register():
 
     if not username or not email or not password:
         return jsonify(status="error", msg="Dados inválidos"), 400
+    username_error = _aeron_validate_new_username(username)
+    if username_error:
+        return jsonify(status="error", msg=username_error), 400
 
     # 🚫 EMAIL PERMANENTEMENTE BANIDO
     banido_email = User.query.filter_by(
@@ -3544,6 +3646,21 @@ def listar_posts():
 
     posts = query.order_by(Post.data.desc()).limit(100).all()
 
+    # Registar visualizações únicas por conta (não conta a visualização do próprio autor).
+    if meu_id:
+        try:
+            for viewed_post in posts:
+                if viewed_post.autor_id == meu_id:
+                    continue
+                real_view_post_id = viewed_post.original_post_id or viewed_post.id
+                exists_view = PostView.query.filter_by(post_id=real_view_post_id, user_id=meu_id).first()
+                if not exists_view:
+                    db.session.add(PostView(post_id=real_view_post_id, user_id=meu_id))
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+            app.logger.exception("Não foi possível registar visualizações do feed.")
+
     res = []
 
     for p in posts:
@@ -4082,18 +4199,24 @@ def criar_post():
 
             nome = str(uuid.uuid4()) + extensao
 
-            caminho = os.path.join(
-                pasta_posts,
-                nome
-            )
+            try:
+                cloud_url = _aeron_cloudinary_upload(file, folder="aeron/posts")
+            except Exception as upload_error:
+                db.session.rollback()
+                return jsonify(status="error", error=str(upload_error)), 503
 
-            file.save(caminho)
-            ficheiros_criados.append(caminho)
+            if cloud_url:
+                imagem_guardada = cloud_url
+            else:
+                caminho = os.path.join(pasta_posts, nome)
+                file.save(caminho)
+                ficheiros_criados.append(caminho)
+                imagem_guardada = "/uploads/posts/" + nome
 
             db.session.add(
                 PostImage(
                     post_id=post.id,
-                    caminho="/uploads/posts/" + nome
+                    caminho=imagem_guardada
                 )
             )
 
@@ -5236,6 +5359,28 @@ def editar_post(post_id):
     return jsonify(status="ok")
 
 #================= LISTAR COMENTÁRIOS (COM RESPOSTAS) =================
+@app.route("/posts/<post_id>/insights", methods=["GET"])
+def aeron_post_insights(post_id):
+    viewer = mobile_user_atual()
+    if not viewer:
+        return jsonify(error="Inicia sessão para consultar esta informação."), 401
+    post = db.session.get(Post, post_id)
+    if not post:
+        return jsonify(error="Publicação não encontrada."), 404
+    real_id = post.original_post_id or post.id
+    likes = Like.query.filter_by(post_id=real_id).all()
+    views = PostView.query.filter_by(post_id=real_id).order_by(PostView.viewed_at.desc()).all()
+    def person(uid):
+        u = db.session.get(User, uid)
+        if not u or existe_bloqueio(viewer.id, u.id):
+            return None
+        return {"id":u.id,"username":u.username,"nome":u.nome or u.username,"avatar":u.avatar}
+    liked_by = [x for x in (person(row.user_id) for row in likes) if x]
+    viewed_by = [x for x in (person(row.user_id) for row in views) if x]
+    return jsonify(status="ok", likes=len(liked_by), views=len(viewed_by),
+                   liked_by=liked_by, viewed_by=viewed_by)
+
+
 @app.route("/posts/<post_id>/comments", methods=["GET", "POST"])
 def listar_comentarios(post_id):
 
@@ -8126,7 +8271,10 @@ def google_complete():
     if request.method == "POST":
         username = (request.form.get("username") or "").strip().lower()
         password = request.form.get("password") or ""
-        if not re.fullmatch(r"(?=.{4,15}$)(?=(?:.*[a-z]){4,})[a-z0-9._]+", username):
+        username_error = _aeron_validate_new_username(username)
+        if username_error:
+            error = username_error
+        elif not re.fullmatch(r"(?=.{4,15}$)(?=(?:.*[a-z]){4,})[a-z0-9._]+", username):
             error = "O nome deve ter 4 a 15 caracteres e pelo menos 4 letras."
         elif not re.search(r"[A-Z]", password) or not re.search(r"[a-z]", password) or not re.search(r"\d", password) or not re.search(r"[^A-Za-z0-9]", password) or not 8 <= len(password) <= 30:
             error = "A password deve ter 8-30 caracteres, maiúscula, minúscula, número e símbolo."
@@ -8178,6 +8326,9 @@ def register_google():
             status="error",
             msg="Dados inválidos"
         ), 400
+    username_error = _aeron_validate_new_username(username)
+    if username_error:
+        return jsonify(status="error", msg=username_error), 400
 
     banido_email = User.query.filter_by(
         email=email,
@@ -14088,11 +14239,19 @@ def friend_zone_pesquisar():
 
     bloqueados = friend_zone_bloqueados_ids(requester_id)
 
-    # Contas especiais (admin principal e AERON BOT) nunca aparecem na pesquisa.
+    # Administradores só aparecem na pesquisa quando ativam a visibilidade pública.
+    # A conta principal e o bot mantêm as regras especiais de privacidade.
     query = User.query.filter(
         User.id != requester_id,
-        User.id != 1,
-        db.func.lower(User.role).notin_(["admin", "administrator", "bot"])
+        db.func.lower(User.role).notin_(["bot"]),
+        db.or_(
+            db.func.lower(User.role).notin_(["admin", "administrator", "administrador"]),
+            db.and_(
+                User.mostrar_jpublicamente.is_(True),
+                User.mostrar_publicamente.is_(True),
+                User.perfil_privado.is_(False)
+            )
+        )
     )
 
     # Pesquisa pelo ID público exato ou pelo username.
@@ -15233,6 +15392,9 @@ def mobile_register():
     # -------------------------------------------------
     # VALIDAR USERNAME
     # -------------------------------------------------
+    username_error = _aeron_validate_new_username(username)
+    if username_error:
+        return jsonify(status="error", msg=username_error), 400
 
     if not re.fullmatch(r"[a-zA-Z0-9._]{4,15}", username):
 
@@ -18699,11 +18861,17 @@ def mobile_avatar_upload():
     destino = os.path.join(pasta, novo_nome)
 
     try:
-        ficheiro.save(destino)
-        user.avatar = novo_nome
+        cloud_url = _aeron_cloudinary_upload(ficheiro, folder="aeron/avatars")
+        if cloud_url:
+            user.avatar = cloud_url
+            avatar_response = cloud_url
+        else:
+            ficheiro.save(destino)
+            user.avatar = novo_nome
+            avatar_response = mobile_url_avatar(user.avatar)
         db.session.commit()
-        return jsonify(status="ok", avatar=mobile_url_avatar(user.avatar)), 200
-    except Exception:
+        return jsonify(status="ok", avatar=avatar_response), 200
+    except Exception as upload_error:
         db.session.rollback()
         try:
             if os.path.exists(destino):
@@ -18711,7 +18879,8 @@ def mobile_avatar_upload():
         except OSError:
             pass
         app.logger.exception("Erro ao carregar avatar mobile")
-        return jsonify(status="error", msg="Não foi possível guardar o avatar."), 500
+        message = str(upload_error) if isinstance(upload_error, (RuntimeError, ValueError)) else "Não foi possível guardar o avatar."
+        return jsonify(status="error", msg=message), 503 if os.environ.get("RENDER") else 500
 
 
 @app.route("/mobile/avatar/select", methods=["POST"])
@@ -22219,10 +22388,12 @@ def aeron_mobile_home():
                     finally { like.disabled = false; }
                 });
 
-                const comentarios = document.createElement("span");
-
-                comentarios.textContent =
-                    "💬 " + (Number(post.comentarios) || 0) + " comentários";
+                const comentarios = document.createElement("button");
+                comentarios.className = "like-button";
+                comentarios.type = "button";
+                comentarios.textContent = "💬 " + (Number(post.comentarios) || 0) + " comentários";
+                comentarios.title = "Abrir comentários e adicionar um comentário";
+                comentarios.addEventListener("click", () => abrirComentariosPublicacao(post));
 
                 stats.appendChild(like);
                 const reactionButton = document.createElement("button");
@@ -22270,6 +22441,20 @@ def aeron_mobile_home():
                 };
                 stats.appendChild(verGostos);
 
+                const verVisualizacoes = document.createElement("button");
+                verVisualizacoes.className = "like-button";
+                verVisualizacoes.textContent = "👁 Ver quem viu";
+                verVisualizacoes.onclick = async () => {
+                    try {
+                        const r = await fetch("/posts/" + encodeURIComponent(post.id) + "/insights", {credentials:"same-origin"});
+                        const d = await r.json();
+                        if (!r.ok) throw new Error(d.error || "Não foi possível carregar as visualizações.");
+                        const nomes = (d.viewed_by || []).map(x => (x.nome || x.username) + " (@" + x.username + ")");
+                        alert("Visualizações: " + (d.views || 0) + "\\n\\n" + (nomes.length ? nomes.join("\\n") : "Ainda não existem visualizações registadas."));
+                    } catch (e) { alert(e.message || "Erro de ligação."); }
+                };
+                stats.appendChild(verVisualizacoes);
+
                 if (
                     permitirApagar &&
                     utilizador && utilizador.id && String(autorIdPost(post)) === String(utilizador.id)
@@ -22296,6 +22481,54 @@ def aeron_mobile_home():
                 return card;
             }
 
+
+            // Comentários: janela dedicada com lista e formulário de publicação.
+            async function abrirComentariosPublicacao(post) {
+                const existing = document.getElementById("aeron-comments-modal");
+                if (existing) existing.remove();
+                const overlay = document.createElement("div");
+                overlay.id = "aeron-comments-modal";
+                overlay.style.cssText = "position:fixed;inset:0;z-index:2147482000;background:#020617dd;display:flex;align-items:center;justify-content:center;padding:16px";
+                const panel = document.createElement("section");
+                panel.style.cssText = "width:min(650px,100%);max-height:88vh;display:flex;flex-direction:column;background:#101d30;border:1px solid #526b8d;border-radius:16px;padding:18px;color:#eef4ff;box-shadow:0 20px 70px #000a";
+                const title = document.createElement("h2"); title.textContent = "Comentários"; title.style.cssText = "margin:0 0 12px;color:#e7c96d";
+                const close = document.createElement("button"); close.type="button"; close.textContent="✕"; close.style.cssText="align-self:flex-end;background:#263d5b;color:white;border:0;border-radius:8px;padding:8px 12px;cursor:pointer"; close.onclick=()=>overlay.remove();
+                const list = document.createElement("div"); list.style.cssText="overflow:auto;min-height:120px;flex:1;padding:8px 2px";
+                const form = document.createElement("form"); form.style.cssText="display:flex;gap:8px;margin-top:12px";
+                const input = document.createElement("textarea"); input.required=true; input.maxLength=4000; input.placeholder="Escreve um comentário..."; input.style.cssText="flex:1;min-height:62px;resize:vertical;padding:10px;border-radius:9px;background:#081322;color:white;border:1px solid #405776";
+                const send = document.createElement("button"); send.type="submit"; send.textContent="Comentar"; send.style.cssText="padding:10px 14px;border:0;border-radius:9px;background:#d7b85f;color:#101827;font-weight:900;cursor:pointer";
+                form.append(input,send);
+                panel.append(close,title,list,form); overlay.appendChild(panel);
+                overlay.addEventListener("click",e=>{if(e.target===overlay)overlay.remove()});
+                document.body.appendChild(overlay);
+                const load = async () => {
+                    list.textContent="A carregar comentários...";
+                    try {
+                        const r=await fetch("/posts/"+encodeURIComponent(post.id)+"/comments",{credentials:"same-origin"});
+                        const data=await r.json(); if(!r.ok) throw new Error(data.error||"Não foi possível carregar comentários.");
+                        list.innerHTML="";
+                        if(!data.length){list.textContent="Ainda não existem comentários. Sê o primeiro a comentar.";return;}
+                        data.forEach(c=>{
+                            const item=document.createElement("article"); item.style.cssText="padding:11px 9px;border-bottom:1px solid #2b405e";
+                            const author=document.createElement("strong"); author.textContent=(c.autor?.nome||c.autor?.username||"Utilizador")+" · @"+(c.autor?.username||"");
+                            const body=document.createElement("p"); body.textContent=c.texto||""; body.style.cssText="white-space:pre-wrap;margin:7px 0;color:#dbe5f2";
+                            const date=document.createElement("small"); date.textContent=c.data||""; date.style.color="#93a6c0";
+                            item.append(author,body,date);list.appendChild(item);
+                        });
+                    } catch(e){list.textContent=e.message||"Erro ao carregar comentários."}
+                };
+                form.addEventListener("submit",async e=>{
+                    e.preventDefault(); const text=input.value.trim(); if(!text)return;
+                    send.disabled=true;
+                    try{
+                        const r=await fetch("/posts/"+encodeURIComponent(post.id)+"/comments",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({texto:text})});
+                        const d=await r.json();if(!r.ok)throw new Error(d.error||"Não foi possível comentar.");
+                        input.value="";await load();const count=overlay.closest(".post")?.querySelector(".post-stats button");
+                        await carregarFeed();
+                    }catch(err){alert(err.message||"Erro ao comentar.")}finally{send.disabled=false}
+                });
+                await load();
+            }
 
             // =============================================
             // CARREGAR FEED
@@ -27702,11 +27935,18 @@ def aeron_auto_upload_image():
     image.stream.seek(0)
     if size > 8 * 1024 * 1024:
         return _aeron_auto_json_error("A imagem não pode ultrapassar 8 MB.")
+    try:
+        cloud_url = _aeron_cloudinary_upload(image, folder="aeron/auto")
+    except Exception as upload_error:
+        return _aeron_auto_json_error(str(upload_error), 503)
+    if cloud_url:
+        return jsonify(status="ok", image_url=cloud_url, storage="cloudinary"), 201
+
     filename = secrets.token_hex(18) + ext
     folder = os.path.join(app.config.get("UPLOAD_FOLDER", UPLOAD_FOLDER), "aeron_auto")
     os.makedirs(folder, exist_ok=True)
     image.save(os.path.join(folder, filename))
-    return jsonify(status="ok", image_url=request.host_url.rstrip("/") + "/uploads/aeron_auto/" + filename), 201
+    return jsonify(status="ok", image_url=request.host_url.rstrip("/") + "/uploads/aeron_auto/" + filename, storage="local-development"), 201
 
 
 @app.route("/uploads/aeron_auto/<path:filename>")
@@ -28679,6 +28919,8 @@ def aeron_api_friends():
     for other_id in sorted(friend_ids):
         other = db.session.get(User, other_id)
         if not other or existe_bloqueio(user.id, other.id):
+            continue
+        if _aeron_is_admin(other) and not _aeron_admin_profile_is_public(other):
             continue
         row = friendship_by_id.get(other_id)
         visible = bool(getattr(other, "mostrar_publicamente", True) and getattr(other, "mostrar_jpublicamente", True))
@@ -30456,12 +30698,24 @@ def aeron_api_group_attachment(group_id):
     uploaded.stream.seek(0)
     if size > 30 * 1024 * 1024:
         return _aeron_auto_json_error("O ficheiro não pode ultrapassar 30 MB.", 413)
+    if ext in {".png", ".jpg", ".jpeg", ".webp", ".gif"}:
+        try:
+            cloud_url = _aeron_cloudinary_upload(uploaded, folder="aeron/group-messages")
+        except Exception as upload_error:
+            return _aeron_auto_json_error(str(upload_error), 503)
+        if cloud_url:
+            return jsonify(status="ok", url=cloud_url, name=filename, extension=ext, size=size, storage="cloudinary"), 201
+
+    if os.environ.get("RENDER"):
+        return _aeron_auto_json_error(
+            "Este tipo de anexo ainda não está ligado ao armazenamento externo. Envia uma imagem PNG, JPG, WEBP ou GIF.", 503
+        )
     folder = os.path.join(app.static_folder or "static", "uploads", "aeron_group_messages")
     os.makedirs(folder, exist_ok=True)
     stored = secrets.token_hex(16) + ext
     uploaded.save(os.path.join(folder, stored))
     url = "/static/uploads/aeron_group_messages/" + stored
-    return jsonify(status="ok", url=url, name=filename, extension=ext, size=size), 201
+    return jsonify(status="ok", url=url, name=filename, extension=ext, size=size, storage="local-development"), 201
 
 @app.route("/api/aeron/groups/<int:group_id>/messages",methods=["POST"])
 def aeron_api_group_message(group_id):
@@ -32094,3 +32348,31 @@ try:
                     conn.execute(text("ALTER TABLE aeron_bot_configs ADD COLUMN title_template VARCHAR(200) NOT NULL DEFAULT ''"))
 except Exception:
     app.logger.exception("Falha na migração aditiva das candidaturas e títulos dos bots AERON.")
+
+# Navegação de regresso: páginas autónomas/tickets oferecem sempre um caminho de volta à AERON.
+@app.after_request
+def aeron_add_back_to_app(response):
+    try:
+        path = request.path or "/"
+        if (response.status_code < 400 and response.mimetype == "text/html"
+                and path not in ("/", "/desktop", "/tkinter", "/mobile", "/login", "/guest", "/google/complete")
+                and not path.startswith(("/static/", "/uploads/", "/avatar/"))
+                and "aeron-back-to-app" not in response.get_data(as_text=True)):
+            html = response.get_data(as_text=True)
+            mode = "tkinter" if path.startswith("/tkinter/") else ("mobile" if path.startswith("/mobile/") else "desktop")
+            target = f"/{mode}/home"
+            button = (
+                '<a id="aeron-back-to-app" href="' + target + '" '
+                'style="position:fixed;left:16px;bottom:16px;z-index:2147483000;'
+                'display:inline-flex;align-items:center;gap:8px;padding:11px 15px;'
+                'border:1px solid #b99a4e;border-radius:12px;background:#101d30;'
+                'color:#f1d77e;text-decoration:none;font:700 13px Arial;'
+                'box-shadow:0 8px 24px #0008">← Voltar à AERON</a>'
+            )
+            if re.search(r"</body>", html, re.I):
+                html = re.sub(r"</body>", button + "</body>", html, count=1, flags=re.I)
+                response.set_data(html)
+                response.headers["Content-Length"] = str(len(response.get_data()))
+    except Exception:
+        app.logger.exception("Não foi possível adicionar navegação de regresso AERON.")
+    return response
