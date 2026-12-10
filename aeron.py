@@ -23478,7 +23478,7 @@ def aeron_mobile_home():
                         if (m.deleted_for_everyone) {
                             const removed=document.createElement("div");removed.textContent="🚫 Mensagem apagada";removed.style.cssText="color:#aab6c7;font-style:italic;font-size:13px";bubble.appendChild(removed);
                         } else {
-                            if (m.tipo === "call_invite" && m.private_call_id) {const callId=m.private_call_id;const card=document.createElement("div");card.style.cssText="border:2px solid #4b83d0;border-radius:13px;padding:13px;background:#10233b";const heading=document.createElement("strong");heading.textContent=m.texto||"📞 Convite para chamada";card.appendChild(heading);const accept=document.createElement("button");accept.textContent="Atender";accept.style.cssText="background:#2875d2;color:white;border:0;border-radius:8px;padding:9px 13px;margin:8px 8px 0 0;cursor:pointer";accept.onclick=async()=>{const callWindow=window.open('about:blank','_blank');try{const rr=await fetch("/api/aeron/private-calls/"+encodeURIComponent(callId)+"/respond",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"accept"})});const dd=await rr.json();if(!rr.ok)throw Error(dd.error||"Não foi possível atender.");if(callWindow){callWindow.opener=null;callWindow.location.href="/private-call/"+encodeURIComponent(callId);}else{window.location.href="/private-call/"+encodeURIComponent(callId);}}catch(e){if(callWindow)callWindow.close();alert(e.message)}};card.appendChild(accept);const reject=document.createElement("button");reject.textContent="Recusar";reject.style.cssText="background:#34445c;color:white;border:0;border-radius:8px;padding:9px 13px;cursor:pointer";reject.onclick=async()=>{const rr=await fetch("/api/aeron/private-calls/"+encodeURIComponent(callId)+"/respond",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"decline"})});const dd=await rr.json();if(!rr.ok)alert(dd.error||"Não foi possível recusar.");else{accept.disabled=true;reject.disabled=true;reject.textContent="Recusada"}};card.appendChild(reject);bubble.appendChild(card);}
+                            if (m.tipo === "call_invite" && m.private_call_id) {const callId=m.private_call_id;const card=document.createElement("div");card.style.cssText="border:2px solid #4b83d0;border-radius:13px;padding:13px;background:#10233b";const heading=document.createElement("strong");heading.textContent=m.texto||"📞 Convite para chamada";card.appendChild(heading);const accept=document.createElement("button");accept.textContent="Atender";accept.style.cssText="background:#2875d2;color:white;border:0;border-radius:8px;padding:9px 13px;margin:8px 8px 0 0;cursor:pointer";accept.onclick=async()=>{if(accept.disabled)return;accept.disabled=true;reject.disabled=true;accept.textContent="A ligar…";const callWindow=window.open('about:blank','_blank');try{const rr=await fetch("/api/aeron/private-calls/"+encodeURIComponent(callId)+"/respond",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"accept"})});const dd=await rr.json().catch(()=>({}));if(!rr.ok)throw Error(dd.error||"Não foi possível atender.");const destination="/private-call/"+encodeURIComponent(callId);if(callWindow){callWindow.opener=null;callWindow.location.href=destination;}else{window.location.href=destination;}}catch(e){if(callWindow)callWindow.close();accept.disabled=false;reject.disabled=false;accept.textContent="Atender";alert(e.message)}};card.appendChild(accept);const reject=document.createElement("button");reject.textContent="Recusar";reject.style.cssText="background:#34445c;color:white;border:0;border-radius:8px;padding:9px 13px;cursor:pointer";reject.onclick=async()=>{if(reject.disabled)return;accept.disabled=true;reject.disabled=true;reject.textContent="A recusar…";try{const rr=await fetch("/api/aeron/private-calls/"+encodeURIComponent(callId)+"/respond",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"decline"})});const dd=await rr.json().catch(()=>({}));if(!rr.ok)throw Error(dd.error||"Não foi possível recusar.");reject.textContent="Recusada";accept.textContent="Indisponível";}catch(e){accept.disabled=false;reject.disabled=false;reject.textContent="Recusar";alert(e.message)}};card.appendChild(reject);bubble.appendChild(card);}
                             else if (m.tipo === "group_invite" && m.group_invite_id) {const card=document.createElement("div");card.style.cssText="border:2px solid #4b83d0;border-radius:13px;padding:13px;background:#10233b";const heading=document.createElement("strong");heading.textContent="👥 Convite para grupo";card.appendChild(heading);const detail=document.createElement("p");detail.textContent=m.texto||"Foste convidado para um grupo AERON.";card.appendChild(detail);const accept=document.createElement("button");accept.textContent="Aceitar";accept.style.cssText="background:#2875d2;color:white;border:0;border-radius:8px;padding:9px 13px;margin-right:8px;cursor:pointer";accept.onclick=async()=>{const rr=await fetch("/api/aeron/group-invites/"+m.group_invite_id+"/respond",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"accept"})});const dd=await rr.json();if(!rr.ok)alert(dd.error||"Não foi possível aceitar.");else{accept.disabled=true;ignore.disabled=true;accept.textContent="Aceite";await carregarHistoricoConversa()}};const ignore=document.createElement("button");ignore.textContent="Ignorar";ignore.style.cssText="background:#34445c;color:white;border:0;border-radius:8px;padding:9px 13px;cursor:pointer";ignore.onclick=async()=>{const rr=await fetch("/api/aeron/group-invites/"+m.group_invite_id+"/respond",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"reject"})});const dd=await rr.json();if(!rr.ok)alert(dd.error||"Não foi possível ignorar.");else{accept.disabled=true;ignore.disabled=true;ignore.textContent="Ignorado"}};card.append(accept,ignore);bubble.appendChild(card);}
                             else if (m.tipo === "image" && m.media_url) {const img=document.createElement("img");img.src="/messages/media/"+encodeURIComponent(m.id);img.alt="Fotografia recebida";img.loading="lazy";img.style.cssText="display:block;max-width:100%;max-height:360px;border-radius:10px";bubble.appendChild(img);}
                             else if (m.tipo === "audio" && m.media_url) {const audio=document.createElement("audio");audio.controls=true;audio.src="/messages/media/"+encodeURIComponent(m.id);audio.style.maxWidth="100%";bubble.appendChild(audio);}
@@ -31614,14 +31614,34 @@ def aeron_private_call_respond(call_id):
     call = db.session.get(AeronPrivateCall, call_id)
     if not call or user.id not in (call.caller_id, call.callee_id): return _aeron_auto_json_error("Chamada não encontrada.", 404)
     data = request.get_json(silent=True) or {}
-    action = str(data.get("action") or "accept")
+    action = str(data.get("action") or "accept").strip().lower()
     if user.id != call.callee_id: return _aeron_auto_json_error("Só o destinatário pode responder.", 403)
-    if call.status != "ringing": return _aeron_auto_json_error("Esta chamada já foi respondida.", 409)
-    if action == "accept": call.status="active"; call.answered_at=datetime.utcnow()
-    elif action == "decline": call.status="declined"; call.ended_at=datetime.utcnow()
-    else: return _aeron_auto_json_error("Resposta inválida.")
+    if action not in ("accept", "decline"):
+        return _aeron_auto_json_error("Resposta inválida.")
+
+    # Tornar a resposta idempotente: um duplo clique, atualização da página
+    # ou pedido repetido não deve produzir um HTTP 409 se a mesma ação já
+    # tiver sido registada para esta chamada.
+    if call.status == "active" and action == "accept":
+        return jsonify(status="ok", call_id=call.id, accepted=True,
+                       call_status=call.status, already_responded=True)
+    if call.status == "declined" and action == "decline":
+        return jsonify(status="ok", call_id=call.id, accepted=False,
+                       call_status=call.status, already_responded=True)
+    if call.status != "ringing":
+        return _aeron_auto_json_error(
+            "Esta chamada já não está pendente.", 409
+        )
+
+    if action == "accept":
+        call.status = "active"
+        call.answered_at = datetime.utcnow()
+    else:
+        call.status = "declined"
+        call.ended_at = datetime.utcnow()
     db.session.commit()
-    return jsonify(status="ok", call_id=call.id, accepted=action == "accept")
+    return jsonify(status="ok", call_id=call.id, accepted=action == "accept",
+                   call_status=call.status, already_responded=False)
 
 @app.route("/api/aeron/private-calls/<call_id>/signals", methods=["GET", "POST"])
 def aeron_private_call_signals(call_id):
