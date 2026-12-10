@@ -2800,7 +2800,7 @@ footer{padding:45px 25px;text-align:center;color:#9aa9bd;line-height:1.9}footer 
 <p>Uma visão automóvel criada por Rúben Cordeiro. Um protótipo conceptual que combina exclusividade, design e desempenho, com a ambição de um dia poder ganhar forma no mundo real.</p>
 <div class="download-actions">
 <a class="btn" href="https://github.com/PAPpython/aeron/releases/download/v0.1/AERON.exe">↓ AERON PARA WINDOWS</a>
-<a class="btn alt" href="https://github.com/PAPpython/aeron/raw/refs/heads/main/APLICA%C3%87%C3%83O.exe/AERON.apk">↓ AERON PARA SMARTPHONE</a>
+<a class="btn alt" href="https://github.com/PAPpython/aeron/raw/refs/heads/main/APLICA%C3%87%C3%83O.exe/AERON.apk">↓ AERON PARA ANDROID</a>
 </div></header>
 <section class="content" id="historia"><h3>A ORIGEM DA MARCA</h3><h2>Uma ideia que começou em 1 de julho de 2024.</h2>
 <p>A ideia que deu origem ao projeto AERON surgiu em 01/07/2024. Criada por Rúben Cordeiro, a AERON nasceu da vontade de desenvolver um hypercar original, reunindo referências de engenharia, estética e arquitetura automóvel num protótipo próprio. A visão é que, no futuro, este conceito possa inspirar uma construção real e uma marca com identidade própria.</p>
