@@ -9091,7 +9091,8 @@ try{const r=await fetch(url,{method,credentials:'same-origin',headers:{'Content-
 def aeron_admin_dashboard():
     user = mobile_user_atual()
     if not user or not _aeron_is_admin(user):
-        return redirect("/desktop" if not user else "/desktop/home")
+        return redirect(_aeron_home_url() if user else "/mobile")
+    home_url = _aeron_home_url()
     nome = escape(user.username or "Administrador")
     admin_public_checked = "checked" if bool(getattr(user, "mostrar_jpublicamente", True)) and bool(getattr(user, "mostrar_publicamente", True)) and not bool(getattr(user, "perfil_privado", False)) else ""
     return f'''<!doctype html>
@@ -9106,7 +9107,7 @@ h1{{font-size:clamp(25px,4vw,34px);color:#ef4444;margin:8px 0}}.muted{{color:#9c
 .card button:hover{{background:#dc2626}}.card button:focus-visible{{outline:3px solid #fca5a5;outline-offset:3px}}
 .admin-action{{padding:12px;border:1px solid #475569;border-radius:9px;background:#1e293b;color:#f8fafc;font-weight:800;cursor:pointer}}.notice{{margin-top:22px;color:#cbd5e1;font-size:13px;min-height:20px}}@media(max-width:760px){{.grid{{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}}}}
 @media(max-width:430px){{.grid{{grid-template-columns:1fr}}body{{padding:18px 12px}}}}
-</style></head><body><main><div class="top"><div><div class="muted">AERON · FERRAMENTAS DO SISTEMA</div><h1>🛡 PAINEL ADMIN</h1><p class="muted">Sessão de administrador: <b>{nome}</b></p></div><a class="back" href="/desktop/home">← Voltar à AERON</a></div>
+</style></head><body><main><div class="top"><div><div class="muted">AERON · FERRAMENTAS DO SISTEMA</div><h1>🛡 PAINEL ADMIN</h1><p class="muted">Sessão de administrador: <b>{nome}</b></p></div><a class="back" href="{home_url}">← Voltar à AERON</a></div>
 <section style="margin-top:22px;padding:18px;border:1px solid #806b35;border-radius:14px;background:#111827"><h2 style="margin:0 0 8px;color:#e7c96d">🔐 Privacidade do meu perfil de administrador</h2><p class="muted">Escolhe se o teu perfil pode ser visto publicamente. Quando estiver privado, os visitantes verão a página institucional de proteção dos administradores.</p><label style="display:flex;gap:10px;align-items:center"><input id="admin-public-toggle" type="checkbox" {admin_public_checked}> Mostrar o meu perfil publicamente</label><div id="admin-public-result" class="muted" aria-live="polite"></div></section>
 <section style="margin-top:22px;padding:18px;border:1px solid #806b35;border-radius:14px;background:#111827"><h2 style="margin:0 0 8px;color:#e7c96d">🪙 Administração · Adicionar moedas</h2><p class="muted">Introduz o ID do utilizador e a quantidade de moedas a adicionar.</p><form id="admin-coins-form" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px"><label>ID público do utilizador<input name="user_id" type="text" placeholder="Ex.: 02, 10001 ou #2" required style="display:block;width:100%;padding:11px;margin-top:6px;border-radius:8px;background:#0b1423;color:white;border:1px solid #475569"></label><label>Quantidade de moedas<input name="moedas" type="number" min="1" max="100000000" required style="display:block;width:100%;padding:11px;margin-top:6px;border-radius:8px;background:#0b1423;color:white;border:1px solid #475569"></label><button style="align-self:end;padding:12px;border:0;border-radius:9px;background:#d7b85f;color:#111827;font-weight:900;cursor:pointer">Adicionar moedas</button></form><div id="admin-coins-result" class="muted" aria-live="polite"></div></section>
 <section style="margin-top:16px;padding:18px;border:1px solid #334155;border-radius:14px;background:#111827"><h2 style="margin:0 0 12px;color:#e7c96d">🏅 Verificação e cargos</h2><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px"><button class="admin-action" onclick="acao('verified')">Atribuir/remover verificado</button><button class="admin-action" onclick="acao('role')">Alterar cargo do perfil</button></div><div id="admin-profile-result" class="muted" style="margin-top:10px"></div></section>
@@ -24531,8 +24532,12 @@ def aeron_mobile_home():
         )
 
     if _aeron_admin_flag := _aeron_is_admin(user):
-        admin_shortcut = """
-        <a href="/admin/dashboard" id="aeron-admin-shortcut"
+        # A mesma página-base é reutilizada pelo Mobile, Desktop e Tkinter.
+        # Registar explicitamente qual delas está a apresentar o atalho evita
+        # que o painel adivinhe a origem a partir de um URL administrativo comum.
+        admin_mode = _aeron_current_ui_mode()
+        admin_shortcut = f"""
+        <a href="/admin/dashboard?ui={admin_mode}" id="aeron-admin-shortcut"
            style="position:fixed;right:18px;bottom:112px;z-index:9999;
            display:block;padding:12px 16px;border-radius:12px;
            background:#d6b65b;color:#080d18;font-weight:800;
@@ -27039,6 +27044,16 @@ def _aeron_enforce_authorization():
 @app.before_request
 def _aeron_remember_interface_mode():
     path = (request.path or "").lower()
+
+    # O painel de administração é partilhado pelas três interfaces.
+    # O atalho envia explicitamente a origem; guardar o modo na sessão
+    # mantém-no também nas restantes páginas internas do painel.
+    if path == "/admin" or path.startswith("/admin/"):
+        requested_mode = str(request.args.get("ui") or "").strip().lower()
+        if requested_mode in ("mobile", "desktop", "tkinter"):
+            session["aeron_ui_mode"] = requested_mode
+        return
+
     if path == "/mobile" or path.startswith("/mobile/"):
         session["aeron_ui_mode"] = "mobile"
     elif path == "/tkinter" or path.startswith("/tkinter/"):
