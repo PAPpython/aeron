@@ -20196,6 +20196,13 @@ def aeron_desktop_info():
     return aeron_info_page("Site Informativo", "Conhece o projeto, a sua missão, as funcionalidades e os princípios da comunidade.", conteudo, "/desktop/info")
 
 
+@app.route("/mobile/feed", methods=["GET"])
+@app.route("/mobile/notificacoes", methods=["GET"])
+@app.route("/mobile/messages", methods=["GET"])
+@app.route("/mobile/mensagens", methods=["GET"])
+@app.route("/mobile/create", methods=["GET"])
+@app.route("/mobile/friends", methods=["GET"])
+@app.route("/mobile/profile", methods=["GET"])
 @app.route("/mobile/home", methods=["GET"])
 
 # ============================================================================
@@ -21246,6 +21253,23 @@ def aeron_mobile_home():
                 @media(max-width:600px){.aeron-wave{gap:2px}.aeron-recording-panel{gap:6px;padding:4px}.aeron-message-action{width:34px;height:34px}}
                 @media(max-width:600px){ #messages-section .aeron-inbox-avatar{width:48px;height:48px;flex-basis:48px}.aeron-chat-composer{gap:6px!important;padding:6px}}
             </style>
+            <style id="aeron-chat-layout-refresh">
+                #messages-section { width:100%; max-width:1100px; margin:0 auto; }
+                #messages-section .section-heading { margin-bottom:18px; }
+                #messages-section #messages-list { display:grid; gap:11px; }
+                #messages-section .aeron-inbox-card { min-height:82px; padding:16px 54px 16px 17px; }
+                #message-chat.aeron-chat { display:none; width:100%; margin:20px 0 0 !important; padding:20px !important; border:1px solid #334a68 !important; border-radius:20px !important; background:linear-gradient(155deg,#111e31 0%,#0b1422 100%) !important; box-shadow:0 16px 42px #0005; }
+                #message-chat > div:first-child { min-height:66px; padding:0 0 16px; border-bottom:1px solid #2a3c55; gap:14px !important; }
+                #message-chat #chat-profile-link { flex:1; min-width:180px; }
+                #message-chat #chat-avatar { width:50px !important; height:50px !important; border:2px solid #d6b65b; }
+                #message-chat #chat-title { display:block; font-size:16px; line-height:1.35; }
+                #message-chat #chat-username { margin-top:3px; font-size:12px; }
+                #message-chat #chat-history { min-height:260px !important; max-height:58vh !important; margin:18px 0 !important; padding:16px !important; border:1px solid #263a54; border-radius:16px; background:rgba(5,12,22,.58); display:flex; flex-direction:column; gap:12px; }
+                #message-chat .aeron-chat-composer { display:flex; align-items:center; gap:10px !important; flex-wrap:nowrap !important; padding:12px !important; border:1px solid #3a506d !important; border-radius:17px !important; background:#101d30 !important; }
+                #message-chat #chat-input { min-width:0 !important; min-height:46px; padding:12px 16px !important; border:1px solid #304762 !important; background:#17263b !important; }
+                #message-chat .aeron-clip-button, #message-chat .aeron-send-button { flex:0 0 44px; width:44px; height:44px; border-radius:13px; }
+                @media(max-width:600px) { #message-chat.aeron-chat { padding:13px !important; border-radius:16px !important; } #message-chat #chat-history { min-height:220px !important; max-height:55vh !important; padding:11px !important; } #message-chat .aeron-chat-composer { gap:6px !important; padding:7px !important; } #message-chat .aeron-clip-button, #message-chat .aeron-send-button { flex-basis:38px; width:38px; height:38px; } #message-chat #chat-input { min-height:42px; padding:10px 11px !important; font-size:14px; } }
+            </style>
             <!-- MENSAGENS -->
             <section id="messages-section" class="panel">
                 <div class="section-heading">
@@ -21564,13 +21588,13 @@ def aeron_mobile_home():
         <!-- NAVEGAÇÃO INFERIOR -->
 
         <nav class="bottom-nav" aria-label="Navegação principal">
-            <button id="nav-feed" class="active" onclick="mostrarFeed()"><span>🏠</span>Feed</button>
-            <button id="nav-notifications" onclick="mostrarNotificacoes()"><span>🔔</span>Notificações</button>
-            <button id="nav-messages" onclick="abrirMensagens()"><span>✉️</span>Mensagem</button>
-            <button id="nav-create" class="create-nav" onclick="mostrarCriar()"><span>+</span>Criar</button>
-            <button id="nav-friends" onclick="abrirAmigos()"><span>👥</span>Amigos</button>
-            <button id="nav-auto" onclick="window.location.href='/auto'"><span>🚗</span>Auto</button>
-            <button id="nav-profile" onclick="mostrarPerfil()"><span>👤</span>Perfil</button>
+            <button id="nav-feed" class="active" type="button" onclick="aeronNavegarSecao('feed')"><span>🏠</span>Feed</button>
+            <button id="nav-notifications" type="button" onclick="aeronNavegarSecao('notifications')"><span>🔔</span>Notificações</button>
+            <button id="nav-messages" type="button" onclick="aeronNavegarSecao('messages')"><span>✉️</span>Mensagem</button>
+            <button id="nav-create" class="create-nav" type="button" onclick="aeronNavegarSecao('create')"><span>+</span>Criar</button>
+            <button id="nav-friends" type="button" onclick="aeronNavegarSecao('friends')"><span>👥</span>Amigos</button>
+            <button id="nav-auto" type="button" onclick="aeronNavegarSecao('auto')"><span>🚗</span>Auto</button>
+            <button id="nav-profile" type="button" onclick="aeronNavegarSecao('profile')"><span>👤</span>Perfil</button>
         </nav>
 
         <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
@@ -21755,6 +21779,14 @@ def aeron_mobile_home():
                 document.getElementById("menu").style.display = "none";
             }
 
+
+            function aeronNavegarSecao(secao) {
+                const partes = String(window.location.pathname || "").split("/").filter(Boolean);
+                const modo = ["mobile", "desktop", "tkinter"].includes(partes[0]) ? partes[0] : "desktop";
+                const rotas = {feed:"feed", notifications:"notificacoes", messages:"messages", create:"create", friends:"friends", profile:"profile", auto:"auto"};
+                if (!rotas[secao]) return;
+                window.location.assign("/" + modo + "/" + rotas[secao]);
+            }
 
             function atualizarNavegacao(ativo) {
 
@@ -23126,7 +23158,7 @@ def aeron_mobile_home():
                         const card = document.createElement("div");
                         card.className = "aeron-inbox-card";
                         const avatarLink = document.createElement("a");
-                        avatarLink.href = "/desktop/profile/" + encodeURIComponent(pessoa.public_id||pessoa.id);
+                        avatarLink.href = "/" + ( ["mobile","desktop","tkinter"].includes(window.location.pathname.split("/")[1]) ? window.location.pathname.split("/")[1] : "desktop") + "/profile/" + encodeURIComponent(pessoa.public_id||pessoa.id);
                         avatarLink.onclick = ev => ev.stopPropagation();
                         const avatar = document.createElement("img");
                         avatar.className = "aeron-inbox-avatar";
@@ -23763,7 +23795,17 @@ def aeron_mobile_home():
                         }
                         abrirPerfilPublico(p.id);
                     };
-                    const msg = document.createElement("button"); msg.className = "publish-button"; msg.style.background = "#334155"; msg.style.color = "white"; msg.textContent = "✉ Enviar mensagem"; msg.onclick = () => { abrirMensagens().then(() => abrirConversa({id:p.id,nome:p.nome,username:p.username,avatar:p.avatar,google_picture:p.google_picture})); };
+                    const msg = document.createElement("button"); msg.className = "publish-button"; msg.style.background = "#334155"; msg.style.color = "white"; msg.textContent = "✉ Enviar mensagem"; msg.onclick = async () => {
+                        try {
+                            if (!(await garantirUtilizadorAtual())) throw new Error("A sessão expirou.");
+                            if (Number(p.id) === Number(utilizador.id)) throw new Error("Não podes iniciar uma conversa contigo próprio.");
+                            const rr = await fetch("/users/" + encodeURIComponent(p.id) + "/profile?viewer_id=" + encodeURIComponent(utilizador.id), {credentials:"same-origin",cache:"no-store",headers:{"Accept":"application/json"}});
+                            const destino = await rr.json();
+                            if (!rr.ok || !destino || Number(destino.id) !== Number(p.id)) throw new Error(destino.error || "Não foi possível identificar o destinatário.");
+                            await abrirMensagens();
+                            await abrirConversa({id:destino.id,public_id:destino.public_id||null,nome:destino.nome||destino.username,username:destino.username||"",avatar:destino.avatar||"default",role:destino.role||"user"});
+                        } catch (e) { alert(e.message || "Não foi possível abrir a conversa."); }
+                    };
                     const voice = document.createElement("button"); voice.className = "publish-button"; voice.style.background = "#263b57"; voice.style.color = "#f5d77e"; voice.textContent = "📞 Ligar"; voice.onclick = () => iniciarChamadaPrivada(p.id,"voice");
                     const video = document.createElement("button"); video.className = "publish-button"; video.style.background = "#263b57"; video.style.color = "#f5d77e"; video.textContent = "📹 Videochamada"; video.onclick = () => iniciarChamadaPrivada(p.id,"video");
                     const options=document.createElement("button");options.className="publish-button";options.style.background="#334155";options.style.color="white";options.textContent="⋮ Opções";
@@ -24513,6 +24555,13 @@ def aeron_mobile_home():
                 const destinoId = Number(destinoRaw || 0);
                 if (!destinoId || !Number.isSafeInteger(destinoId) || destinoId <= 0) {
                     await iniciar();
+                    const rota = String(window.location.pathname || "").split("/").filter(Boolean).pop() || "home";
+                    if (rota === "messages" || rota === "mensagens") await abrirMensagens();
+                    else if (rota === "notifications" || rota === "notificacoes") await mostrarNotificacoes();
+                    else if (rota === "friends") abrirAmigos();
+                    else if (rota === "create") mostrarCriar();
+                    else if (rota === "profile") await mostrarPerfil();
+                    else mostrarFeed();
                     return;
                 }
 
@@ -24627,6 +24676,13 @@ def aeron_mobile_home():
     return response
 
 
+@app.route("/desktop/feed", methods=["GET"])
+@app.route("/desktop/notificacoes", methods=["GET"])
+@app.route("/desktop/messages", methods=["GET"])
+@app.route("/desktop/mensagens", methods=["GET"])
+@app.route("/desktop/create", methods=["GET"])
+@app.route("/desktop/friends", methods=["GET"])
+@app.route("/desktop/profile", methods=["GET"])
 @app.route("/desktop/home", methods=["GET"])
 def aeron_desktop_home():
     '''Versão web independente: mantém o design AERON, sem leitor/ações QR.'''
@@ -24814,6 +24870,13 @@ body:before{content:"AERON TKINTER";position:fixed;left:24px;bottom:15px;color:#
     return result
 
 
+@app.route("/tkinter/feed", methods=["GET"])
+@app.route("/tkinter/notificacoes", methods=["GET"])
+@app.route("/tkinter/messages", methods=["GET"])
+@app.route("/tkinter/mensagens", methods=["GET"])
+@app.route("/tkinter/create", methods=["GET"])
+@app.route("/tkinter/friends", methods=["GET"])
+@app.route("/tkinter/profile", methods=["GET"])
 @app.route("/tkinter/home", methods=["GET"])
 def aeron_tkinter_home():
     """Reutiliza a home completa do Desktop e reorganiza apenas a navegação."""
@@ -27249,6 +27312,9 @@ def _aeron_club_can_moderate(club_id, user):
     return bool(club and (club.owner_id == user.id or (member and member.role in ("owner", "moderator")) or _aeron_is_admin(user)))
 
 
+@app.route("/mobile/auto", methods=["GET"])
+@app.route("/desktop/auto", methods=["GET"])
+@app.route("/tkinter/auto", methods=["GET"])
 @app.route("/auto", methods=["GET"])
 def aeron_auto_hub():
     # A página /auto é partilhada pelas três interfaces. A origem deve ser
@@ -27581,13 +27647,14 @@ def aeron_desktop_public_profile(identifier):
     own_follow = Follow.query.filter_by(follower_id=viewer.id, followed_id=target.id).first() if not own_profile else None
     pending_follow = FollowRequest.query.filter_by(sender_id=viewer.id, receiver_id=target.id, status="pending").first() if not own_profile else None
     profile_home_url = _aeron_home_url()
+    profile_messages_url = {"mobile": "/mobile/messages", "desktop": "/desktop/messages", "tkinter": "/tkinter/messages"}[_aeron_current_ui_mode()]
     profile_actions_html = ""
     if not own_profile:
         follow_label = "Deixar de seguir" if own_follow else ("Pedido enviado · Cancelar" if pending_follow else "Seguir")
         follow_class = "secondary" if own_follow or pending_follow else "primary"
         profile_actions_html = (
             f'<div class="profile-actions"><button class="action-btn {follow_class}" id="profile-follow-btn" onclick="aeronToggleFollow()">{follow_label}</button>'
-            f'<a class="action-btn primary" href="{profile_home_url}?open_message={target.id}">✉ Enviar mensagem</a>'
+            f'<a class="action-btn primary" href="{profile_messages_url}?open_message={target.id}">✉ Enviar mensagem</a>'
             f'<button class="action-btn secondary" type="button" onclick="aeronStartPrivateCall(\'voice\')">📞 Ligar</button>'
             f'<button class="action-btn secondary" type="button" onclick="aeronStartPrivateCall(\'video\')">📹 Videochamada</button></div>'
         )
