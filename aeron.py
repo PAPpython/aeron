@@ -21896,7 +21896,10 @@ def aeron_mobile_home():
                     if (nomeEl) nomeEl.textContent = "Não foi possível carregar o utilizador";
                     if (userEl) userEl.textContent = "Atualiza a página ou inicia sessão novamente.";
 
-                    window.location.replace(window.location.pathname.startsWith("/desktop") ? "/desktop" : "/mobile");
+                    const caminhoAtual = window.location.pathname || "";
+                    const paginaEntrada = caminhoAtual.startsWith("/tkinter") ? "/tkinter" :
+                                          caminhoAtual.startsWith("/desktop") ? "/desktop" : "/mobile";
+                    window.location.replace(paginaEntrada);
 
                     return false;
                 }
@@ -24488,10 +24491,10 @@ def aeron_mobile_home():
                     return;
                 }
                 try {
-                    if (!(await garantirUtilizadorAtual())) {
-                        window.location.replace("/desktop");
-                        return;
-                    }
+                    // Inicializar os dados completos da conta antes de abrir a conversa.
+                    // Sem isto, o perfil fica com os valores iniciais "A carregar..." e "---".
+                    const perfilValido = await carregarPerfil();
+                    if (!perfilValido) return;
                     await abrirMensagens();
                     await abrirConversa({id:destinoId,username:"Utilizador",nome:"Conversa",avatar:"default"});
                     params.delete("open_message");
@@ -27075,6 +27078,11 @@ def _aeron_remember_interface_mode():
             session["aeron_ui_mode"] = requested_mode
         return
 
+    # /mobile/me é apenas uma API partilhada pelas três interfaces.
+    # Não pode transformar uma sessão Tkinter/Desktop numa sessão Mobile.
+    if path == "/mobile/me":
+        return
+
     if path == "/mobile" or path.startswith("/mobile/"):
         session["aeron_ui_mode"] = "mobile"
     elif path == "/tkinter" or path.startswith("/tkinter/"):
@@ -27192,14 +27200,16 @@ def _aeron_club_can_moderate(club_id, user):
 
 @app.route("/auto", methods=["GET"])
 def aeron_auto_hub():
+    # A página /auto é partilhada pelas três interfaces. A origem deve ser
+    # determinada pela sessão Flask, nunca pelo User-Agent do navegador.
+    # Assim, um Tkinter aberto num browser desktop continua a regressar ao Tkinter.
+    auto_home_url = _aeron_home_url()
     user = _aeron_auto_user()
     if not user:
-        user_agent = (request.headers.get("User-Agent") or "").lower()
-        is_mobile_browser = any(token in user_agent for token in ("android", "iphone", "ipad", "ipod", "mobile"))
-        return redirect("/mobile?next=/auto" if is_mobile_browser else "/desktop")
+        mode = _aeron_current_ui_mode()
+        entry_url = {"mobile": "/mobile", "tkinter": "/tkinter", "desktop": "/desktop"}[mode]
+        return redirect(entry_url + "?next=/auto")
     _aeron_auto_seed_clubs()
-    user_agent = (request.headers.get("User-Agent") or "").lower()
-    auto_home_url = "/mobile/home" if any(token in user_agent for token in ("android", "iphone", "ipad", "ipod", "mobile")) else "/desktop/home"
     return render_template_string(r'''<!doctype html>
 <html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#080d18"><link rel="icon" type="image/png" href="/static/LOGO/AERON.png"><title>AERON</title>
 <style>
@@ -27247,7 +27257,7 @@ async function leaveGroup(id){if(!confirm('Queres sair deste grupo?'))return;try
 async function deleteGroup(id){if(!confirm('Apagar este grupo e todas as mensagens?'))return;try{await api('/api/aeron/groups/'+id,{method:'DELETE'});loadGroups()}catch(e){alert(e.message)}}
 async function manageGroupRequests(id){try{const d=await api('/api/aeron/groups/'+id+'/requests');let modal=document.getElementById('aeron-group-requests-modal');if(!modal){modal=document.createElement('div');modal.id='aeron-group-requests-modal';modal.style.cssText='position:fixed;inset:0;z-index:99999;background:#020617dd;display:grid;place-items:center;padding:18px';modal.innerHTML='<section style="width:min(620px,100%);max-height:82vh;overflow:auto;background:#101d30;border:1px solid #d6ad42;border-radius:17px;padding:18px;color:#eef4ff"><div style="display:flex;justify-content:space-between;align-items:center"><h2>Pedidos para entrar no grupo</h2><button id="aeron-group-requests-close" class="btn">Fechar</button></div><div id="aeron-group-requests-list"></div></section>';document.body.append(modal);modal.querySelector('#aeron-group-requests-close').onclick=()=>modal.remove()}const box=modal.querySelector('#aeron-group-requests-list');box.innerHTML='';if(!d.items.length){box.textContent='Não existem pedidos pendentes.';return}d.items.forEach(r=>{const row=document.createElement('article');row.style.cssText='display:flex;align-items:center;gap:12px;padding:12px;margin:9px 0;background:#0b1728;border:1px solid #2d4361;border-radius:12px';const img=document.createElement('img');img.src=r.avatar||'/static/default-avatar.png';img.alt='Avatar';img.style.cssText='width:48px;height:48px;border-radius:50%;object-fit:cover';const info=document.createElement('div');info.style.flex='1';const name=document.createElement('strong');name.textContent=r.name||r.username;const user=document.createElement('div');user.style.color='#9eafc7';user.textContent='@'+r.username;info.append(name,user);const accept=document.createElement('button');accept.className='btn';accept.textContent='Aceitar';accept.onclick=()=>resolve(r.user_id,'accept',row);const reject=document.createElement('button');reject.className='btn danger';reject.textContent='Recusar';reject.onclick=()=>resolve(r.user_id,'reject',row);row.append(img,info,accept,reject);box.append(row)});async function resolve(uid,action,row){try{await api('/api/aeron/groups/'+id+'/requests',{method:'POST',body:JSON.stringify({user_id:uid,action})});row.remove();if(!box.children.length)box.textContent='Todos os pedidos foram tratados.';loadGroups()}catch(e){alert(e.message)}}}catch(e){alert(e.message)}}
 async function openCommunity(kind,key){activeCommunity={kind,key};try{const d=kind==='club'?await api('/api/auto/clubs/'+encodeURIComponent(key)):await api('/api/aeron/groups/'+key);document.getElementById('community-title').textContent=kind==='club'?d.club.name:d.group.name;document.getElementById('community-description').textContent=kind==='club'?d.club.description:d.group.description;renderCommunityMessages(d.posts||d.messages||[]);document.getElementById('community-chat').style.display='block';}catch(e){alert(e.message)}}
-function renderCommunityMessages(items){const box=document.getElementById('community-messages');box.innerHTML=items.map(m=>{const dt=m.created_at?new Date(m.created_at).toLocaleString('pt-PT'):'Data indisponível';const role=m.role==='moderator'?'MODERADOR':m.role==='owner'?'PROPRIETÁRIO':'';const profile=m.user_id?`<a href="/desktop/profile/${encodeURIComponent(m.public_id||m.user_id)}" style="display:flex;align-items:center;gap:10px;color:#e5c76b;text-decoration:none"><img src="${esc(m.avatar||'/avatar/default.png')}" alt="Avatar" style="width:40px;height:40px;border-radius:50%;object-fit:cover;border:1px solid #526985"><span><strong style="display:block">${esc(m.name||m.username||'Utilizador')}</strong>${role?`<small style="color:#8fc5ff;font-weight:800">${role}</small>`:''}</span></a>`:`<strong>${esc(m.name||m.username||'Utilizador')}</strong>`;const del=m.user_id===currentUserId||m.can_delete?`<button class="btn danger" onclick="deleteCommunityMessage(${Number(m.id)})">Apagar</button>`:'';return `<article class="card"><div class="actions" style="justify-content:space-between;align-items:center">${profile}${del}</div><p style="white-space:pre-wrap">${esc(m.body||m.message||'')}</p>${m.image_url?`<img class="item-img" src="${esc(m.image_url)}" loading="lazy">`:''}<small class="muted">${esc(dt)}</small></article>`}).join('')||'<div class="empty">Ainda não há mensagens. Começa a conversa!</div>';box.scrollTop=box.scrollHeight}
+function renderCommunityMessages(items){const box=document.getElementById('community-messages');box.innerHTML=items.map(m=>{const dt=m.created_at?new Date(m.created_at).toLocaleString('pt-PT'):'Data indisponível';const role=m.role==='moderator'?'MODERADOR':m.role==='owner'?'PROPRIETÁRIO':'';const profile=m.user_id?`<a href="{{ auto_profile_prefix }}/${encodeURIComponent(m.public_id||m.user_id)}" style="display:flex;align-items:center;gap:10px;color:#e5c76b;text-decoration:none"><img src="${esc(m.avatar||'/avatar/default.png')}" alt="Avatar" style="width:40px;height:40px;border-radius:50%;object-fit:cover;border:1px solid #526985"><span><strong style="display:block">${esc(m.name||m.username||'Utilizador')}</strong>${role?`<small style="color:#8fc5ff;font-weight:800">${role}</small>`:''}</span></a>`:`<strong>${esc(m.name||m.username||'Utilizador')}</strong>`;const del=m.user_id===currentUserId||m.can_delete?`<button class="btn danger" onclick="deleteCommunityMessage(${Number(m.id)})">Apagar</button>`:'';return `<article class="card"><div class="actions" style="justify-content:space-between;align-items:center">${profile}${del}</div><p style="white-space:pre-wrap">${esc(m.body||m.message||'')}</p>${m.image_url?`<img class="item-img" src="${esc(m.image_url)}" loading="lazy">`:''}<small class="muted">${esc(dt)}</small></article>`}).join('')||'<div class="empty">Ainda não há mensagens. Começa a conversa!</div>';box.scrollTop=box.scrollHeight}
 async function deleteCommunityMessage(id){if(!activeCommunity||!confirm('Apagar esta mensagem/fotografia?'))return;try{const url=activeCommunity.kind==='club'?`/api/auto/clubs/${encodeURIComponent(activeCommunity.key)}/posts/${id}`:`/api/aeron/groups/${activeCommunity.key}/messages/${id}`;await api(url,{method:'DELETE'});await openCommunity(activeCommunity.kind,activeCommunity.key)}catch(e){alert(e.message)}}
 function closeCommunityChat(){document.getElementById('community-chat').style.display='none';activeCommunity=null}
 document.getElementById('community-message-form').addEventListener('submit',async e=>{e.preventDefault();if(!activeCommunity)return;const data=await formDataWithUploadedImage(e.target,'image_file','image_url');try{const url=activeCommunity.kind==='club'?`/api/auto/clubs/${encodeURIComponent(activeCommunity.key)}/posts`:`/api/aeron/groups/${activeCommunity.key}/messages`;await api(url,{method:'POST',body:JSON.stringify(data)});e.target.reset();await openCommunity(activeCommunity.kind,activeCommunity.key)}catch(x){alert(x.message)}})
@@ -27258,7 +27268,7 @@ async function removeListing(id){if(!confirm('Queres remover este anúncio?'))re
 async function loadMarket(){const q=new URLSearchParams();const term=document.getElementById('market-search').value.trim();const cat=document.getElementById('market-category').value;const brand=document.getElementById('market-brand').value.trim();const model=document.getElementById('market-model').value.trim();const year=document.getElementById('market-year').value.trim();const minp=document.getElementById('market-min-price').value.trim();const maxp=document.getElementById('market-max-price').value.trim();if(term)q.set('q',term);if(cat)q.set('category',cat);if(brand)q.set('brand',brand);if(model)q.set('model',model);if(year)q.set('year',year);if(minp)q.set('min_price',minp);if(maxp)q.set('max_price',maxp);const d=await api('/api/marketplace?'+q);document.getElementById('market-list').innerHTML=d.items.length?d.items.map(v=>`<article class="card">${v.image_url?`<img class="item-img" src="${esc(v.image_url)}" loading="lazy">`:''}<h3>${esc(v.title)}</h3><div class="price">${Number(v.price).toLocaleString('pt-PT',{style:'currency',currency:'EUR'})}</div><p class="muted">${esc([v.brand,v.model,v.year,v.location].filter(Boolean).join(' · '))}</p><p>${esc(v.description)}</p><span class="tag">${esc(v.category)}</span><span class="tag">${esc(v.condition)}</span><p class="muted">Vendedor: @${esc(v.seller_username)}</p>${v.seller_id===currentUserId?`<div class="actions"><button class="btn danger" onclick="removeListing(${v.id})">Remover anúncio</button></div>`:''}</article>`).join(''):'<div class="empty">Não foram encontrados anúncios.</div>'}
 async function loadNews(category){const box=document.getElementById('news-list');box.innerHTML='<div class="empty">A procurar notícias recentes...</div>';try{const d=await api('/api/auto/news?category='+encodeURIComponent(category));box.innerHTML=d.items.length?d.items.map(n=>`<article class="card"><h3><a href="${esc(n.url)}" target="_blank" rel="noopener noreferrer">${esc(n.title)}</a></h3><p class="muted">${esc(n.source||'Fonte externa')} · ${esc(n.published||'')}</p><p>${esc(n.description||'')}</p><a class="btn" href="${esc(n.url)}" target="_blank" rel="noopener noreferrer">Ler notícia</a></article>`).join(''):'<div class="empty">Não foi possível obter notícias neste momento.</div>'}catch(e){box.innerHTML='<div class="empty">Feed temporariamente indisponível.</div>'}}
 loadGarage();
-</script></body></html>''', current_user_id=user.id, is_admin=_aeron_is_admin(user), auto_home_url=auto_home_url)
+</script></body></html>''', current_user_id=user.id, is_admin=_aeron_is_admin(user), auto_home_url=auto_home_url, auto_profile_prefix={"/mobile":"/mobile/profile", "/tkinter":"/tkinter/profile", "/desktop":"/desktop/profile"}[auto_home_url.rsplit("/home", 1)[0]])
 
 
 
