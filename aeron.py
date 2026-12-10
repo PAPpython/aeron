@@ -5681,10 +5681,9 @@ def enviar_mensagem():
     if int(utilizador_autenticado.id) != from_user:
         return jsonify(error="Não podes enviar mensagens em nome de outro utilizador."), 403
 
-    # Mensagens privadas entre membros desativadas; o bot oficial mantém o envio automatizado.
-    if str(getattr(utilizador_autenticado, "role", "")).lower() != "bot":
-        return jsonify(status="error", code="PRIVATE_MESSAGES_DISABLED",
-                       error="O envio de mensagens privadas entre utilizadores está temporariamente desativado."), 403
+    # O envio de mensagens privadas entre utilizadores está ativo em todas as
+    # interfaces (Mobile, Desktop e Tkinter). Mantêm-se abaixo as validações
+    # de autenticação, bloqueios, privacidade, estado da conta e moderação.
 
     texto = (data.get("texto") or "").strip()
     reply_to_id = data.get("reply_to_id")
@@ -21261,9 +21260,31 @@ def aeron_mobile_home():
                         </div>
                     </div>
                     <div id="chat-history" style="max-height:52vh;min-height:180px;overflow-y:auto;margin:15px 0;overscroll-behavior:contain"></div>
-                    <div class="aeron-chat-composer" style="padding:14px 16px;border:1px solid #334155;border-radius:16px;background:#101b2c;color:#b8c5d8;line-height:1.6;text-align:center">
-                        ✉️ O envio de mensagens privadas entre utilizadores está temporariamente desativado.
-                    </div>
+                    <form id="chat-form" class="aeron-chat-composer" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:9px;border:1px solid #334155;border-radius:18px;background:#101b2c">
+                        <div class="aeron-clip-wrap">
+                            <button class="aeron-clip-button" type="button" title="Anexar ficheiro" aria-label="Anexar ficheiro" onclick="alternarMenuAnexos()">＋</button>
+                            <div id="chat-attach-menu" class="aeron-attach-menu" hidden>
+                                <label for="chat-image-file">🖼️ <span>Enviar fotografia</span></label>
+                                <label for="chat-video-file">🎬 <span>Enviar vídeo</span></label>
+                                <label for="chat-audio-file">🎵 <span>Enviar áudio</span></label>
+                                <label for="chat-document-file">📄 <span>Enviar documento</span></label>
+                                <label style="font-size:12px"><input id="chat-view-once" type="checkbox" style="width:auto;margin:0"> Ver fotografia uma só vez</label>
+                            </div>
+                        </div>
+                        <input id="chat-image-file" type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden onchange="enviarAnexoMensagem(this,'image',document.getElementById('chat-view-once').checked)">
+                        <input id="chat-video-file" type="file" accept="video/mp4,video/webm,video/quicktime" hidden onchange="enviarAnexoMensagem(this,'video',false)">
+                        <input id="chat-audio-file" type="file" accept="audio/webm,audio/ogg,audio/mpeg,audio/mp4,audio/wav" hidden onchange="enviarAnexoMensagem(this,'audio',false)">
+                        <input id="chat-document-file" type="file" accept=".pdf,.doc,.docx,.txt,.odt,.rtf,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain" hidden onchange="enviarAnexoMensagem(this,'document',false)">
+                        <input id="chat-input" type="text" maxlength="4000" autocomplete="off" placeholder="Escreve uma mensagem..." aria-label="Escreve uma mensagem" style="flex:1;min-width:120px;padding:12px 14px;border:0;outline:0;border-radius:22px;background:#17263b;color:#eef4ff;font:inherit">
+                        <button id="chat-mic-button" class="aeron-clip-button" type="button" title="Gravar mensagem de voz" aria-label="Gravar mensagem de voz" onclick="gravarAudioAeron()">🎙️</button>
+                        <button id="chat-send-text" class="aeron-send-button" type="submit" title="Enviar mensagem" aria-label="Enviar mensagem">➤</button>
+                        <div id="chat-recording-panel" class="aeron-recording-panel" hidden>
+                            <span class="aeron-record-dot"></span><span id="chat-recording-time">0:00</span>
+                            <div class="aeron-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+                            <button class="aeron-record-cancel" type="button" title="Cancelar gravação" onclick="cancelarGravacaoAeron()">✕</button>
+                            <button class="aeron-record-send" type="button" title="Enviar gravação" onclick="enviarGravacaoAeron()">➤</button>
+                        </div>
+                    </form>
                 </div>
             </section>
 
@@ -30758,9 +30779,8 @@ def aeron_upload_message():
     user = mobile_user_atual()
     if not user:
         return jsonify(error="Inicia sessão."), 401
-    if str(getattr(user, "role", "")).lower() != "bot":
-        return jsonify(status="error", code="PRIVATE_MESSAGES_DISABLED",
-                       error="O envio de mensagens e anexos privados entre utilizadores está desativado."), 403
+    # Anexos privados permitidos para utilizadores autenticados; as validações
+    # de conta, bloqueio, conversa e moderação continuam a ser aplicadas.
     try:
         to_user_id = int(request.form.get("to_user_id"))
     except (TypeError, ValueError):
@@ -30773,6 +30793,12 @@ def aeron_upload_message():
     destinatario = db.session.get(User, to_user_id)
     if not destinatario or user.id == to_user_id:
         return jsonify(error="Destinatário inválido."), 404
+    if _aeron_is_bot_account(user) or _aeron_is_bot_account(destinatario):
+        return jsonify(error="Não é possível enviar anexos para a conta AERON BOT."), 403
+    if getattr(user, "apagado", False) or getattr(user, "banido", False) or getattr(user, "bloqueado", False):
+        return jsonify(error="A tua conta não pode enviar mensagens."), 403
+    if getattr(destinatario, "apagado", False) or getattr(destinatario, "bloqueado", False):
+        return jsonify(error="Este utilizador não está disponível para receber mensagens."), 403
     if existe_bloqueio(user.id, to_user_id):
         return jsonify(error="Não é possível enviar anexos a este utilizador."), 403
     mime = (ficheiro.mimetype or "").lower().split(";", 1)[0].strip()
@@ -30788,6 +30814,9 @@ def aeron_upload_message():
         return jsonify(error="A visualização única está disponível apenas para fotografias."), 400
     menor, maior = sorted((user.id, to_user_id))
     conversa = MessageConversation.query.filter_by(user1_id=menor, user2_id=maior).first()
+    conta_publica = destinatario.mostrar_jpublicamente if destinatario.mostrar_jpublicamente is not None else True
+    if not conta_publica and not Follow.query.filter_by(follower_id=user.id, followed_id=to_user_id).first():
+        return jsonify(error="Esta conta é privada. Tens de aguardar que o teu pedido para seguir seja aceite."), 403
     if conversa and conversa.status == "blocked":
         return jsonify(error="Esta conversa está bloqueada."), 403
     if conversa and conversa.status == "pending" and conversa.requested_by_id != user.id:
@@ -31353,8 +31382,9 @@ def aeron_private_call_page(call_id):
     if not call or user.id not in (call.caller_id,call.callee_id): return "Chamada não encontrada.",404
     peer_id=call.callee_id if user.id==call.caller_id else call.caller_id
     peer=db.session.get(User,peer_id)
+    home_url_json = json.dumps(_aeron_home_url())
     return render_template_string(r'''<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Chamada AERON</title><style>body{margin:0;background:#080d18;color:#eef4ff;font:15px Arial;display:grid;min-height:100vh;place-items:center}.card{width:min(720px,92vw);background:#101d30;border:1px solid #c9a84f;border-radius:20px;padding:24px;text-align:center}.video{width:min(320px,100%);background:#020617;border-radius:14px;max-height:250px}.btn{border:0;border-radius:50px;padding:13px 18px;margin:6px;cursor:pointer;background:#30445f;color:white}.red{background:#bd3434}.gold{background:#e4c46a;color:#111827}</style><main class="card"><h1 id="heading">📞 Chamada AERON</h1><p id="status">A preparar ligação com '''+str(escape(peer.username))+'''…</p><video id="local" class="video" autoplay playsinline muted></video><video id="remote" class="video" autoplay playsinline></video><p><button id="mute" class="btn">🎙️ Mutar</button><button id="camera" class="btn">📷 Câmara</button><button id="end" class="btn red">☎️ Desligar</button></p></main><script>
-const CALL_ID='''+json.dumps(call.id)+''',MODE='''+json.dumps(call.mode)+''',IS_CALLER='''+json.dumps(user.id==call.caller_id)+''';let pc=null,stream=null,timer=null,muted=false,cam=false,endedLocally=false,tonePlayed=false;const $=id=>document.getElementById(id);function playHangupTone(){if(tonePlayed)return;tonePlayed=true;try{const C=window.AudioContext||window.webkitAudioContext;if(!C)return;const c=new C(),o=c.createOscillator(),g=c.createGain();o.type='sine';o.frequency.value=425;g.gain.setValueAtTime(.0001,c.currentTime);g.gain.exponentialRampToValueAtTime(.12,c.currentTime+.03);g.gain.setValueAtTime(.12,c.currentTime+.22);g.gain.exponentialRampToValueAtTime(.0001,c.currentTime+.42);o.connect(g);g.connect(c.destination);o.start();o.stop(c.currentTime+.44);o.onended=()=>c.close()}catch(e){}}async function api(url,opts={}){const r=await fetch(url,{credentials:'same-origin',...opts,headers:{'Content-Type':'application/json',...(opts.headers||{})}});const d=await r.json();if(!r.ok)throw Error(d.error||'Erro');return d}async function send(type,payload){return api('/api/aeron/private-calls/'+CALL_ID+'/signals',{method:'POST',body:JSON.stringify({type,payload})})}async function setup(){try{stream=await navigator.mediaDevices.getUserMedia({audio:true,video:MODE==='video'});$('local').srcObject=stream;pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});stream.getTracks().forEach(t=>pc.addTrack(t,stream));pc.onicecandidate=e=>{if(e.candidate)send('ice',e.candidate.toJSON()).catch(()=>{})};pc.ontrack=e=>$('remote').srcObject=e.streams[0];if(IS_CALLER){const o=await pc.createOffer();await pc.setLocalDescription(o);await send('offer',o)}$('status').textContent='Ligado · '+(MODE==='video'?'vídeo':'voz');timer=setInterval(poll,650)}catch(e){$('status').textContent='Não foi possível iniciar: '+e.message}}async function poll(){try{const d=await api('/api/aeron/private-calls/'+CALL_ID+'/signals');if(d.status_call==='ended'||d.status_call==='declined'){if(!endedLocally){playHangupTone();$('status').textContent='Chamada terminada.'}await cleanup(false);if(!endedLocally){endedLocally=true;setTimeout(()=>location.replace('/desktop/home'),1100)}return}for(const s of d.signals){if(s.type==='offer'){await pc.setRemoteDescription(s.payload);const a=await pc.createAnswer();await pc.setLocalDescription(a);await send('answer',a)}else if(s.type==='answer'){await pc.setRemoteDescription(s.payload)}else if(s.type==='ice'){try{await pc.addIceCandidate(s.payload)}catch(e){}}}}catch(e){}}$('mute').onclick=()=>{muted=!muted;stream.getAudioTracks().forEach(t=>t.enabled=!muted);$('mute').textContent=muted?'🔊 Ativar microfone':'🎙️ Mutar'};$('camera').onclick=async()=>{try{if(!cam){const v=await navigator.mediaDevices.getUserMedia({video:true});v.getVideoTracks().forEach(t=>pc.addTrack(t,stream));$('local').srcObject=new MediaStream([...stream.getTracks(),...v.getTracks()]);cam=true}else{const sender=pc.getSenders().find(x=>x.track&&x.track.kind==='video');if(sender)await sender.replaceTrack(null);cam=false}$('camera').textContent=cam?'📷 Desligar câmara':'📷 Ligar câmara'}catch(e){alert(e.message)}};async function cleanup(callEnd=true){if(timer)clearInterval(timer);if(callEnd){endedLocally=true;await api('/api/aeron/private-calls/'+CALL_ID+'/end',{method:'POST',body:'{}'}).catch(()=>{});playHangupTone()}if(pc)pc.close();if(stream)stream.getTracks().forEach(t=>t.stop());$('local').srcObject=null;$('remote').srcObject=null}$('end').onclick=()=>cleanup(true).then(()=>{ $('status').textContent='Chamada terminada.';setTimeout(()=>location.replace('/desktop/home'),1100)});window.addEventListener('beforeunload',()=>{if(pc)pc.close();if(stream)stream.getTracks().forEach(t=>t.stop())});setup();</script></html>''')
+const CALL_ID='''+json.dumps(call.id)+''',MODE='''+json.dumps(call.mode)+''',IS_CALLER='''+json.dumps(user.id==call.caller_id)+''',HOME_URL='''+home_url_json+''';let pc=null,stream=null,timer=null,muted=false,cam=false,endedLocally=false,tonePlayed=false;const $=id=>document.getElementById(id);function playHangupTone(){if(tonePlayed)return;tonePlayed=true;try{const C=window.AudioContext||window.webkitAudioContext;if(!C)return;const c=new C(),o=c.createOscillator(),g=c.createGain();o.type='sine';o.frequency.value=425;g.gain.setValueAtTime(.0001,c.currentTime);g.gain.exponentialRampToValueAtTime(.12,c.currentTime+.03);g.gain.setValueAtTime(.12,c.currentTime+.22);g.gain.exponentialRampToValueAtTime(.0001,c.currentTime+.42);o.connect(g);g.connect(c.destination);o.start();o.stop(c.currentTime+.44);o.onended=()=>c.close()}catch(e){}}async function api(url,opts={}){const r=await fetch(url,{credentials:'same-origin',...opts,headers:{'Content-Type':'application/json',...(opts.headers||{})}});const d=await r.json();if(!r.ok)throw Error(d.error||'Erro');return d}async function send(type,payload){return api('/api/aeron/private-calls/'+CALL_ID+'/signals',{method:'POST',body:JSON.stringify({type,payload})})}async function setup(){try{stream=await navigator.mediaDevices.getUserMedia({audio:true,video:MODE==='video'});$('local').srcObject=stream;pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});stream.getTracks().forEach(t=>pc.addTrack(t,stream));pc.onicecandidate=e=>{if(e.candidate)send('ice',e.candidate.toJSON()).catch(()=>{})};pc.ontrack=e=>$('remote').srcObject=e.streams[0];if(IS_CALLER){const o=await pc.createOffer();await pc.setLocalDescription(o);await send('offer',o)}$('status').textContent='Ligado · '+(MODE==='video'?'vídeo':'voz');timer=setInterval(poll,650)}catch(e){$('status').textContent='Não foi possível iniciar: '+e.message}}async function poll(){try{const d=await api('/api/aeron/private-calls/'+CALL_ID+'/signals');if(d.status_call==='ended'||d.status_call==='declined'){if(!endedLocally){playHangupTone();$('status').textContent='Chamada terminada.'}await cleanup(false);if(!endedLocally){endedLocally=true;setTimeout(()=>location.replace(HOME_URL),1100)}return}for(const s of d.signals){if(s.type==='offer'){await pc.setRemoteDescription(s.payload);const a=await pc.createAnswer();await pc.setLocalDescription(a);await send('answer',a)}else if(s.type==='answer'){await pc.setRemoteDescription(s.payload)}else if(s.type==='ice'){try{await pc.addIceCandidate(s.payload)}catch(e){}}}}catch(e){}}$('mute').onclick=()=>{muted=!muted;stream.getAudioTracks().forEach(t=>t.enabled=!muted);$('mute').textContent=muted?'🔊 Ativar microfone':'🎙️ Mutar'};$('camera').onclick=async()=>{try{if(!cam){const v=await navigator.mediaDevices.getUserMedia({video:true});v.getVideoTracks().forEach(t=>pc.addTrack(t,stream));$('local').srcObject=new MediaStream([...stream.getTracks(),...v.getTracks()]);cam=true}else{const sender=pc.getSenders().find(x=>x.track&&x.track.kind==='video');if(sender)await sender.replaceTrack(null);cam=false}$('camera').textContent=cam?'📷 Desligar câmara':'📷 Ligar câmara'}catch(e){alert(e.message)}};async function cleanup(callEnd=true){if(timer)clearInterval(timer);if(callEnd){endedLocally=true;await api('/api/aeron/private-calls/'+CALL_ID+'/end',{method:'POST',body:'{}'}).catch(()=>{});playHangupTone()}if(pc)pc.close();if(stream)stream.getTracks().forEach(t=>t.stop());$('local').srcObject=null;$('remote').srcObject=null}$('end').onclick=()=>cleanup(true).then(()=>{ $('status').textContent='Chamada terminada.';setTimeout(()=>location.replace(HOME_URL),1100)});window.addEventListener('beforeunload',()=>{if(pc)pc.close();if(stream)stream.getTracks().forEach(t=>t.stop())});setup();</script></html>''')
 
 # Automatic web-client update prompt and pinned announcements. Reloading preserves the Flask session cookie.
 
