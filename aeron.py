@@ -23905,20 +23905,35 @@ def aeron_mobile_home():
             // =============================================
 
             async function iniciarChamadaPrivada(destinatarioId, modo) {
-                // Abrir a janela durante o clique evita que Safari/Chrome mobile bloqueiem a chamada
-                // depois do await da criação da sessão no servidor.
-                let callWindow = null;
-                try { callWindow = window.open("about:blank", "_blank"); } catch (_) {}
                 try {
-                    if (!(await garantirUtilizadorAtual()) || !utilizador || !utilizador.id) throw new Error("A tua sessão expirou. Inicia sessão novamente.");
-                    const r = await fetch("/api/aeron/private-calls", {method:"POST", credentials:"same-origin", headers:{"Content-Type":"application/json"}, body:JSON.stringify({to_user_id:Number(destinatarioId), mode:modo})});
-                    let d = {}; try { d = await r.json(); } catch (_) {}
-                    if (!r.ok) throw new Error(d.error || "Não foi possível iniciar a chamada.");
-                    if (!d.url) throw new Error("O servidor não devolveu o endereço da chamada.");
-                    if (callWindow && !callWindow.closed) { callWindow.location.replace(d.url); }
-                    else { window.location.assign(d.url); }
+                    if (!(await garantirUtilizadorAtual()) || !utilizador || !utilizador.id) {
+                        throw new Error("A tua sessão expirou. Inicia sessão novamente.");
+                    }
+
+                    const r = await fetch("/api/aeron/private-calls", {
+                        method: "POST",
+                        credentials: "same-origin",
+                        headers: {"Content-Type": "application/json"},
+                        body: JSON.stringify({
+                            to_user_id: Number(destinatarioId),
+                            mode: modo
+                        })
+                    });
+
+                    let d = {};
+                    try { d = await r.json(); } catch (_) {}
+
+                    if (!r.ok) {
+                        throw new Error(d.error || d.msg || "Não foi possível iniciar a chamada.");
+                    }
+                    if (!d.url) {
+                        throw new Error("O servidor não devolveu o endereço da chamada.");
+                    }
+
+                    // No Android WebView, abrir a chamada na janela atual evita window.open/about:blank.
+                    window.location.assign(d.url);
                 } catch (e) {
-                    if (callWindow && !callWindow.closed) { try { callWindow.close(); } catch (_) {} }
+                    console.error("[AERON CALL]", e);
                     alert(e.message || "Erro ao iniciar chamada.");
                 }
             }
@@ -27768,7 +27783,35 @@ const AERON_VIEWER_ID={{ viewer_id|tojson }};
 const AERON_TARGET_ID={{ target_id|tojson }};
 const AERON_OWN_PROFILE={{ own_profile|tojson }};
 async function aeronVoteProfilePoll(pollId){const box=document.querySelector('.aeron-profile-poll[data-poll-id="'+pollId+'"]');if(!box)return;const chosen=[...box.querySelectorAll('input:checked')].map(x=>Number(x.value));const feedback=box.querySelector('.aeron-poll-feedback');if(!chosen.length){feedback.textContent='Seleciona uma opção.';return}const button=box.querySelector('.aeron-profile-vote');button.disabled=true;try{const r=await fetch('/api/aeron/polls/'+pollId+'/vote',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({option_ids:chosen})});const result=await r.json();if(!r.ok)throw new Error(result.error||result.msg||'Não foi possível guardar o voto.');feedback.textContent=result.changed?'Resposta alterada com sucesso.':'Voto guardado com sucesso.';setTimeout(()=>location.reload(),450)}catch(e){feedback.textContent=e.message;button.disabled=false}}
-async function aeronStartPrivateCall(mode){try{const r=await fetch('/api/aeron/private-calls',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({to_user_id:AERON_TARGET_ID,mode})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível iniciar a chamada.');window.open(d.url,'_blank','noopener')}catch(e){alert(e.message)}}
+async function aeronStartPrivateCall(mode) {
+    try {
+        const r = await fetch('/api/aeron/private-calls', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({
+                to_user_id: AERON_TARGET_ID,
+                mode: mode
+            })
+        });
+
+        let d = {};
+        try { d = await r.json(); } catch (_) {}
+
+        if (!r.ok) {
+            throw new Error(d.error || d.msg || 'Não foi possível iniciar a chamada.');
+        }
+        if (!d.url) {
+            throw new Error('O servidor não devolveu o endereço da chamada.');
+        }
+
+        // Manter a navegação na mesma janela para compatibilidade com Android WebView.
+        window.location.assign(d.url);
+    } catch (e) {
+        console.error('[AERON CALL]', e);
+        alert(e.message || 'Erro ao iniciar chamada.');
+    }
+}
 async function aeronToggleFollow(){const b=document.getElementById('profile-follow-btn');if(!b)return;const antes=b.textContent;b.disabled=true;try{const r=await fetch('/users/'+AERON_TARGET_ID+'/follow',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:AERON_VIEWER_ID})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível atualizar o seguimento.');if(d.pending){b.textContent='Pedido enviado · Cancelar';b.classList.remove('primary');b.classList.add('secondary')}else if(d.cancelled){b.textContent='Seguir';b.classList.remove('secondary');b.classList.add('primary')}else{b.textContent=d.following?'Deixar de seguir':'Seguir';b.classList.toggle('secondary',!!d.following);b.classList.toggle('primary',!d.following);b.disabled=false;const count=document.getElementById('profile-followers-count');if(count){const n=Number(count.textContent)||0;count.textContent=String(Math.max(0,n+(d.following?1:-1)))}}}catch(e){b.textContent=antes;alert(e.message)}finally{b.disabled=false}}
 async function aeronReportProfile(){const motivo=prompt('Motivo da denúncia:');if(!motivo)return;try{const r=await fetch('/users/'+AERON_TARGET_ID+'/report',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:AERON_VIEWER_ID,motivo})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível enviar a denúncia.');alert(d.message||d.msg||'Denúncia enviada.')}catch(e){alert(e.message)}}
 async function aeronBlockProfile(){if(!confirm('Queres bloquear este utilizador?'))return;try{const r=await fetch('/users/'+AERON_TARGET_ID+'/block',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:AERON_VIEWER_ID})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível bloquear.');alert('Utilizador bloqueado.');window.location.href='/desktop/home'}catch(e){alert(e.message)}}
