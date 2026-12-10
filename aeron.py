@@ -21427,28 +21427,48 @@ def aeron_mobile_home():
 
             <!-- AERON AI -->
             <section id="aeron-ai-section" class="panel">
-                <div class="section-heading">
-                    <h2 class="section-title">AERON AI</h2>
-                    <p class="section-subtitle">Assistente inteligente da comunidade automóvel.</p>
+                <style>
+                #aeron-ai-section{overflow:hidden}#aeron-ai-section .ai-hero{position:relative;padding:22px;border:1px solid #92783c;border-radius:18px;background:radial-gradient(circle at 90% 5%,#29486b 0,transparent 42%),linear-gradient(135deg,#0b1728,#142943 65%,#101d30);margin-bottom:14px;overflow:hidden}
+                #aeron-ai-section .ai-kicker{font-size:11px;letter-spacing:3px;color:#e7c96d;font-weight:900}#aeron-ai-section .ai-hero h2{font-size:clamp(24px,4vw,34px);margin:9px 0;color:#f5f7fb}#aeron-ai-section .ai-hero p{color:#bdcce0;line-height:1.6;max-width:720px;margin:0}
+                #aeron-ai-section .ai-pill{display:inline-flex;align-items:center;gap:7px;border:1px solid #49627f;border-radius:999px;padding:7px 10px;color:#d9e7f7;font-size:12px;margin:12px 6px 0 0;background:#08132299}
+                #aeron-ai-section .ai-tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px}#aeron-ai-section .ai-tools>*{min-width:0;flex:1 1 145px}
+                #aeron-ai-section .ai-tools button{flex:0 1 auto}#aeron-ai-section .ai-starters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0 16px}
+                #aeron-ai-section .ai-starter{padding:12px;text-align:left;background:#0b1728;border:1px solid #344d70;border-radius:12px;color:#eaf1fb;cursor:pointer;line-height:1.4}#aeron-ai-section .ai-starter:hover{border-color:#d6b65b;background:#12243a}
+                #aeron-ai-section #ai-chat-history{min-height:220px;max-height:55vh;overflow-y:auto;margin-bottom:14px;padding:12px;background:#080f1c;border:1px solid #273c59;border-radius:14px;scroll-behavior:smooth}
+                #aeron-ai-section #ai-question{width:100%;padding:14px;border-radius:12px;background:#080d18;color:white;border:1px solid #405776;resize:vertical;min-height:90px;font:inherit;line-height:1.5}
+                #aeron-ai-section .ai-send-row{display:flex;gap:9px;align-items:center;flex-wrap:wrap;margin-top:9px}#aeron-ai-section .ai-send-row button{min-height:44px}
+                #aeron-ai-section .ai-disclaimer{font-size:11px;color:#8498b2;line-height:1.5;margin:12px 2px 0}
+                @media(max-width:600px){#aeron-ai-section .ai-hero{padding:17px}#aeron-ai-section .ai-starters{grid-template-columns:1fr}#aeron-ai-section .ai-tools>*{flex-basis:100%}#aeron-ai-section #ai-chat-history{max-height:52vh;padding:9px}}
+                </style>
+                <div class="ai-hero">
+                    <div class="ai-kicker">AERON INTELLIGENCE SYSTEM</div>
+                    <h2>Mais do que respostas. Ideias em movimento.</h2>
+                    <p>A tua assistente digital AERON. Explora o universo automóvel, aprende tecnologia, organiza ideias e desenvolve projetos — com respostas claras, pensamento estruturado e atenção à segurança.</p>
+                    <span class="ai-pill">✦ Assistente inteligente</span><span class="ai-pill">⌁ Comunidade automóvel</span><span class="ai-pill">◈ Tecnologia &amp; criatividade</span>
                 </div>
                 <div class="post">
-                    <div id="ai-conversation-tools" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px">
+                    <div id="ai-conversation-tools" class="ai-tools">
                         <button type="button" class="publish-button" id="ai-new-chat">＋ Nova conversa</button>
-                        <select id="ai-conversation-select" aria-label="Conversas" style="min-width:170px;flex:1;padding:10px;border-radius:9px;background:#080d18;color:white;border:1px solid #334155"></select>
-                        <input id="ai-conversation-title" aria-label="Nome da conversa" maxlength="60" placeholder="Nome da conversa" style="min-width:150px;flex:1;padding:10px;border-radius:9px;background:#080d18;color:white;border:1px solid #334155">
+                        <select id="ai-conversation-select" aria-label="Conversas" style="padding:10px;border-radius:9px;background:#080d18;color:white;border:1px solid #334155"></select>
+                        <input id="ai-conversation-title" aria-label="Nome da conversa" maxlength="60" placeholder="Nome da conversa" style="padding:10px;border-radius:9px;background:#080d18;color:white;border:1px solid #334155">
                         <select id="ai-language" aria-label="Idioma da AERON AI" style="padding:10px;border-radius:9px;background:#080d18;color:white;border:1px solid #334155"><option value="auto">Idioma automático</option><option value="pt">Português</option><option value="en">English</option><option value="es">Español</option><option value="fr">Français</option><option value="de">Deutsch</option></select>
                         <select id="ai-user-color" aria-label="Cor das mensagens" style="padding:10px;border-radius:9px;background:#080d18;color:white;border:1px solid #334155"><option value="#263b59">Azul</option><option value="#285342">Verde</option><option value="#563b69">Roxo</option><option value="#70452f">Laranja</option><option value="#6b3546">Rosa</option><option value="#3c4655">Cinza</option></select>
                         <button type="button" id="ai-clear-chat" class="publish-button" style="background:#334155;color:white">Limpar conversa</button>
                         <button type="button" id="ai-delete-chat" class="publish-button" style="background:#7f1d1d;color:white">Apagar conversa</button>
                     </div>
-                    <div id="ai-chat-history" style="min-height:180px;max-height:55vh;overflow-y:auto;margin-bottom:14px">
-                        <div class="empty">Olá! Sou a AERON AI. Em que posso ajudar?</div>
+                    <div id="ai-chat-history" aria-live="polite"><div class="empty">Olá! Sou a AERON AI. Em que posso ajudar?</div></div>
+                    <div id="ai-starter-area" class="ai-starters">
+                        <button type="button" class="ai-starter" data-ai-prompt="Explica-me como funciona um motor de combustão, passo a passo.">⚙️ Como funciona um motor?</button>
+                        <button type="button" class="ai-starter" data-ai-prompt="Ajuda-me a comparar dois automóveis de forma justa, incluindo motor, desempenho, consumo e utilização.">🚘 Comparar automóveis</button>
+                        <button type="button" class="ai-starter" data-ai-prompt="Dá-me ideias originais para melhorar a minha comunidade automóvel AERON.">✦ Ideias para a comunidade</button>
+                        <button type="button" class="ai-starter" data-ai-prompt="Ajuda-me a planear um projeto tecnológico, dividindo-o em etapas e tarefas.">💡 Criar um projeto</button>
                     </div>
                     <form id="ai-chat-form">
-                        <textarea id="ai-question" rows="3" maxlength="4000" placeholder="Faz uma pergunta sobre automóveis..." style="width:100%;padding:13px;border-radius:10px;background:#080d18;color:white;border:1px solid #334155;resize:vertical"></textarea>
-                        <button class="publish-button" type="submit" style="margin-top:10px">Enviar pergunta</button>
+                        <textarea id="ai-question" rows="3" maxlength="4000" placeholder="Escreve a tua pergunta. A AERON AI está pronta para ajudar…"></textarea>
+                        <div class="ai-send-row"><button class="publish-button" type="submit">Enviar mensagem ↗</button><span style="font-size:11px;color:#8498b2">Enter para enviar · Shift + Enter para nova linha</span></div>
                     </form>
-                    <p id="ai-status" class="form-message" style="color:#94a3b8"></p>
+                    <p id="ai-status" class="form-message" style="color:#94a3b8" role="status" aria-live="polite"></p>
+                    <p class="ai-disclaimer">A AERON AI pode cometer erros. Confirma informação técnica, preços, dados atuais e decisões importantes. Não partilhes palavras-passe, códigos de autenticação ou dados pessoais sensíveis.</p>
                 </div>
             </section>
 
@@ -23883,13 +23903,22 @@ def aeron_mobile_home():
             // =============================================
 
             async function iniciarChamadaPrivada(destinatarioId, modo) {
+                // Abrir a janela durante o clique evita que Safari/Chrome mobile bloqueiem a chamada
+                // depois do await da criação da sessão no servidor.
+                let callWindow = null;
+                try { callWindow = window.open("about:blank", "_blank"); } catch (_) {}
                 try {
                     if (!(await garantirUtilizadorAtual()) || !utilizador || !utilizador.id) throw new Error("A tua sessão expirou. Inicia sessão novamente.");
                     const r = await fetch("/api/aeron/private-calls", {method:"POST", credentials:"same-origin", headers:{"Content-Type":"application/json"}, body:JSON.stringify({to_user_id:Number(destinatarioId), mode:modo})});
-                    const d = await r.json();
+                    let d = {}; try { d = await r.json(); } catch (_) {}
                     if (!r.ok) throw new Error(d.error || "Não foi possível iniciar a chamada.");
-                    window.open(d.url, "_blank", "noopener");
-                } catch (e) { alert(e.message || "Erro ao iniciar chamada."); }
+                    if (!d.url) throw new Error("O servidor não devolveu o endereço da chamada.");
+                    if (callWindow && !callWindow.closed) { callWindow.location.replace(d.url); }
+                    else { window.location.assign(d.url); }
+                } catch (e) {
+                    if (callWindow && !callWindow.closed) { try { callWindow.close(); } catch (_) {} }
+                    alert(e.message || "Erro ao iniciar chamada.");
+                }
             }
 
             async function abrirPerfilPublico(id) {
@@ -23985,6 +24014,7 @@ def aeron_mobile_home():
             function aiActiveChat(){return aiChats.find(c=>c.id===aiActiveChatId)||null}
             function aiRenderChats(){const select=document.getElementById("ai-conversation-select");if(!select)return;select.innerHTML="";aiChats.forEach(c=>{const o=document.createElement("option");o.value=c.id;o.textContent=c.title||"Nova conversa";select.appendChild(o)});if(aiActiveChatId&&aiChats.some(c=>c.id===aiActiveChatId))select.value=aiActiveChatId;const active=aiActiveChat();document.getElementById("ai-conversation-title").value=active?(active.title||""):"";}
             function aiRenderMessages(){const box=document.getElementById("ai-chat-history");box.innerHTML="";const c=aiActiveChat();if(!c||!c.messages.length){const empty=document.createElement("div");empty.className="empty";empty.textContent="Olá! Sou a AERON AI. Em que posso ajudar?";box.appendChild(empty);aiHistory=[];return;}aiHistory=c.messages.map(m=>({role:m.role,content:m.content}));c.messages.forEach(m=>{const el=document.createElement("div");el.className="post";el.style.cssText="margin-bottom:9px;white-space:normal;overflow-wrap:anywhere;"+(m.role==="user"?"background:"+aiUserColor+";border-color:"+aiUserColor+";margin-left:8%;":"border-color:#426b94;margin-right:8%;");const label=document.createElement("strong");label.textContent=m.role==="user"?"Tu":"AERON AI";el.appendChild(label);const body=document.createElement("div");body.style.cssText="line-height:1.7;margin-top:8px;overflow-wrap:anywhere";if(m.role==="assistant"){body.className="aeron-ai-formatted";body.innerHTML=renderAeronMarkdown(m.content)}else body.textContent=m.content;el.appendChild(body);box.appendChild(el)});box.scrollTop=box.scrollHeight;}
+            document.querySelectorAll("#aeron-ai-section [data-ai-prompt]").forEach(function(button){button.addEventListener("click",function(){const input=document.getElementById("ai-question");if(input){input.value=button.getAttribute("data-ai-prompt")||"";input.focus();}});});
             function aiInit(){try{const accountId=(typeof utilizador!=="undefined"&&utilizador&&(utilizador.id||utilizador.user_id))||document.documentElement.dataset.userId||"account";aiStorageKey="aeron_ai_chats_v2_"+String(accountId);const saved=JSON.parse(localStorage.getItem(aiStorageKey)||"{}");aiChats=Array.isArray(saved.chats)?saved.chats:[];aiActiveChatId=saved.active||null;aiLanguage=saved.language||"auto";aiUserColor=saved.color||"#263b59";}catch(e){aiChats=[]}if(!aiChats.length)aiNewChat();document.getElementById("ai-language").value=aiLanguage;document.getElementById("ai-user-color").value=aiUserColor;aiRenderChats();aiRenderMessages();}
             function abrirAeronAI() {esconderPaineis();document.getElementById("aeron-ai-section").style.display="block";document.getElementById("menu").style.display="none";atualizarNavegacao("");aiInit();document.getElementById("ai-question").focus();}
 
@@ -31641,7 +31671,7 @@ def aeron_private_call_page(call_id):
     if turn_urls and turn_user and turn_credential:
         ice_servers.append({"urls": turn_urls, "username": turn_user, "credential": turn_credential})
     ice_servers_json = json.dumps(ice_servers)
-    return render_template_string(r'''<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Chamada AERON</title><style>body{margin:0;background:#080d18;color:#eef4ff;font:15px Arial;display:grid;min-height:100vh;place-items:center}.card{width:min(720px,92vw);background:#101d30;border:1px solid #c9a84f;border-radius:20px;padding:24px;text-align:center}.video{width:min(320px,100%);background:#020617;border-radius:14px;max-height:250px;object-fit:cover}.btn{border:0;border-radius:50px;padding:13px 18px;margin:6px;cursor:pointer;background:#30445f;color:white}.red{background:#bd3434}.gold{background:#e4c46a;color:#111827}.muted{color:#a9bad1}</style><main class="card"><h1 id="heading">📞 Chamada AERON</h1><p id="status" class="muted">A preparar ligação com '''+str(escape(peer.username))+'''…</p><video id="local" class="video" autoplay playsinline muted></video><video id="remote" class="video" autoplay playsinline></video><p><button id="mute" class="btn">🎙️ Mutar</button><button id="camera" class="btn">📷 Ligar câmara</button><button id="end" class="btn red">☎️ Desligar</button></p><p class="muted">Permite o acesso ao microfone/câmara no navegador. Se a ligação não atravessar a rede, configura um servidor TURN no Render.</p></main><script>
+    return render_template_string(r'''<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Chamada AERON</title><style>*{box-sizing:border-box}html{min-height:100%;background:#080d18}body{margin:0;background:radial-gradient(ellipse at top,#142844 0%,#080d18 62%);color:#eef4ff;font:15px Arial,sans-serif;min-height:100vh;min-height:100dvh;padding:env(safe-area-inset-top) 12px env(safe-area-inset-bottom);display:flex;align-items:center;justify-content:center}.card{width:min(980px,100%);min-height:min(760px,calc(100dvh - 24px));background:rgba(16,29,48,.96);border:1px solid #806d3b;border-radius:22px;padding:clamp(14px,3vw,26px);text-align:center;display:flex;flex-direction:column;justify-content:center;box-shadow:0 20px 70px #0008}.brand{color:#e7c96d;font-size:12px;letter-spacing:3px;font-weight:800}.card h1{font-size:clamp(23px,5vw,34px);margin:9px 0}.muted{color:#a9bad1;line-height:1.55}.stage{position:relative;width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:18px auto;min-height:180px}.video-wrap{position:relative;min-width:0;background:#020617;border:1px solid #293d59;border-radius:16px;overflow:hidden;min-height:180px;display:grid;place-items:center}.video{display:block;width:100%;height:clamp(180px,42vh,440px);max-height:440px;background:#020617;object-fit:cover}.video-label{position:absolute;left:10px;bottom:10px;background:#07101dcc;color:#eaf1fb;padding:6px 9px;border-radius:8px;font-size:12px;z-index:2}.controls{display:flex;justify-content:center;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0}.btn{border:1px solid #425976;border-radius:13px;padding:13px 17px;min-height:46px;cursor:pointer;background:#263b59;color:white;font-weight:700;font-size:14px}.btn:active{transform:scale(.98)}.red{background:#a92d36;border-color:#e05b64}.gold{background:#e4c46a;color:#111827;border-color:#e4c46a}.help{font-size:12px;max-width:620px;margin:8px auto 0}.status{background:#0a1627;border:1px solid #304762;border-radius:12px;padding:11px 13px;overflow-wrap:anywhere}button:focus-visible{outline:3px solid #e4c46a;outline-offset:3px}@media(max-width:620px){body{padding:env(safe-area-inset-top) 8px env(safe-area-inset-bottom)}.card{min-height:calc(100dvh - 16px);border-radius:16px;padding:14px 10px}.stage{grid-template-columns:1fr;gap:9px;margin:12px auto}.video-wrap{min-height:150px}.video{height:clamp(150px,30vh,270px);max-height:270px}.controls{gap:7px}.btn{flex:1 1 calc(50% - 8px);padding:12px 9px;font-size:13px}.btn.red{flex-basis:100%}.help{font-size:11px}}@media(max-height:520px) and (orientation:landscape){.card{min-height:unset}.stage{grid-template-columns:repeat(2,minmax(0,1fr));margin:8px auto}.video-wrap{min-height:120px}.video{height:38vh;min-height:120px}.card h1{font-size:22px;margin:4px}}</style><main class="card"><div class="brand">A E R O N · PRIVATE CONNECTION</div><h1 id="heading">📞 Chamada AERON</h1><p id="status" class="muted status" role="status" aria-live="polite">A preparar ligação com '''+str(escape(peer.username))+'''…</p><div class="stage"><div class="video-wrap"><video id="remote" class="video" autoplay playsinline></video><span class="video-label">Outro participante</span></div><div class="video-wrap"><video id="local" class="video" autoplay playsinline muted></video><span class="video-label">A tua câmara</span></div></div><div class="controls"><button id="mute" class="btn">🎙️ Mutar</button><button id="camera" class="btn">📷 Ligar câmara</button><button id="end" class="btn red">☎️ Desligar chamada</button></div><p class="muted help">Mantém esta página aberta. Permite o acesso ao microfone e à câmara nas definições do navegador. Para redes restritivas poderá ser necessário configurar TURN no Render.</p></main><script>
 const CALL_ID='''+json.dumps(call.id)+''',MODE='''+json.dumps(call.mode)+''',IS_CALLER='''+json.dumps(user.id==call.caller_id)+''',HOME_URL='''+home_url_json+''',ICE_SERVERS='''+ice_servers_json+''';
 let pc=null,stream=null,cameraStream=null,audioTransceiver=null,videoTransceiver=null,timer=null,muted=false,cam=false,endedLocally=false,tonePlayed=false,polling=false,remoteReady=false,pendingIce=[];
 const $=id=>document.getElementById(id);
