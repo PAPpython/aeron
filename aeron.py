@@ -7729,9 +7729,15 @@ def admin_delete_user(user_identifier):
 
 @app.route("/setup/full-reset", methods=["GET", "POST"])
 def aeron_setup_full_reset():
-    """Reinicialização total da base de dados, protegida por chave temporária."""
+    """Reinstalação AERON: operação destrutiva exclusiva da administração."""
     import os
     import hmac
+
+    # A página também exige uma sessão administrativa válida; a chave temporária
+    # do Render continua a ser uma segunda proteção obrigatória.
+    admin_user = mobile_user_atual()
+    if not admin_user or not _aeron_is_admin(admin_user):
+        return redirect(_aeron_home_url() if admin_user else "/mobile")
 
     reset_key = os.environ.get("AERON_FULL_RESET_KEY", "")
     if not reset_key:
@@ -7741,10 +7747,10 @@ def aeron_setup_full_reset():
         html = (
             '<!doctype html><html lang="pt"><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
-            '<title>Reinicialização AERON</title>'
+            '<title>Reinstalação AERON</title>'
             '<body style="background:#080d18;color:#eee;font-family:Arial;display:grid;place-items:center;min-height:100vh">'
             '<form method="post" style="max-width:520px;padding:28px;background:#111b2d;border:1px solid #9b3030;border-radius:16px">'
-            '<h1 style="color:#ff7777">Reiniciar AERON</h1>'
+            '<h1 style="color:#ff7777">Reinstalação AERON</h1>'
             '<p>Esta operação apaga permanentemente TODAS as contas e TODOS os dados: publicações, comentários, mensagens, grupos, notificações, candidaturas, moedas, configurações e restantes registos. O esquema das tabelas é mantido.</p>'
             '<label>Chave temporária de reinicialização</label>'
             '<input name="reset_key" type="password" required style="display:block;width:100%;padding:12px;margin:10px 0;box-sizing:border-box">'
@@ -9134,6 +9140,8 @@ Promover Admin</button></div>
 Remover Admin</button></div>
 <div class="card"><button onclick="acao('delete-user')">🗑
 Apagar Conta</button></div>
+<div class="card"><button style="background:#7f1d1d;border:2px solid #ef4444" onclick="if(confirm('ATENÇÃO: vais abrir a Reinstalação AERON. Esta operação pode apagar permanentemente todas as contas, publicações, mensagens, grupos, notificações e ficheiros enviados. Queres continuar?'))location.href='/setup/full-reset'">⚠️
+Reinstalação AERON</button></div>
 <div class="card"><button onclick="location.href='/admin/tickets'">🎫
 Tickets</button></div>
 <div class="card"><button onclick="location.href='/admin/tickets?section=reports'">🚨
@@ -23210,7 +23218,18 @@ def aeron_mobile_home():
                     alert("Não foi possível identificar esta conversa. Atualiza a lista e tenta novamente.");
                     return;
                 }
-                conversaAtual = pessoa;
+                if (Number(pessoa.id) === Number(utilizador.id)) {
+                    alert("Não podes abrir uma conversa contigo próprio.");
+                    return;
+                }
+                // Cancelar qualquer atualização da conversa anterior antes de trocar
+                // de destinatário, evitando que um refresh atrasado reabra o chat antigo.
+                if (chatRefreshHandle) clearInterval(chatRefreshHandle);
+                chatRefreshHandle = null;
+                conversaAtual = {
+                    ...pessoa,
+                    id: Number(pessoa.id)
+                };
                 document.getElementById("message-chat").style.display = "block";
                 const chatForm=document.getElementById("chat-form");
                 const chatHeader=document.querySelector("#message-chat > div:first-child > div:last-child");
@@ -23232,8 +23251,10 @@ def aeron_mobile_home():
                 aplicarAvatar(document.getElementById("chat-avatar"), pessoa.avatar || pessoa.google_picture || pessoa.foto || "default.png");
                 document.getElementById("chat-profile-link").href = "/desktop/profile/" + encodeURIComponent(pessoa.public_id||pessoa.id);
                 await carregarHistoricoConversa();
-                if (chatRefreshHandle) clearInterval(chatRefreshHandle);
-                chatRefreshHandle = setInterval(() => { if (conversaAtual) carregarHistoricoConversa(); }, 5000);
+                const destinatarioAtivo = Number(conversaAtual.id);
+                chatRefreshHandle = setInterval(() => {
+                    if (conversaAtual && Number(conversaAtual.id) === destinatarioAtivo) carregarHistoricoConversa();
+                }, 5000);
                 document.getElementById("message-chat").scrollIntoView({behavior:"smooth"});
             }
 
@@ -24481,32 +24502,62 @@ def aeron_mobile_home():
                 await carregarFeed();
             }
 
-            // Se vier de "Enviar mensagem", abre diretamente a área de mensagens.
-            // Evita executar em paralelo a inicialização normal do feed/perfil.
-            (async function iniciarPaginaDesktop(){
+            // Abrir uma conversa iniciada a partir de um perfil.
+            // Este bloco é comum às interfaces Mobile, Desktop e AERON TKINTER.
+            // É essencial obter os dados do DESTINATÁRIO antes de abrir o chat:
+            // não usar o perfil atualmente autenticado como fallback nem criar um
+            // objeto incompleto que possa provocar uma navegação para o próprio perfil.
+            (async function iniciarPaginaComDestino(){
                 const params = new URLSearchParams(window.location.search);
-                const destinoId = Number(params.get("open_message") || 0);
-                if (!destinoId) {
+                const destinoRaw = params.get("open_message");
+                const destinoId = Number(destinoRaw || 0);
+                if (!destinoId || !Number.isSafeInteger(destinoId) || destinoId <= 0) {
                     await iniciar();
                     return;
                 }
+
                 try {
-                    // Inicializar os dados completos da conta antes de abrir a conversa.
-                    // Sem isto, o perfil fica com os valores iniciais "A carregar..." e "---".
                     const perfilValido = await carregarPerfil();
-                    if (!perfilValido) return;
+                    if (!perfilValido || !(await garantirUtilizadorAtual())) return;
+
+                    if (Number(destinoId) === Number(utilizador.id)) {
+                        throw new Error("Não podes iniciar uma conversa contigo próprio.");
+                    }
+
+                    // Consultar o perfil pelo ID interno enviado pelo botão do perfil.
+                    // O endpoint valida a sessão e devolve o destinatário real.
+                    const respostaDestino = await fetch(
+                        "/users/" + encodeURIComponent(destinoId) + "/profile?viewer_id=" + encodeURIComponent(utilizador.id),
+                        {credentials:"same-origin", cache:"no-store", headers:{"Accept":"application/json"}}
+                    );
+                    const destino = await respostaDestino.json();
+                    if (!respostaDestino.ok || !destino || Number(destino.id) !== destinoId) {
+                        throw new Error(destino.error || "Não foi possível identificar o utilizador da conversa.");
+                    }
+
+                    // Só depois de confirmar o destinatário mudar para Mensagens.
                     await abrirMensagens();
-                    await abrirConversa({id:destinoId,username:"Utilizador",nome:"Conversa",avatar:"default"});
+                    await abrirConversa({
+                        id: destino.id,
+                        public_id: destino.public_id || null,
+                        nome: destino.nome || destino.username || "Utilizador",
+                        username: destino.username || "",
+                        avatar: destino.avatar || "default",
+                        role: destino.role || "user"
+                    });
+
+                    // Remover o parâmetro apenas depois de a conversa estar aberta.
                     params.delete("open_message");
-                    const qs=params.toString();
-                    history.replaceState({},"",window.location.pathname+(qs?"?"+qs:""));
+                    const qs = params.toString();
+                    history.replaceState({}, "", window.location.pathname + (qs ? "?" + qs : ""));
                 } catch (e) {
                     console.error("AERON: não foi possível abrir a conversa pedida pelo perfil", e);
-                    const box=document.getElementById("chat-history");
-                    if(box) box.textContent=e.message || "Não foi possível abrir a conversa.";
-                    // Mantém a pessoa na área de mensagens, em vez de a deixar no feed.
-                    const section=document.getElementById("messages-section");
-                    if(section) section.style.display="block";
+                    const section = document.getElementById("messages-section");
+                    const box = document.getElementById("chat-history");
+                    if (section) section.style.display = "block";
+                    if (box) box.textContent = e.message || "Não foi possível abrir a conversa.";
+                    const chat = document.getElementById("message-chat");
+                    if (chat) chat.style.display = "block";
                 }
             })();
 
