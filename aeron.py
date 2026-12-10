@@ -21438,7 +21438,7 @@ def aeron_mobile_home():
                 #aeron-ai-section #ai-question{width:100%;padding:14px;border-radius:12px;background:#080d18;color:white;border:1px solid #405776;resize:vertical;min-height:90px;font:inherit;line-height:1.5}
                 #aeron-ai-section .ai-send-row{display:flex;gap:9px;align-items:center;flex-wrap:wrap;margin-top:9px}#aeron-ai-section .ai-send-row button{min-height:44px}
                 #aeron-ai-section .ai-disclaimer{font-size:11px;color:#8498b2;line-height:1.5;margin:12px 2px 0}
-                @media(max-width:600px){#aeron-ai-section .ai-hero{padding:17px}#aeron-ai-section .ai-starters{grid-template-columns:1fr}#aeron-ai-section .ai-tools>*{flex-basis:100%}#aeron-ai-section #ai-chat-history{max-height:52vh;padding:9px}}
+                @media(max-width:600px){ #aeron-ai-section .ai-hero{padding:17px}#aeron-ai-section .ai-starters{grid-template-columns:1fr}#aeron-ai-section .ai-tools>*{flex-basis:100%}#aeron-ai-section #ai-chat-history{max-height:52vh;padding:9px}}
                 </style>
                 <div class="ai-hero">
                     <div class="ai-kicker">AERON INTELLIGENCE SYSTEM</div>
