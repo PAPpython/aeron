@@ -24816,7 +24816,8 @@ def aeron_desktop_home():
       document.body.classList.add("aeron-desktop");
       window.addEventListener("load", function () {
         setTimeout(function () {
-          if (typeof mostrarPerfil === "function") mostrarPerfil();
+          // A secção inicial já é escolhida pelo caminho da URL no script principal.
+          // Não forçar mostrarPerfil(): isso substituía Feed/Notificações/Mensagens por Perfil.
           const cover = document.getElementById("profile-cover");
           if (cover && (!cover.style.backgroundImage || cover.style.backgroundImage === "none")) {
             cover.style.backgroundImage = 'url("/static/LOGO/AERON.png")';
