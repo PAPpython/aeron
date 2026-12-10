@@ -2762,6 +2762,8 @@ def home():
     if current_user and str(getattr(current_user, "avatar", "") or "").startswith(("http://", "https://")):
         account_avatar = current_user.avatar
     account_profile_url = _aeron_profile_url(current_user) if current_user and "_aeron_profile_url" in globals() else "/desktop/home"
+    account_open_url = _aeron_home_url() if current_user and "_aeron_home_url" in globals() else "/desktop/home"
+    account_open_label = {"mobile": "Abrir AERON Mobile", "tkinter": "Abrir AERON Tkinter", "desktop": "Abrir AERON Desktop"}.get(_aeron_current_ui_mode() if "_aeron_current_ui_mode" in globals() else "desktop", "Abrir AERON")
     return render_template_string(r"""<!doctype html>
 <html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="AERON — Mastering Performance. Conhece a história, o protótipo AERON One e a visão da marca.">
@@ -2788,19 +2790,20 @@ footer{padding:45px 25px;text-align:center;color:#9aa9bd;line-height:1.9}footer 
 <div class="top-actions">
 {% if current_user %}
 <a class="account-chip" href="{{ account_profile_url }}" style="display:flex;align-items:center;gap:9px;padding:7px 10px;border:1px solid #435b7b;border-radius:12px;text-decoration:none;color:#f1d77e;font-weight:800;font-size:12px"><img src="{{ account_avatar }}" alt="Avatar" style="width:34px;height:34px;border-radius:50%;object-fit:cover">{{ current_user.username }}</a>
+<a class="login" href="{{ account_open_url }}" style="text-decoration:none">↗ {{ account_open_label }}</a>
 <details style="position:relative"><summary style="cursor:pointer;list-style:none;padding:10px 13px;border:1px solid #435b7b;border-radius:10px;color:#e7c96d;font-weight:900">⋮</summary><div style="position:absolute;right:0;top:44px;z-index:500;min-width:190px;padding:8px;background:#101d30;border:1px solid #435b7b;border-radius:12px;box-shadow:0 12px 30px #0009"><a href="/desktop/switch-account" style="display:block;padding:11px;color:#e7c96d;text-decoration:none">⇄ Trocar de conta</a><a href="/desktop/logout" style="display:block;padding:11px;color:#ff9b9b;text-decoration:none">↪ Terminar sessão</a></div></details>
 {% else %}
 <a class="login" href="/desktop">Iniciar sessão →</a><a class="register-top" href="/desktop?registar=1">Registar</a>
 {% endif %}
 </div></aside>
-<main><header class="hero" id="inicio"><span class="eyebrow">1 ano de fabricação do projeto</span><h1>AERON</h1><h2>MASTERING PERFORMANCE</h2>
+<main><header class="hero" id="inicio"><span class="eyebrow">A ideia do projeto teve início em 01/07/2024</span><h1>AERON</h1><h2>MASTERING PERFORMANCE</h2>
 <p>Uma visão automóvel criada por Rúben Cordeiro. Um protótipo conceptual que combina exclusividade, design e desempenho, com a ambição de um dia poder ganhar forma no mundo real.</p>
 <div class="download-actions">
 <a class="btn" href="https://github.com/PAPpython/aeron/releases/download/v0.1/AERON.exe">↓ AERON PARA WINDOWS</a>
 <a class="btn alt" href="https://github.com/PAPpython/aeron/raw/refs/heads/main/APLICA%C3%87%C3%83O.exe/AERON.apk">↓ AERON PARA SMARTPHONE</a>
 </div></header>
-<section class="content" id="historia"><h3>A ORIGEM DA MARCA</h3><h2>O sonho transformou-se em realidade.</h2>
-<p>A AERON é uma marca conceptual criada por Rúben Cordeiro em 01/07/2024. O projeto nasceu da ideia de desenvolver um hypercar original, reunindo referências de engenharia, estética e arquitetura automóvel num protótipo próprio. A visão é que, no futuro, o conceito possa inspirar uma construção real e uma marca com identidade própria.</p>
+<section class="content" id="historia"><h3>A ORIGEM DA MARCA</h3><h2>Uma ideia que começou em 1 de julho de 2024.</h2>
+<p>A ideia que deu origem ao projeto AERON surgiu em 01/07/2024. Criada por Rúben Cordeiro, a AERON nasceu da vontade de desenvolver um hypercar original, reunindo referências de engenharia, estética e arquitetura automóvel num protótipo próprio. A visão é que, no futuro, este conceito possa inspirar uma construção real e uma marca com identidade própria.</p>
 <p><strong>MASTERING</strong> representa a procura de domínio, precisão e exclusividade. <strong>PERFORMANCE</strong> representa a ambição de competir através da velocidade, eficiência e engenharia.</p></section>
 <section class="content split" id="aeron-one"><div><h3>PORTFÓLIO AERON ONE</h3><h2>Um protótipo, uma visão.</h2><p>O AERON One é o protótipo conceptual que dá forma à identidade da marca. Foi imaginado para reunir exclusividade, proporções esculturais e uma presença inspirada no universo dos hypercars.</p><p>O projeto encontra-se em desenvolvimento conceptual. As imagens e desenhos apresentados representam a visão criativa da AERON.</p><a class="btn" href="#galeria">Explorar portfólio</a></div><img src="{{ hero_image }}" alt="Protótipo conceptual AERON One"></section>
 <section class="content split" id="motor"><div><h3>A ARTE DO MOTOR</h3><h2>O conceito W16 AERON</h2>
@@ -2822,7 +2825,8 @@ footer{padding:45px 25px;text-align:center;color:#9aa9bd;line-height:1.9}footer 
 (function(){const f=document.getElementById('aeron-feedback-form');if(!f)return;f.addEventListener('submit',function(e){e.preventDefault();const name=document.getElementById('feedback-name').value.trim();const choice=document.getElementById('feedback-choice').value;const message=document.getElementById('feedback-message').value.trim();if(!name||!choice||!message)return;const body='Feedback AERON\n\nNome: '+name+'\nOpinião: '+choice+'\nMensagem: '+message;const url='https://api.whatsapp.com/send/?phone=351930653530&text='+encodeURIComponent(body)+'&type=phone_number&app_absent=0';window.open(url,'_blank','noopener');document.getElementById('feedback-status').textContent='A conversa WhatsApp foi preparada. Confirma o envio na aplicação.';});})();
 </script></body></html>""",
         hero_image=hero_image, engine_image=engine_image, design_image=design_image, logo_design_image=logo_design_image, gallery_html=gallery_html,
-        current_user=current_user, account_avatar=account_avatar, account_profile_url=account_profile_url
+        current_user=current_user, account_avatar=account_avatar, account_profile_url=account_profile_url,
+        account_open_url=account_open_url, account_open_label=account_open_label
     )
 
 @app.route("/layout=desktop")
@@ -23990,7 +23994,7 @@ def aeron_mobile_home():
             }
             function renderAeronMarkdown(conteudo) {
                 const escapar = valor => String(valor).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;");
-                const linhas=escapar(conteudo||"").replace(/\r/g,"").split("\n"),saida=[];let listaAberta=false;
+                const linhas=escapar(conteudo||"").replace(/\\r/g,"").split("\\n"),saida=[];let listaAberta=false;
                 const fecharLista=()=>{if(listaAberta){saida.push("</ul>");listaAberta=false}};
                 const inline=texto=>texto.replace(/`([^`]+)`/g,"<code>$1</code>").replace(/\*\*(.+?)\*\*/g,"<strong>$1</strong>").replace(/__(.+?)__/g,"<strong>$1</strong>").replace(/\*(?!\s)(.+?)(?<!\s)\*/g,"<em>$1</em>").replace(/_(?!\s)(.+?)(?<!\s)_/g,"<em>$1</em>");
                 for(const original of linhas){const linha=original.trim();if(!linha){fecharLista();continue}const titulo=linha.match(/^(#{1,3})\s+(.+)$/);if(titulo){fecharLista();const n=titulo[1].length;saida.push("<h"+n+">"+inline(titulo[2])+"</h"+n+">");continue}const item=linha.match(/^(?:[-*•])\s+(.+)$/);if(item){if(!listaAberta){saida.push("<ul>");listaAberta=true}saida.push("<li>"+inline(item[1])+"</li>");continue}fecharLista();saida.push("<p>"+inline(linha)+"</p>")}fecharLista();return saida.join("");
