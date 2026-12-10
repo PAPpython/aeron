@@ -8190,7 +8190,7 @@ def google_complete():
         elif not re.fullmatch(r"(?=.{4,15}$)(?=(?:.*[a-z]){4,})[a-z0-9._]+", username):
             error = "O nome deve ter 4 a 15 caracteres e pelo menos 4 letras."
         elif not re.search(r"[A-Z]", password) or not re.search(r"[a-z]", password) or not re.search(r"\d", password) or not re.search(r"[^A-Za-z0-9]", password) or not 8 <= len(password) <= 30:
-            error = "A password deve ter 8-30 caracteres, maiúscula, minúscula, número e símbolo."
+            error = "A palavra-passe deve ter 8-30 caracteres, maiúscula, minúscula, número e símbolo."
         elif User.query.filter_by(username=username).first():
             error = "Esse nome de utilizador já está ocupado."
         elif User.query.filter_by(email=email).first():
@@ -15407,35 +15407,35 @@ def mobile_register():
 
         return jsonify(
             status="error",
-            msg="A password deve ter entre 8 e 30 caracteres."
+            msg="A palavra-passe deve ter entre 8 e 30 caracteres."
         ), 400
 
     if not re.search(r"[A-Z]", password):
 
         return jsonify(
             status="error",
-            msg="A password deve conter pelo menos uma letra maiúscula."
+            msg="A palavra-passe deve conter pelo menos uma letra maiúscula."
         ), 400
 
     if not re.search(r"[a-z]", password):
 
         return jsonify(
             status="error",
-            msg="A password deve conter pelo menos uma letra minúscula."
+            msg="A palavra-passe deve conter pelo menos uma letra minúscula."
         ), 400
 
     if not re.search(r"[0-9]", password):
 
         return jsonify(
             status="error",
-            msg="A password deve conter pelo menos um número."
+            msg="A palavra-passe deve conter pelo menos um número."
         ), 400
 
     if not re.search(r"[^a-zA-Z0-9]", password):
 
         return jsonify(
             status="error",
-            msg="A password deve conter pelo menos um símbolo especial."
+            msg="A palavra-passe deve conter pelo menos um símbolo especial."
         ), 400
 
     # -------------------------------------------------
@@ -16015,7 +16015,7 @@ def qr_login_authorize(token):
                         <label for="register-password">Palavra-passe</label>
                         <button type="button" class="rule-toggle" aria-expanded="false" onclick="toggleRegisterRules('password-rules',this)">Ver regras</button>
                     </div>
-                    <div class="password-field"><input type="password" id="register-password" placeholder="Cria uma palavra-passe segura" maxlength="30" autocomplete="new-password" required><button type="button" class="password-eye" aria-label="Mostrar password" onclick="toggleAeronPassword('register-password',this)">◉</button></div>
+                    <div class="password-field"><input type="password" id="register-password" placeholder="Cria uma palavra-passe segura" maxlength="30" autocomplete="new-password" required><button type="button" class="password-eye" aria-label="Mostrar palavra-passe" onclick="toggleAeronPassword('register-password',this)">◉</button></div>
                     <div id="password-rules" class="rule-details hidden">
                         <strong>Regras da palavra-passe</strong>
                         <ul><li>Entre 8 e 30 caracteres.</li><li>Pelo menos uma letra maiúscula e uma minúscula.</li><li>Pelo menos um número e um símbolo especial.</li></ul>
@@ -18355,9 +18355,9 @@ def aeron_mobile():
                             <input type="email" id="register-email" placeholder="O teu endereço de email" maxlength="120" autocomplete="email" required>
                         </div>
                         <div class="register-field">
-                            <label for="register-password">Password</label>
-                            <div class="password-field"><input type="password" id="register-password" placeholder="Cria uma password segura" maxlength="30" autocomplete="new-password" required><button type="button" class="password-eye" aria-label="Mostrar password" onclick="toggleAeronPassword('register-password',this)">◉</button></div>
-                            <details class="register-rule"><summary>REGRAS DA PASSWORD</summary><div>Entre 8 e 30 caracteres, com pelo menos uma letra maiúscula, uma minúscula, um número e um símbolo especial. Evita utilizar passwords que já uses noutros serviços.</div></details>
+                            <label for="register-password">Palavra-passe</label>
+                            <div class="password-field"><input type="password" id="register-password" placeholder="Cria uma palavra-passe segura" maxlength="30" autocomplete="new-password" required><button type="button" class="password-eye" aria-label="Mostrar palavra-passe" onclick="toggleAeronPassword('register-password',this)">◉</button></div>
+                            <details class="register-rule"><summary>REGRAS DA PALAVRA-PASSE</summary><div>Entre 8 e 30 caracteres, com pelo menos uma letra maiúscula, uma minúscula, um número e um símbolo especial. Evita utilizar palavras-passe que já uses noutros serviços.</div></details>
                         </div>
                         <div class="register-field">
                             <label class="birth-label" for="register-birth">Data de nascimento</label>
@@ -18394,7 +18394,7 @@ def aeron_mobile():
             const button = document.getElementById("login-button");
             const desktopMode = new URLSearchParams(window.location.search).get("layout") === "desktop";
 
-            function toggleAeronPassword(id,btn){const el=document.getElementById(id);if(!el)return;const show=el.type==='password';el.type=show?'text':'password';btn.textContent=show?'◎':'◉';btn.setAttribute('aria-label',show?'Ocultar password':'Mostrar password');}
+            function toggleAeronPassword(id,btn){const el=document.getElementById(id);if(!el)return;const show=el.type==='password';el.type=show?'text':'password';btn.textContent=show?'◎':'◉';btn.setAttribute('aria-label',show?'Ocultar palavra-passe':'Mostrar palavra-passe');}
 
             function mostrarRegisto() {
                 document.getElementById("register-card").classList.remove("hidden");
@@ -21681,11 +21681,18 @@ def aeron_mobile_home():
                     <p style="line-height:2;color:#cbd5e1">
                         Python<br>
                         Tkinter / CustomTkinter<br>
+                        Android IDE<br>
                         Flask<br>
                         SQLAlchemy<br>
                         SQLite<br>
                         HTML, CSS e JavaScript<br>
-                        Render
+                        Render<br>
+                        ChatGPT<br>
+                        Claude<br>
+                        Gemini<br>
+                        Cloudinary<br>
+                        Uptime Robot<br>
+                        Resend
                     </p>
 
                     <hr style="border:0;border-top:1px solid #263247;margin:22px 0">
@@ -32354,7 +32361,9 @@ def aeron_add_back_to_app(response):
         path = request.path or "/"
         if (response.status_code < 400 and response.mimetype == "text/html"
                 and path not in ("/", "/desktop", "/tkinter", "/mobile", "/login", "/guest", "/google/complete")
-                and not path.startswith(("/static/", "/uploads/", "/avatar/"))
+                and not path.startswith(("/mobile/", "/desktop/", "/static/", "/uploads/", "/avatar/"))
+                and not path.startswith("/mobile")
+                and not path.startswith("/desktop")
                 and "aeron-back-to-app" not in response.get_data(as_text=True)):
             html = response.get_data(as_text=True)
             mode = "tkinter" if path.startswith("/tkinter/") else ("mobile" if path.startswith("/mobile/") else "desktop")
