@@ -3285,7 +3285,9 @@ def aeron_guest_recovery_complete(token):
             db.session.rollback()
             app.logger.exception("Falha ao concluir recuperação de conta para ticket #%s.", ticket.id)
             return "Não foi possível concluir a recuperação. Contacta o suporte.", 500
-    return render_template_string("""<!doctype html><html lang='pt'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>AERON · Definir palavra-passe</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;background:#080d18;color:#eef4ff;font:15px Arial}.card{width:min(480px,100%);padding:26px;background:#101d30;border:1px solid #d6b65b;border-radius:18px}label{display:block;margin:14px 0 6px;color:#e7c96d}input{width:100%;box-sizing:border-box;padding:13px;border-radius:9px;border:1px solid #405776;background:#081322;color:white;font:inherit}button{width:100%;min-height:46px;margin-top:16px;padding:13px;border:0;border-radius:9px;background:#d7b85f;color:#101827;font-weight:900}</style><main class='card'><h1>Definir nova palavra-passe</h1><p>Este link é de utilização única e expira em 30 minutos.</p><form method='post'><label>Nova palavra-passe</label><input type='password' name='password' minlength='12' autocomplete='new-password' required><label>Confirmar palavra-passe</label><input type='password' name='confirm_password' minlength='12' autocomplete='new-password' required><button type='submit'>Guardar palavra-passe</button></form></main></html>""")
+    reset_url = request.url_root.rstrip("/") + request.path
+    qr_url = _aeron_recovery_qr_url(reset_url)
+    return render_template_string("""<!doctype html><html lang='pt'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>AERON · Definir palavra-passe</title><style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;background:radial-gradient(circle at top,#172b49,#050914 72%);color:#eef4ff;font:15px Arial}.card{width:min(520px,100%);padding:26px;background:#101d30;border:1px solid #d6b65b;border-radius:18px;box-shadow:0 18px 55px #0008}label{display:block;margin:14px 0 6px;color:#e7c96d}input{width:100%;padding:13px;border-radius:9px;border:1px solid #405776;background:#081322;color:white;font:inherit}button{width:100%;min-height:46px;margin-top:16px;padding:13px;border:0;border-radius:9px;background:#d7b85f;color:#101827;font-weight:900}.qr{margin-top:24px;padding:18px;text-align:center;background:#0b1728;border:1px solid #344b69;border-radius:14px}.muted{color:#aebdd0;line-height:1.7}.qr img{display:block;width:190px;height:190px;max-width:100%;margin:12px auto;background:#fff;border:8px solid #fff;border-radius:8px}</style><main class='card'><h1>Definir nova palavra-passe</h1><p class='muted'>Este link é de utilização única e expira em 30 minutos.</p><form method='post'><label>Nova palavra-passe</label><input type='password' name='password' minlength='12' autocomplete='new-password' required><label>Confirmar palavra-passe</label><input type='password' name='confirm_password' minlength='12' autocomplete='new-password' required><button type='submit'>Guardar palavra-passe</button></form><section class='qr'><h2 style='font-size:16px;color:#f4d982'>Continuar no telemóvel</h2><p class='muted'>Se estás num computador, aponta a câmara do telemóvel para este código QR para abrir esta página no telemóvel.</p><img src='{{ qr_url }}' alt='Código QR seguro para abrir a recuperação no telemóvel'><p class='muted' style='font-size:12px'>O QR contém o teu link pessoal de recuperação. Não o partilhes.</p></section></main></html>""", qr_url=qr_url)
 
 
 # ================= API GERAR CÓDIGOS =================
@@ -9843,11 +9845,12 @@ def aeron_admin_guest_recovery_link(ticket_id):
     db.session.commit()
     link = request.url_root.rstrip("/") + "/account-recovery/complete/" + token
     try:
-        mobile_email_envio(destination, f"AERON · Recuperação de conta · Ticket #{ticket.id}",
-            _aeron_email_layout("Recuperação de conta aprovada",
-            "A equipa AERON concluiu a análise do teu pedido. Usa o link seguro para definires uma nova palavra-passe.",
+        recovery_email_html = _aeron_email_layout("Recuperação de conta aprovada",
+            "A equipa AERON concluiu a análise do teu pedido. Usa o botão ou o código QR para definires uma nova palavra-passe.",
             "DEFINIR NOVA PALAVRA-PASSE", link,
-            "O link é pessoal, de utilização única e expira em 30 minutos. A AERON nunca envia a tua palavra-passe por email."))
+            "O link é pessoal, de utilização única e expira em 30 minutos. A AERON nunca envia a tua palavra-passe por email.")
+        recovery_email_html = _aeron_add_recovery_qr_to_email(recovery_email_html, link)
+        mobile_email_envio(destination, f"AERON · Recuperação de conta · Ticket #{ticket.id}", recovery_email_html)
         return redirect(f"/admin/guest-ticket/{ticket.id}")
     except Exception:
         app.logger.exception("Falha ao enviar link de recuperação do ticket #%s.", ticket.id)
@@ -9883,7 +9886,10 @@ def _aeron_support_email_html(record, login_url, reset_url, questions_url):
         note += " O link de palavra-passe é pessoal, de utilização única e expira em 30 minutos. Nunca partilhes este link."
     if questions_url:
         note += " O formulário de perguntas expira em 7 dias."
-    return f'''<!doctype html><html lang="pt"><meta charset="utf-8"><body style="margin:0;padding:28px 12px;background:#08111f;font-family:Arial,sans-serif;color:#eaf1fb"><main style="max-width:640px;margin:auto;background:#111d30;border:1px solid #30445f;border-radius:18px;padding:28px"><div style="text-align:center"><img src="{escape(request.url_root.rstrip('/') + '/static/LOGO/AERON.png')}" alt="AERON" width="110"></div><h1 style="color:#f4d982">{escape(record.subject)}</h1><div style="font-size:15px;line-height:1.8;color:#d4deeb">{body_html}</div>{''.join(buttons)}<p style="font-size:12px;line-height:1.6;color:#9eafc5">{escape(note)}</p><p style="font-size:11px;color:#73859e">Mensagem enviada pela equipa de suporte AERON.</p></main></body></html>'''
+    email_html = f'''<!doctype html><html lang="pt"><meta charset="utf-8"><body style="margin:0;padding:28px 12px;background:#08111f;font-family:Arial,sans-serif;color:#eaf1fb"><main style="max-width:640px;margin:auto;background:#111d30;border:1px solid #30445f;border-radius:18px;padding:28px"><div style="text-align:center"><img src="{escape(request.url_root.rstrip('/') + '/static/LOGO/AERON.png')}" alt="AERON" width="110"></div><h1 style="color:#f4d982">{escape(record.subject)}</h1><div style="font-size:15px;line-height:1.8;color:#d4deeb">{body_html}</div>{''.join(buttons)}<p style="font-size:12px;line-height:1.6;color:#9eafc5">{escape(note)}</p><p style="font-size:11px;color:#73859e">Mensagem enviada pela equipa de suporte AERON.</p></main></body></html>'''
+    if reset_url:
+        email_html = _aeron_add_recovery_qr_to_email(email_html, reset_url)
+    return email_html
 
 
 @app.route("/admin/support/compose/<target_type>/<int:target_id>", methods=["GET", "POST"])
@@ -33606,7 +33612,9 @@ def aeron_account_recovery_reset_v5(token):
                 app.logger.exception("Falha ao enviar aviso de alteração de palavra-passe.")
             content = '<p class="muted">A tua palavra-passe foi alterada. Já podes iniciar sessão na AERON.</p><a class="btn yellow" href="/tkinter">Iniciar sessão na AERON</a>'
             return _aeron_recovery_page("Palavra-passe atualizada", content)
-    content = '''<p class="muted">Define uma palavra-passe nova com pelo menos 12 caracteres.</p><form method="post"><label>Nova palavra-passe</label><input type="password" name="password" minlength="12" autocomplete="new-password" required><label>Confirmar palavra-passe</label><input type="password" name="confirm" minlength="12" autocomplete="new-password" required><button class="yellow" type="submit">Guardar nova palavra-passe</button></form>'''
+    current_reset_url = request.url_root.rstrip("/") + request.path
+    qr_url = _aeron_recovery_qr_url(current_reset_url)
+    content = f'''<p class="muted">Define uma palavra-passe nova com pelo menos 12 caracteres.</p><form method="post"><label>Nova palavra-passe</label><input type="password" name="password" minlength="12" autocomplete="new-password" required><label>Confirmar palavra-passe</label><input type="password" name="confirm" minlength="12" autocomplete="new-password" required><button class="yellow" type="submit">Guardar nova palavra-passe</button></form><section style="margin-top:24px;padding:18px;text-align:center;background:#0b1728;border:1px solid #344b69;border-radius:14px"><h2 style="font-size:16px;color:#f4d982">Continuar no telemóvel</h2><p class="muted">Se estás a abrir esta página num computador, aponta a câmara do telemóvel para o código QR.</p><img src="{_esc(qr_url)}" alt="Código QR para abrir a recuperação no telemóvel" width="190" height="190" style="display:block;width:190px;height:190px;max-width:100%;margin:12px auto;background:#fff;border:8px solid #fff;border-radius:8px"><p class="small">O QR contém o teu link pessoal de recuperação. Não o partilhes.</p></section>'''
     return _aeron_recovery_page("Definir nova palavra-passe", content, error)
 
 
@@ -33796,6 +33804,58 @@ def aeron_admin_support_user_view_v5(user_id):
 app.view_functions["aeron_admin_support_user_view"] = aeron_admin_support_user_view_v5
 
 
+def _aeron_recovery_qr_url(reset_url):
+    from urllib.parse import quote
+    return request.url_root.rstrip("/") + "/account-recovery/qr?target=" + quote(str(reset_url), safe="")
+
+
+def _aeron_add_recovery_qr_to_email(html, reset_url):
+    from html import escape as _html_escape
+    qr_url = _html_escape(_aeron_recovery_qr_url(reset_url), quote=True)
+    block = f"""<div style="margin:24px auto 8px;padding:18px;max-width:330px;text-align:center;background:#0b1728;border:1px solid #30445f;border-radius:14px">
+      <div style="font-size:13px;font-weight:800;color:#f4d982;margin-bottom:8px">PREFERES CONTINUAR NO TELEMÓVEL?</div>
+      <p style="font-size:12px;line-height:1.6;color:#c3d0e0;margin:0 0 12px">Abre a câmara do telemóvel e aponta para este código QR para abrir a página segura de alteração da palavra-passe.</p>
+      <img src="{qr_url}" alt="Código QR seguro para alterar a palavra-passe" width="190" height="190" style="display:block;width:190px;height:190px;max-width:100%;margin:0 auto;background:#fff;border:8px solid #fff;border-radius:8px">
+      <p style="font-size:11px;line-height:1.5;color:#9eafc5;margin:12px 0 0">O código QR contém o mesmo link pessoal, de utilização única e com validade limitada. Não o partilhes.</p>
+    </div>"""
+    if "</section>" in html:
+        return html.replace("</section>", block + "</section>", 1)
+    if "</main>" in html:
+        return html.replace("</main>", block + "</main>", 1)
+    return html + block
+
+
+@app.route("/account-recovery/qr", methods=["GET"])
+def aeron_account_recovery_qr():
+    from urllib.parse import urlparse
+    target = str(request.args.get("target") or "").strip()
+    parsed = urlparse(target)
+    current_host = (urlparse(request.url_root).hostname or "").lower()
+    if parsed.scheme != "https" or (parsed.hostname or "").lower() != current_host:
+        return "Destino inválido.", 400
+    if not (parsed.path.startswith("/account-recovery/reset/") or parsed.path.startswith("/account-recovery/complete/")):
+        return "Destino inválido.", 400
+    try:
+        import qrcode
+        qr = qrcode.QRCode(version=None, error_correction=qrcode.constants.ERROR_CORRECT_M, box_size=8, border=4)
+        qr.add_data(target)
+        qr.make(fit=True)
+        image = qr.make_image(fill_color="black", back_color="white")
+        output = io.BytesIO()
+        image.save(output, format="PNG")
+        response = make_response(output.getvalue())
+        response.headers["Content-Type"] = "image/png"
+        response.headers["Cache-Control"] = "no-store, private, max-age=0"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
+    except ImportError:
+        app.logger.exception("A dependência qrcode não está instalada.")
+        return "O gerador de QR não está instalado no servidor.", 503
+    except Exception:
+        app.logger.exception("Não foi possível gerar o QR de recuperação.")
+        return "Não foi possível gerar o QR.", 500
+
+
 def _aeron_ticket_reply_email_html(ticket_id, reply):
     """Email de resposta a ticket com identidade visual AERON e sem botões automáticos."""
     from html import escape as _html_escape
@@ -33876,3 +33936,5 @@ def aeron_admin_guest_ticket_v5(ticket_id):
 
 app.view_functions["aeron_admin_guest_ticket"] = aeron_admin_guest_ticket_v5
 
+
+# AERON v7: QR codes first-party para recuperação de palavra-passe (email de ticket + páginas de redefinição).
