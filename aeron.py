@@ -2298,6 +2298,22 @@ class UserProfileExtra(db.Model):
 
 
 
+
+
+# ============================================================================
+# FEEDBACK PÚBLICO DO SITE INSTITUCIONAL AERON
+# ============================================================================
+class PublicFeedback(db.Model):
+    __tablename__ = "aeron_public_feedback"
+
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(80), nullable=False)
+    category = db.Column(db.String(20), nullable=False, default="neutro")
+    message = db.Column(db.String(1500), nullable=False)
+    rating = db.Column(db.Integer, nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, index=True)
+
+
 # ================= CRIAR TABELAS =================
 with app.app_context():
     db.create_all()
@@ -2782,11 +2798,22 @@ main{min-width:0}.hero{min-height:690px;padding:70px clamp(25px,7vw,100px);displ
 .download-actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:12px}.download-actions .btn{margin:0;min-height:48px}.download-actions .btn:hover{filter:brightness(1.12);transform:translateY(-1px)}
 section.content{padding:75px clamp(25px,7vw,100px);border-bottom:1px solid #1e2d43}.content h2{font-size:clamp(28px,4vw,48px);margin:10px 0 22px;color:#f2d77e}.content h3{color:#e5c76b;letter-spacing:2px;font-size:12px}.content p,.content li{line-height:1.9;color:#c4cfdd}.content p{max-width:950px}.split{display:grid;grid-template-columns:1fr 1fr;gap:35px;align-items:center}.split img{width:100%;max-height:440px;object-fit:contain;border-radius:16px;background:#0b1423}.gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:18px}.gallery-card{margin:0;background:#101b2c;border:1px solid #263b58;border-radius:14px;overflow:hidden}.gallery-card img{width:100%;height:220px;object-fit:contain;background:#070d18}.gallery-card figcaption{padding:12px;color:#d9c477;font-size:12px}
 .feedback{background:linear-gradient(145deg,#13243b,#080f1c);border:1px solid #334b6b;border-radius:18px;padding:25px;max-width:760px}.feedback input,.feedback textarea{width:100%;padding:13px;margin:7px 0 14px;border:1px solid #435b7b;border-radius:9px;background:#07101e;color:white;font:inherit}.feedback button{border:0;cursor:pointer}
+.feedback-stars{display:flex;flex-direction:row-reverse;justify-content:flex-end;gap:7px;margin:10px 0 16px}
+.feedback-stars input{position:absolute;opacity:0;width:1px;height:1px}
+.feedback-stars label{font-size:30px;line-height:1;color:#53647c;cursor:pointer;margin:0;transition:color .15s}
+.feedback-stars label:hover,.feedback-stars label:hover~label,.feedback-stars input:checked~label{color:#f2d77e}
+.feedback-list{max-width:980px;margin:30px 0 0}
+.feedback-list-head{display:flex;align-items:center;justify-content:space-between;gap:15px;flex-wrap:wrap}
+.feedback-card{background:linear-gradient(145deg,#101d30,#091321);border:1px solid #293f5d;border-radius:14px;padding:18px 20px;margin:13px 0}
+.feedback-card-top{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;color:#e5c76b;font-weight:800}
+.feedback-card .stars{color:#f2d77e;letter-spacing:2px;margin:8px 0}
+.feedback-card p{white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0 0}
+.feedback-empty,.feedback-muted{color:#9eafc7}
 footer{padding:45px 25px;text-align:center;color:#9aa9bd;line-height:1.9}footer img{width:90px;height:90px;object-fit:contain}
 @media(max-width:1050px){aside{position:relative;align-items:center;flex-wrap:wrap;gap:10px;padding:12px 16px}.brand img{width:38px;height:38px}.site-nav{order:3;flex:1 1 100%;overflow-x:auto;flex-wrap:nowrap;padding-bottom:3px}.site-nav a{white-space:nowrap;padding:9px 10px}.top-actions{margin-left:auto}.hero{min-height:560px;padding:55px 25px}.split{grid-template-columns:1fr}.content{padding:55px 24px}}@media(max-width:520px){aside{align-items:flex-start}.top-actions{gap:6px}.login,.register-top{font-size:11px;padding:9px 10px}.site-nav{gap:2px}.site-nav a{font-size:11px}}
 </style></head><body><div class="shell">
 <aside><a class="brand" href="/"><img src="/static/LOGO/AERON.png" alt="AERON">AERON</a>
-<nav class="site-nav"><a href="#inicio">Início</a><a href="#historia">História</a><a href="#aeron-one">AERON One</a><a href="#motor">Motor W16</a><a href="#galeria">Galeria</a><a href="#logotipo">Logótipo</a><a href="#informacao">Informação</a><a href="#feedback">Feedback</a></nav>
+<nav class="site-nav"><a href="#inicio">Início</a><a href="#historia">História</a><a href="#aeron-one">AERON One</a><a href="#motor">Motor W16</a><a href="#galeria">Galeria</a><a href="#logotipo">Logótipo</a><a href="#informacao">Informação</a><a href="#feedback">Feedback</a><a href="/escola">Escola</a></nav>
 <div class="top-actions">
 {% if current_user %}
 <a class="account-chip" href="{{ account_profile_url }}" style="display:flex;align-items:center;gap:9px;padding:7px 10px;border:1px solid #435b7b;border-radius:12px;text-decoration:none;color:#f1d77e;font-weight:800;font-size:12px"><img src="{{ account_avatar }}" alt="Avatar" style="width:34px;height:34px;border-radius:50%;object-fit:cover">{{ current_user.username }}</a>
@@ -2817,17 +2844,223 @@ footer{padding:45px 25px;text-align:center;color:#9aa9bd;line-height:1.9}footer 
 <p>A AERON pretende unir a paixão pelo automóvel, a criatividade e a inovação. O projeto é uma visão em desenvolvimento, criada para explorar ideias de design, desempenho e identidade. Cada desenho e cada evolução fazem parte de um percurso que ainda está a ser construído.</p>
 <p>Enquanto outras marcas competem por atenção, a AERON procura afirmar-se através de uma identidade própria. Não segue tendências: procura antecipar o futuro que imagina.</p>
 <p><strong>Onde a estrada encontra o céu, e a velocidade ganha alma.</strong></p></section>
-<section class="content" id="feedback"><h3>A TUA OPINIÃO CONTA</h3><h2>O que achas do nosso projeto?</h2><p>O teu feedback ajuda a melhorar os próximos desenvolvimentos da marca.</p>
-<form class="feedback" id="aeron-feedback-form"><label for="feedback-name">Nome</label><input id="feedback-name" name="name" maxlength="80" required placeholder="O teu nome"><label for="feedback-choice">A tua opinião</label><select id="feedback-choice" name="choice" required><option value="">Seleciona uma opção</option><option>Amei a marca</option><option>Gostei dos carros</option><option>Mudava algumas coisas</option><option>Tenho outra sugestão</option></select><label for="feedback-message">Mensagem</label><textarea id="feedback-message" name="message" rows="5" maxlength="1500" required placeholder="Partilha a tua opinião sobre a AERON..."></textarea><button class="btn" type="submit">Enviar feedback</button><a class="btn alt" href="https://api.whatsapp.com/send/?phone=351930653530&text&type=phone_number&app_absent=0" target="_blank" rel="noopener">Contactar pelo WhatsApp</a><p id="feedback-status" class="muted" aria-live="polite">Ao enviar, será aberta uma conversa WhatsApp com a tua mensagem pronta a enviar.</p></form></section>
+<section class="content" id="feedback"><h3>A TUA OPINIÃO CONTA</h3><h2>O que achas do nosso projeto?</h2><p>Partilha a tua experiência com a AERON. Todas as opiniões — positivas, negativas ou neutras — ajudam a acompanhar a evolução do projeto.</p>
+<form class="feedback" id="aeron-feedback-form">
+<label for="feedback-name">Nome</label><input id="feedback-name" name="name" maxlength="80" required placeholder="O teu nome">
+<label for="feedback-choice">Como classificas a tua experiência?</label>
+<select id="feedback-choice" name="choice" required><option value="">Seleciona uma opção</option><option value="positivo">Positiva</option><option value="neutro">Neutra / Tanto faz</option><option value="negativo">Negativa</option><option value="sugestao">Sugestão</option></select>
+<label>Avaliação por estrelas</label>
+<div class="feedback-stars" role="radiogroup" aria-label="Avaliação de uma a cinco estrelas">
+<input type="radio" id="rating-5" name="rating" value="5" required><label for="rating-5" title="5 estrelas">★</label>
+<input type="radio" id="rating-4" name="rating" value="4"><label for="rating-4" title="4 estrelas">★</label>
+<input type="radio" id="rating-3" name="rating" value="3"><label for="rating-3" title="3 estrelas">★</label>
+<input type="radio" id="rating-2" name="rating" value="2"><label for="rating-2" title="2 estrelas">★</label>
+<input type="radio" id="rating-1" name="rating" value="1"><label for="rating-1" title="1 estrela">★</label>
+</div>
+<label for="feedback-message">Mensagem</label><textarea id="feedback-message" name="message" rows="5" maxlength="1500" required placeholder="Partilha a tua opinião sobre a AERON..."></textarea>
+<input type="text" name="website" id="feedback-website" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-10000px;width:1px;height:1px">
+<button class="btn" type="submit" id="feedback-submit">Enviar feedback</button>
+<p id="feedback-status" class="muted" aria-live="polite">O teu comentário será publicado nesta página depois de enviado.</p>
+</form>
+<div class="feedback-list" aria-live="polite">
+<div class="feedback-list-head"><div><h2 style="font-size:clamp(23px,3vw,34px);margin-bottom:5px">Opiniões da comunidade</h2><p id="feedback-summary" class="feedback-muted">A carregar avaliações...</p></div></div>
+<div id="feedback-items"><p class="feedback-empty">A carregar feedbacks...</p></div>
+</div>
+</section>
 <footer><img src="/static/LOGO/AERON.png" alt="AERON"><p><strong>AERON — MASTERING PERFORMANCE</strong><br>Projeto conceptual criado por Rúben Cordeiro · 01/07/2024</p>
 <p><a href="/desktop/terms">Termos e Condições</a> · <a href="/desktop/community-rules">Regras da Comunidade</a> · <a href="/desktop/ai-terms">Regras e Termos AI</a></p>
 <p>“AERON é liberdade em estado puro.”</p></footer></main></div><script>
-(function(){const f=document.getElementById('aeron-feedback-form');if(!f)return;f.addEventListener('submit',function(e){e.preventDefault();const name=document.getElementById('feedback-name').value.trim();const choice=document.getElementById('feedback-choice').value;const message=document.getElementById('feedback-message').value.trim();if(!name||!choice||!message)return;const body='Feedback AERON\n\nNome: '+name+'\nOpinião: '+choice+'\nMensagem: '+message;const url='https://api.whatsapp.com/send/?phone=351930653530&text='+encodeURIComponent(body)+'&type=phone_number&app_absent=0';window.open(url,'_blank','noopener');document.getElementById('feedback-status').textContent='A conversa WhatsApp foi preparada. Confirma o envio na aplicação.';});})();
+(function(){
+  const form=document.getElementById('aeron-feedback-form');
+  if(!form)return;
+  const list=document.getElementById('feedback-items');
+  const status=document.getElementById('feedback-status');
+  const summary=document.getElementById('feedback-summary');
+  const stars=n=>'★'.repeat(Math.max(0,Math.min(5,Number(n)||0)))+'☆'.repeat(5-Math.max(0,Math.min(5,Number(n)||0)));
+  function dateLabel(value){
+    const d=new Date(value);
+    return Number.isNaN(d.getTime())?'Data não disponível':new Intl.DateTimeFormat('pt-PT',{dateStyle:'medium',timeStyle:'short'}).format(d);
+  }
+  async function loadFeedback(){
+    try{
+      const response=await fetch('/api/public-feedback',{credentials:'same-origin'});
+      const data=await response.json();
+      if(!response.ok)throw new Error(data.error||'Não foi possível carregar as opiniões.');
+      list.replaceChildren();
+      const items=Array.isArray(data.feedbacks)?data.feedbacks:[];
+      summary.textContent=items.length+' comentário(s) publicado(s) · média de '+(Number(data.average_rating||0).toFixed(1).replace('.',','))+'/5 estrelas';
+      if(!items.length){
+        const empty=document.createElement('p');empty.className='feedback-empty';empty.textContent='Ainda não existem comentários. Sê a primeira pessoa a partilhar a tua opinião!';list.appendChild(empty);return;
+      }
+      for(const item of items){
+        const card=document.createElement('article');card.className='feedback-card';
+        const top=document.createElement('div');top.className='feedback-card-top';
+        const name=document.createElement('span');name.textContent=item.name;
+        const date=document.createElement('time');date.textContent=dateLabel(item.created_at);
+        top.append(name,date);
+        const rating=document.createElement('div');rating.className='stars';rating.textContent=stars(item.rating);rating.setAttribute('aria-label',item.rating+' em 5 estrelas');
+        const kind=document.createElement('span');kind.className='feedback-muted';kind.textContent=({positivo:'Opinião positiva',neutro:'Opinião neutra',negativo:'Opinião negativa',sugestao:'Sugestão'}[item.category]||'Opinião');
+        const message=document.createElement('p');message.textContent=item.message;
+        card.append(top,rating,kind,message);list.appendChild(card);
+      }
+    }catch(error){
+      list.textContent='Não foi possível carregar os feedbacks neste momento.';
+      summary.textContent='Erro ao carregar avaliações.';
+    }
+  }
+  form.addEventListener('submit',async function(event){
+    event.preventDefault();
+    const button=document.getElementById('feedback-submit');
+    const rating=form.querySelector('input[name="rating"]:checked');
+    const payload={
+      name:document.getElementById('feedback-name').value.trim(),
+      category:document.getElementById('feedback-choice').value,
+      rating:rating?Number(rating.value):0,
+      message:document.getElementById('feedback-message').value.trim(),
+      website:document.getElementById('feedback-website').value
+    };
+    if(!payload.name||!payload.category||!payload.rating||!payload.message){
+      status.textContent='Preenche todos os campos e escolhe uma avaliação por estrelas.';return;
+    }
+    button.disabled=true;button.textContent='A enviar...';status.textContent='A publicar o teu feedback...';
+    try{
+      const response=await fetch('/api/public-feedback',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+      const data=await response.json();
+      if(!response.ok)throw new Error(data.error||'Não foi possível enviar o feedback.');
+      form.reset();status.textContent='Obrigado! O teu feedback foi publicado.';
+      await loadFeedback();
+    }catch(error){status.textContent=error.message||'Ocorreu um erro ao enviar o feedback.';}
+    finally{button.disabled=false;button.textContent='Enviar feedback';}
+  });
+  loadFeedback();
+})();
 </script></body></html>""",
         hero_image=hero_image, engine_image=engine_image, design_image=design_image, logo_design_image=logo_design_image, gallery_html=gallery_html,
         current_user=current_user, account_avatar=account_avatar, account_profile_url=account_profile_url,
         account_open_url=account_open_url, account_open_label=account_open_label
     )
+
+
+# ============================================================================
+# API DE FEEDBACK PÚBLICO
+# ============================================================================
+@app.route("/api/public-feedback", methods=["GET", "POST"])
+def aeron_public_feedback_api():
+    if request.method == "GET":
+        rows = (PublicFeedback.query
+                .order_by(PublicFeedback.created_at.desc())
+                .all())
+        total = len(rows)
+        average = (sum(int(row.rating or 0) for row in rows) / total) if total else 0
+        return jsonify(
+            status="ok",
+            average_rating=round(average, 2),
+            feedbacks=[{
+                "id": row.id,
+                "name": row.name,
+                "category": row.category,
+                "message": row.message,
+                "rating": row.rating,
+                "created_at": row.created_at.isoformat() + "Z"
+            } for row in rows]
+        )
+
+    data = request.get_json(silent=True) or request.form
+    if str(data.get("website", "") or "").strip():
+        return jsonify(status="ok", message="Feedback recebido."), 201
+
+    try:
+        last_submit = float(session.get("aeron_public_feedback_last_submit", 0) or 0)
+    except (TypeError, ValueError):
+        last_submit = 0
+    now = time.time()
+    if now - last_submit < 20:
+        return jsonify(status="error", error="Aguarda alguns segundos antes de enviares outro feedback."), 429
+
+    name = re.sub(r"\s+", " ", str(data.get("name", "") or "")).strip()
+    category = str(data.get("category", "") or "").strip().lower()
+    message = str(data.get("message", "") or "").strip()
+    try:
+        rating = int(data.get("rating", 0))
+    except (TypeError, ValueError):
+        rating = 0
+
+    allowed_categories = {"positivo", "neutro", "negativo", "sugestao"}
+    if not name or len(name) > 80:
+        return jsonify(status="error", error="Indica um nome com até 80 caracteres."), 400
+    if category not in allowed_categories:
+        return jsonify(status="error", error="Seleciona o tipo de opinião."), 400
+    if not message or len(message) > 1500:
+        return jsonify(status="error", error="A mensagem deve ter entre 1 e 1500 caracteres."), 400
+    if rating < 1 or rating > 5:
+        return jsonify(status="error", error="Escolhe uma avaliação entre 1 e 5 estrelas."), 400
+
+    try:
+        row = PublicFeedback(
+            name=name,
+            category=category,
+            message=message,
+            rating=rating,
+            created_at=datetime.utcnow()
+        )
+        db.session.add(row)
+        db.session.commit()
+        session["aeron_public_feedback_last_submit"] = now
+        return jsonify(status="ok", message="Feedback publicado.", id=row.id), 201
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Falha ao guardar feedback público AERON.")
+        return jsonify(status="error", error="Não foi possível guardar o feedback. Tenta novamente mais tarde."), 500
+
+
+# ============================================================================
+# PÁGINA DA ESCOLA E PÁGINA SOBRE MIM
+# ============================================================================
+@app.route("/escola")
+def aeron_escola():
+    return render_template_string(r"""<!doctype html>
+<html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="Escola Básica e Secundária do Cerco do Porto — informação, localização e agradecimentos.">
+<title>AERON · Escola</title>
+<style>
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:#050914;color:#eef3fb;font-family:Arial,Helvetica,sans-serif}
+a{color:inherit}.bar{position:sticky;top:0;z-index:5;background:rgba(8,18,34,.97);border-bottom:1px solid #293b56;padding:16px clamp(18px,5vw,60px);display:flex;justify-content:space-between;align-items:center;gap:15px;flex-wrap:wrap}
+.brand{color:#e5c76b;text-decoration:none;font-weight:900;letter-spacing:5px}.links{display:flex;gap:10px;flex-wrap:wrap}.links a,.btn{padding:11px 15px;border-radius:9px;text-decoration:none;font-weight:800;font-size:13px}.links a{color:#d8e1ef;border:1px solid #344b69}.btn{display:inline-block;background:#d7b85f;color:#101827;margin:12px 10px 0 0}.btn.alt{background:#1b2b43;color:#eef4fb;border:1px solid #435b7b}
+.hero{padding:70px 25px;text-align:center;background:radial-gradient(ellipse at top,#172b49,#050914 70%)}.hero img{width:150px;height:150px;object-fit:contain;background:#fff;border-radius:18px;padding:12px}.eyebrow{color:#e5c76b;letter-spacing:3px;font-size:12px;font-weight:900}.hero h1{font-size:clamp(32px,6vw,58px);margin:18px 0 10px}.hero p{color:#c4cfdd;max-width:760px;margin:auto;line-height:1.8}
+.content{padding:55px clamp(24px,7vw,100px);border-bottom:1px solid #1e2d43}.content h2{color:#f2d77e;font-size:clamp(25px,4vw,40px)}.content h3{color:#e5c76b;letter-spacing:2px;font-size:12px}.content p,.content li{color:#c4cfdd;line-height:1.9;max-width:1000px}.map{width:100%;height:390px;border:1px solid #344b69;border-radius:16px}.info-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:15px}.info-card{padding:20px;background:#101b2c;border:1px solid #293f5d;border-radius:14px}.info-card strong{color:#e5c76b}.footer{text-align:center;padding:35px;color:#91a1b7;line-height:1.8}
+</style></head><body>
+<header class="bar"><a class="brand" href="/">AERON</a><nav class="links"><a href="/">Início</a><a href="/#feedback">Feedback</a><a href="/sobre-mim">Sobre mim</a></nav></header>
+<section class="hero"><img src="https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcQHO6lLND5iE9N9sB-JBGfumjRVDxA3CrjDet33Wg_zNQ&s=10" alt="Logótipo da Escola do Cerco"><p class="eyebrow">EDUCAÇÃO · TECNOLOGIA · FUTURO</p><h1>Escola Básica e Secundária do Cerco do Porto</h1><p>Uma escola e um agrupamento com um papel importante na formação, no conhecimento e nas oportunidades de quem faz parte da sua comunidade educativa.</p><a class="btn" href="/sobre-mim">Conhecer o meu percurso · Sobre mim</a></section>
+<section class="content"><h3>A MINHA ESCOLA</h3><h2>A Escola do Cerco</h2>
+<p>A Escola Básica e Secundária do Cerco do Porto é a escola-sede do Agrupamento de Escolas do Cerco do Porto, em Campanhã. O agrupamento integra várias escolas e desenvolve uma oferta educativa que acompanha diferentes etapas do percurso escolar.</p>
+<p>A escola-sede foi construída em 1980 e foi alvo de uma intervenção de requalificação concluída em 2010. A reorganização dos espaços incluiu edifícios letivos, laboratórios, espaços oficinais, áreas sociais e instalações desportivas.</p>
+<div class="info-grid"><div class="info-card"><strong>Morada</strong><p>Rua Nossa Senhora do Calvário<br>4300-423 Porto, Portugal</p></div><div class="info-card"><strong>Telefone</strong><p>+351 225 366 465</p></div><div class="info-card"><strong>Website oficial</strong><p><a href="https://aecerco.pt/" target="_blank" rel="noopener">aecerco.pt</a></p></div></div>
+</section>
+<section class="content"><h3>LOCALIZAÇÃO</h3><h2>Onde fica a escola?</h2><p>Consulta a localização da Escola Básica e Secundária do Cerco do Porto no mapa.</p>
+<iframe class="map" title="Localização da Escola Básica e Secundária do Cerco do Porto" loading="lazy" referrerpolicy="no-referrer-when-downgrade" src="https://www.google.com/maps?q=Escola%20B%C3%A1sica%20e%20Secund%C3%A1ria%20do%20Cerco%20do%20Porto%2C%20Rua%20Nossa%20Senhora%20do%20Calv%C3%A1rio%2C%20Porto&output=embed"></iframe>
+<p><a class="btn alt" href="https://www.google.com/maps/search/?api=1&query=Escola+B%C3%A1sica+e+Secund%C3%A1ria+do+Cerco+do+Porto" target="_blank" rel="noopener">Abrir no Google Maps ↗</a></p></section>
+<section class="content"><h3>AGRADECIMENTO</h3><h2>Uma comunidade que ajuda a crescer</h2><p>Esta página é também uma forma de reconhecer o trabalho da Escola do Cerco, do Agrupamento e de todas as pessoas que contribuem diariamente para a educação, o acompanhamento e o desenvolvimento dos alunos.</p><p>Quero deixar um agradecimento especial a todos os professores, profissionais, colegas e membros da comunidade educativa que, de diferentes formas, ajudam a criar oportunidades para aprender e descobrir novos interesses.</p></section>
+<footer class="footer"><p><a href="/">AERON</a> · <a href="/sobre-mim">Sobre mim</a> · <a href="/#feedback">Feedback</a></p><p>Informação institucional consultada no website do Agrupamento e em fontes públicas oficiais.</p></footer>
+</body></html>""")
+
+
+@app.route("/sobre-mim")
+def aeron_sobre_mim():
+    return render_template_string(r"""<!doctype html>
+<html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="O percurso de Rúben Cordeiro na informática e o curso de Gestor de Equipamentos Informáticos.">
+<title>AERON · Sobre mim</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#050914;color:#eef3fb;font-family:Arial,Helvetica,sans-serif}a{color:inherit}.bar{position:sticky;top:0;background:rgba(8,18,34,.97);border-bottom:1px solid #293b56;padding:16px clamp(18px,5vw,60px);display:flex;justify-content:space-between;align-items:center;gap:15px;flex-wrap:wrap}.brand{color:#e5c76b;text-decoration:none;font-weight:900;letter-spacing:5px}.links{display:flex;gap:10px;flex-wrap:wrap}.links a,.btn{padding:11px 15px;border-radius:9px;text-decoration:none;font-weight:800;font-size:13px}.links a{border:1px solid #344b69}.btn{display:inline-block;background:#d7b85f;color:#101827;margin:12px 10px 0 0}.hero{padding:65px clamp(24px,7vw,100px);background:radial-gradient(ellipse at top,#172b49,#050914 70%)}.eyebrow{color:#e5c76b;letter-spacing:3px;font-size:12px;font-weight:900}.hero h1{font-size:clamp(34px,6vw,58px);margin:14px 0}.hero p,.content p,.content li{color:#c4cfdd;line-height:1.95;max-width:1000px}.content{padding:45px clamp(24px,7vw,100px);border-bottom:1px solid #1e2d43}.content h2{color:#f2d77e;font-size:clamp(25px,4vw,38px)}.content h3{color:#e5c76b;letter-spacing:2px;font-size:12px}.thanks{background:linear-gradient(145deg,#13243b,#080f1c);border:1px solid #334b6b;border-radius:16px;padding:25px}.footer{text-align:center;padding:35px;color:#91a1b7}
+</style></head><body>
+<header class="bar"><a class="brand" href="/">AERON</a><nav class="links"><a href="/">Início</a><a href="/escola">Escola</a></nav></header>
+<section class="hero"><p class="eyebrow">O MEU PERCURSO · TECNOLOGIA E INFORMÁTICA</p><h1>Sobre mim</h1><p>Sou Rúben Cordeiro, aluno do 12.º ano, turma F, no curso de Gestor de Equipamentos Informáticos. A informática acompanha a minha curiosidade desde criança e foi-se transformando numa paixão que quero continuar a desenvolver.</p></section>
+<section class="content"><h3>ONDE TUDO COMEÇOU</h3><h2>Uma curiosidade que nasceu cedo</h2><p>Por volta dos meus 6 anos, comecei a descobrir o mundo da informática através de vídeos de pessoas a abrir computadores e a mostrar o que existia dentro deles. Ficava curioso com cada componente e queria perceber como tudo funcionava.</p><p>Mais tarde, comecei também a ver vídeos sobre programação, criação de jogos e desenvolvimento de aplicações através de código. Passei a ter vontade de compreender linguagens como Python, Java e C++, e de descobrir como transformar ideias em projetos que realmente funcionassem.</p></section>
+<section class="content"><h3>O CRESCIMENTO DA PAIXÃO</h3><h2>Aprender, experimentar e construir</h2><p>No 11.º ano, esta curiosidade começou a evoluir ainda mais. Nas aulas de Programação com a professora Sónia Solteiro, comecei a aprofundar conhecimentos e a perceber melhor a lógica por trás do código.</p><p>Com o professor António Lima, tive contacto com áreas como Eletrónica e Automação, que me ajudaram a conhecer melhor a ligação entre hardware, circuitos e sistemas.</p><p>Com o professor Adélio Silva, tive oportunidade de abrir computadores, conhecer melhor os seus componentes e realizar exercícios de configuração de Ethernet e outros temas mais avançados relacionados com equipamentos e redes.</p><p>Estas experiências ajudaram-me a perceber que a informática não é apenas utilizar um computador: é compreender como funciona, resolver problemas, experimentar soluções e criar algo novo.</p></section>
+<section class="content"><h3>UM AGRADECIMENTO ESPECIAL</h3><h2>Obrigado por fazerem parte deste percurso</h2><div class="thanks"><p>Quero agradecer à professora Sónia Solteiro, ao professor António Lima e ao professor Adélio Silva por todo o conhecimento, acompanhamento, paciência e incentivo ao longo destes anos. Cada aula e cada experiência contribuíram para desenvolver a minha curiosidade e a vontade de continuar a aprender.</p><p>Deixo também o meu agradecimento ao antigo diretor, professor Manuel António Sousa Oliveira, ao atual diretor, professor Paulo Manuel Viegas Ferreira, à subdiretora, professora Sandra Inês Brandão dos Santos, e ao adjunto do diretor, professor Armindo Manuel dos Santos Macedo.</p><p>Obrigado à Escola do Cerco e a todo o Agrupamento de Escolas do Cerco do Porto por fazerem parte da minha formação. Agradeço igualmente à minha família, aos meus amigos e a todas as pessoas que me deram ideias, sugestões e apoio para melhorar os meus projetos e continuar a evoluir.</p><p>Levo comigo não só aquilo que aprendi, mas também as pessoas e os momentos que me ajudaram a chegar até aqui. Muito obrigado a todos.</p></div></section>
+<footer class="footer"><p><a href="/escola">Escola</a> · <a href="/">AERON</a></p><p>Rúben Cordeiro · Gestor de Equipamentos Informáticos</p></footer>
+</body></html>""")
+
 
 @app.route("/layout=desktop")
 def aeron_desktop_alias():
