@@ -1869,6 +1869,16 @@ class CommentLike(db.Model):
     user_id = db.Column(db.Integer, db.ForeignKey("users.id"))
 
 
+class CommentReaction(db.Model):
+    __tablename__ = "aeron_comment_reactions"
+    id = db.Column(db.Integer, primary_key=True)
+    comment_id = db.Column(db.String, db.ForeignKey("comments.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    emoji = db.Column(db.String(16), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    __table_args__ = (db.UniqueConstraint("comment_id", "user_id", name="uq_aeron_comment_reaction_user"),)
+
+
 class Follow(db.Model):
     __tablename__ = "follows"
 
@@ -3126,7 +3136,7 @@ def aeron_sobre_mim():
 <section class="content"><h3>A MINHA FORMAÇÃO</h3><h2>Gestor de Equipamentos Informáticos</h2><p>O curso permite-me aprender como funcionam os computadores e outros equipamentos, trabalhar com hardware e software, instalar e configurar sistemas, fazer manutenção e diagnosticar avarias.</p><p>Também desenvolvo conhecimentos de redes, incluindo ligações Ethernet, e competências de resolução de problemas. É uma formação prática que me dá bases para continuar a aprender e criar projetos na área da tecnologia.</p></section>
 <section class="content"><h3>ONDE TUDO COMEÇOU</h3><h2>Uma curiosidade que nasceu cedo</h2><p>Por volta dos meus 6 anos, comecei a descobrir o mundo da informática através de vídeos de pessoas a abrir computadores e a mostrar o que existia dentro deles. Ficava curioso com cada componente e queria perceber como tudo funcionava.</p><p>Mais tarde, comecei também a ver vídeos sobre programação, criação de jogos e desenvolvimento de aplicações através de código. Passei a ter vontade de compreender linguagens como Python, Java e C++, e de descobrir como transformar ideias em projetos que realmente funcionassem.</p></section>
 <section class="content"><h3>O CRESCIMENTO DA PAIXÃO</h3><h2>Aprender, experimentar e construir</h2><p>No 11.º ano, esta curiosidade começou a evoluir ainda mais. Nas aulas de Programação com a professora Sónia Solteiro, comecei a aprofundar conhecimentos e a perceber melhor a lógica por trás do código.</p><p>Com o professor António Lima, tive contacto com áreas como Eletrónica e Automação, que me ajudaram a conhecer melhor a ligação entre hardware, circuitos e sistemas.</p><p>Com o professor Adélio Silva, tive oportunidade de abrir computadores, conhecer melhor os seus componentes e realizar exercícios de configuração de Ethernet e outros temas mais avançados relacionados com equipamentos e redes.</p><p>Estas experiências ajudaram-me a perceber que a informática não é apenas utilizar um computador: é compreender como funciona, resolver problemas, experimentar soluções e criar algo novo.</p></section>
-<section class="content"><h3>UM AGRADECIMENTO ESPECIAL</h3><h2>Obrigado por fazerem parte deste percurso</h2><div class="thanks"><p>Quero agradecer à professora Sónia Solteiro, ao professor António Lima, ao professor Adélio Silva e ao Professor José Fernandes por todo o conhecimento, acompanhamento, paciência e incentivo ao longo destes anos. Cada aula e cada experiência contribuíram para desenvolver a minha curiosidade e a vontade de continuar a aprender.</p><p>Deixo também o meu agradecimento ao antigo diretor, professor Manuel António Sousa Oliveira, ao atual diretor, professor Paulo Manuel Viegas Ferreira, à subdiretora, professora Sandra Inês Brandão dos Santos, e ao adjunto do diretor, professor Armindo Manuel dos Santos Macedo.</p><p>Obrigado à Escola do Cerco e a todo o Agrupamento de Escolas do Cerco do Porto por fazerem parte da minha formação. Agradeço igualmente à minha família, aos meus amigos, à minha namorada, pelo carinho, compreensão, apoio e incentivo, e a todas as pessoas que me deram ideias, sugestões e força para melhorar os meus projetos e continuar a evoluir.</p><p>Levo comigo não só aquilo que aprendi, mas também as pessoas e os momentos que me ajudaram a chegar até aqui. Muito obrigado a todos.</p></div></section>
+<section class="content"><h3>UM AGRADECIMENTO ESPECIAL</h3><h2>Obrigado por fazerem parte deste percurso</h2><div class="thanks"><p>Quero agradecer à professora Sónia Solteiro, ao professor António Lima, ao professor Adélio Silva e ao Professor José por todo o conhecimento, acompanhamento, paciência e incentivo ao longo destes anos. Cada aula e cada experiência contribuíram para desenvolver a minha curiosidade e a vontade de continuar a aprender.</p><p>Deixo também o meu agradecimento ao antigo diretor, professor Manuel António Sousa Oliveira, ao atual diretor, professor Paulo Manuel Viegas Ferreira, à subdiretora, professora Sandra Inês Brandão dos Santos, e ao adjunto do diretor, professor Armindo Manuel dos Santos Macedo.</p><p>Obrigado à Escola do Cerco e a todo o Agrupamento de Escolas do Cerco do Porto por fazerem parte da minha formação. Agradeço igualmente à minha família, aos meus amigos, à minha namorada, pelo carinho, compreensão, apoio e incentivo, e a todas as pessoas que me deram ideias, sugestões e força para melhorar os meus projetos e continuar a evoluir.</p><p>Levo comigo não só aquilo que aprendi, mas também as pessoas e os momentos que me ajudaram a chegar até aqui. Muito obrigado a todos.</p></div></section>
 <footer class="footer"><p><a href="/">Início</a> · <a href="/escola">Escola</a></p><p>Rúben Cordeiro · Gestor de Equipamentos Informáticos</p></footer>
 </body></html>""")
 
@@ -5225,6 +5235,25 @@ def inbox(user_id):
 
 # ================= CURTIR / DESCURTIR COMENTÁRIO =================
 
+@app.route("/comments/<comment_id>/reaction", methods=["POST", "DELETE"])
+def aeron_comment_reaction(comment_id):
+    user = mobile_user_atual()
+    if not user: return jsonify(error="Inicia sessão para continuar."), 401
+    comment = db.session.get(Comment, comment_id)
+    if not comment: return jsonify(error="Comentário não encontrado."), 404
+    post = db.session.get(Post, comment.post_id)
+    if not post or existe_bloqueio(user.id, comment.autor_id): return jsonify(error="Não podes interagir com este comentário."), 403
+    if request.method == "DELETE":
+        CommentReaction.query.filter_by(comment_id=comment.id,user_id=user.id).delete(synchronize_session=False)
+        db.session.commit(); return jsonify(status="ok", removed=True)
+    data = request.get_json(silent=True) or {}; emoji = str(data.get("emoji") or "").strip()
+    if emoji not in {"👍", "❤️", "😂", "😮", "😢", "🙏", "🔥", "👏", "😍", "🎉"}: return jsonify(error="Reação não permitida."), 400
+    row = CommentReaction.query.filter_by(comment_id=comment.id,user_id=user.id).first()
+    if row and row.emoji == emoji: db.session.delete(row); mine = None
+    elif row: row.emoji = emoji; mine = emoji
+    else: db.session.add(CommentReaction(comment_id=comment.id,user_id=user.id,emoji=emoji)); mine = emoji
+    db.session.commit(); return jsonify(status="ok",my_reaction=mine)
+
 @app.route("/comments/<comment_id>/like", methods=["POST"])
 def like_comment(comment_id):
 
@@ -5838,7 +5867,8 @@ def listar_comentarios(post_id):
             app.logger.exception("Erro ao criar comentário")
             return jsonify(error="Não foi possível publicar o comentário."), 500
 
-    viewer_id = request.args.get("viewer_id", type=int)
+    viewer = mobile_user_atual()
+    viewer_id = viewer.id if viewer else None
 
     comments = Comment.query.filter_by(
         post_id=post_id
@@ -5873,9 +5903,11 @@ def listar_comentarios(post_id):
 
             "data": c.data.strftime("%d/%m/%Y %H:%M"),
 
-            "likes": CommentLike.query.filter_by(
-                comment_id=c.id
-            ).count(),
+            "likes": CommentLike.query.filter_by(comment_id=c.id).count(),
+            "parent_id": getattr(c, "parent_id", None),
+            "can_delete": bool(viewer_id and (int(c.autor_id) == int(viewer_id) or (db.session.get(Post, c.post_id) and int(db.session.get(Post, c.post_id).autor_id) == int(viewer_id)) or (viewer and _aeron_is_admin(viewer)))),
+            "my_reaction": (lambda rr: rr.emoji if rr else None)(CommentReaction.query.filter_by(comment_id=c.id, user_id=viewer_id).first()) if viewer_id else None,
+            "reactions": [{"emoji": emoji, "count": count} for emoji, count in db.session.query(CommentReaction.emoji, db.func.count(CommentReaction.id)).filter_by(comment_id=c.id).group_by(CommentReaction.emoji).all()],
 
             "autor": {
                 "id": autor.id,
@@ -8402,34 +8434,33 @@ def ia_status(user_id):
 @app.route("/comments/<comment_id>", methods=["DELETE"])
 def apagar_comentario(comment_id):
 
-    data = request.get_json(force=True)
+    user = mobile_user_atual()
+    if not user:
+        return jsonify(error="Inicia sessão para continuar."), 401
 
-    user_id = data.get("user_id")
-
-    if not user_id:
-        return jsonify(error="User inválido"), 400
-
-    comment = Comment.query.get(comment_id)
-
+    comment = db.session.get(Comment, comment_id)
     if not comment:
         return jsonify(error="Comentário não encontrado"), 404
 
-    # 🔒 Apenas autor ou admin
-    if comment.autor_id != user_id and not is_admin(user_id):
-        return jsonify(error="Sem permissão"), 403
+    post = db.session.get(Post, comment.post_id)
+    is_post_owner = bool(post and int(post.autor_id) == int(user.id))
+    if int(comment.autor_id) != int(user.id) and not is_post_owner and not _aeron_is_admin(user):
+        return jsonify(error="Só podes apagar os teus comentários, ou moderar comentários numa publicação tua."), 403
 
-    # apagar likes
-    CommentLike.query.filter_by(
-        comment_id=comment.id
-    ).delete()
+    # Apagar respostas descendentes primeiro, para não deixar referências órfãs.
+    pending_ids = [comment.id]
+    all_ids = set(pending_ids)
+    while pending_ids:
+        children = Comment.query.filter(Comment.parent_id.in_(pending_ids)).all()
+        pending_ids = [child.id for child in children if child.id not in all_ids]
+        all_ids.update(pending_ids)
+    CommentLike.query.filter(CommentLike.comment_id.in_(all_ids)).delete(synchronize_session=False)
+    if "CommentReaction" in globals():
+        CommentReaction.query.filter(CommentReaction.comment_id.in_(all_ids)).delete(synchronize_session=False)
+    Notification.query.filter(Notification.comment_id.in_(all_ids)).delete(synchronize_session=False)
+    Comment.query.filter(Comment.id.in_(all_ids)).delete(synchronize_session=False)
 
     # apagar notificações
-    Notification.query.filter_by(
-        comment_id=comment.id
-    ).delete()
-
-    db.session.delete(comment)
-
     db.session.commit()
 
     return jsonify(status="ok")
@@ -23380,11 +23411,17 @@ def aeron_mobile_home():
                         list.innerHTML="";
                         if(!data.length){list.textContent="Ainda não existem comentários. Sê o primeiro a comentar.";return;}
                         data.forEach(c=>{
-                            const item=document.createElement("article"); item.style.cssText="padding:11px 9px;border-bottom:1px solid #2b405e";
+                            const item=document.createElement("article"); item.style.cssText="padding:11px 9px;border-bottom:1px solid #2b405e;"+(c.parent_id?"margin-left:24px;border-left:2px solid #d7b85f;":"");
                             const author=document.createElement("strong"); author.textContent=(c.autor?.nome||c.autor?.username||"Utilizador")+" · @"+(c.autor?.username||"");
                             const body=document.createElement("p"); body.textContent=c.texto||""; body.style.cssText="white-space:pre-wrap;margin:7px 0;color:#dbe5f2";
                             const date=document.createElement("small"); date.textContent=c.data||""; date.style.color="#93a6c0";
-                            item.append(author,body,date);list.appendChild(item);
+                            item.append(author,body,date);
+                            const actions=document.createElement("div");actions.style.cssText="display:flex;gap:7px;flex-wrap:wrap;margin-top:8px";
+                            const react=document.createElement("button");react.type="button";react.textContent=(c.my_reaction||"☺")+" Reagir · "+(c.reactions||[]).reduce((n,x)=>n+x.count,0);react.style.cssText="border:0;border-radius:8px;padding:7px 10px;background:#203956;color:#eef4ff;cursor:pointer";
+                            react.onclick=async()=>{const emoji=prompt("Escolhe uma reação: ❤️ ou 👍","❤️");if(!["❤️","👍"].includes(emoji))return;try{const rr=await fetch("/comments/"+encodeURIComponent(c.id)+"/reaction",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({emoji})});const dd=await rr.json();if(!rr.ok)throw Error(dd.error||"Não foi possível reagir.");await load()}catch(err){alert(err.message)}};actions.appendChild(react);
+                            const reply=document.createElement("button");reply.type="button";reply.textContent="↩ Responder";reply.style.cssText=react.style.cssText;reply.onclick=()=>{input.value="@"+(c.autor?.username||"")+" ";input.dataset.parentId=c.id;input.focus()};actions.appendChild(reply);
+                            if(c.can_delete){const del=document.createElement("button");del.type="button";del.textContent="🗑 Apagar";del.style.cssText="border:0;border-radius:8px;padding:7px 10px;background:#542536;color:white;cursor:pointer";del.onclick=async()=>{if(!confirm("Apagar este comentário?"))return;try{const rr=await fetch("/comments/"+encodeURIComponent(c.id),{method:"DELETE",credentials:"same-origin"});const dd=await rr.json();if(!rr.ok)throw Error(dd.error||"Não foi possível apagar.");await load()}catch(err){alert(err.message)}};actions.appendChild(del)}
+                            item.appendChild(actions);list.appendChild(item);
                         });
                     } catch(e){list.textContent=e.message||"Erro ao carregar comentários."}
                 };
@@ -23392,9 +23429,9 @@ def aeron_mobile_home():
                     e.preventDefault(); const text=input.value.trim(); if(!text)return;
                     send.disabled=true;
                     try{
-                        const r=await fetch("/posts/"+encodeURIComponent(post.id)+"/comments",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({texto:text})});
+                        const r=await fetch("/posts/"+encodeURIComponent(post.id)+"/comments",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({texto:text,parent_id:input.dataset.parentId||null})});
                         const d=await r.json();if(!r.ok)throw new Error(d.error||"Não foi possível comentar.");
-                        input.value="";await load();const count=overlay.closest(".post")?.querySelector(".post-stats button");
+                        input.value="";delete input.dataset.parentId;await load();const count=overlay.closest(".post")?.querySelector(".post-stats button");
                         await carregarFeed();
                     }catch(err){alert(err.message||"Erro ao comentar.")}finally{send.disabled=false}
                 });
@@ -24401,6 +24438,7 @@ def aeron_mobile_home():
                 document.getElementById("message-chat").style.display = "none";
             }
 
+            let aeronReplyToMessageId = null;
             async function carregarHistoricoConversa() {
                 if (!conversaAtual || !conversaAtual.id || !(await garantirUtilizadorAtual())) return;
                 const box = document.getElementById("chat-history");
@@ -24445,7 +24483,9 @@ def aeron_mobile_home():
                             }
                             const small=document.createElement("small");small.style.cssText="display:block;color:#94a3b8;margin-top:6px;font-size:10px";small.textContent=(m.data||"")+(minha?(m.lida?" · Visto"+(m.read_at?" às "+new Date(m.read_at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):""):m.delivered_at?" · Entregue":" · Enviada"):"");bubble.appendChild(small);
                             if(m.reactions&&m.reactions.length){const rr=document.createElement("div");rr.style.cssText="display:flex;gap:5px;margin-top:5px;flex-wrap:wrap";m.reactions.forEach(x=>{const b=document.createElement("span");b.textContent=x.emoji+" "+x.count;b.style.cssText="background:#0b1220;border-radius:12px;padding:3px 7px;font-size:12px";rr.appendChild(b)});bubble.appendChild(rr);}
+                            if(m.reply_to){const quoted=document.createElement("div");quoted.textContent="↪ "+(m.reply_to.texto||"Mensagem original");quoted.style.cssText="border-left:3px solid #d7b85f;padding:5px 8px;margin:0 0 8px;color:#b8c8dc;background:#0b1728;border-radius:5px;font-size:12px";bubble.insertBefore(quoted,bubble.firstChild);}
                             const actions=document.createElement("div");actions.className="aeron-message-actions";
+                            const replyBtn=document.createElement("button");replyBtn.type="button";replyBtn.className="aeron-message-action";replyBtn.textContent="↩";replyBtn.title="Responder a esta mensagem";replyBtn.onclick=()=>{aeronReplyToMessageId=m.id;const ci=document.getElementById("chat-input");if(ci){ci.placeholder="A responder à mensagem selecionada…";ci.focus();}};actions.appendChild(replyBtn);
                             if(m.texto){const copy=document.createElement("button");copy.type="button";copy.className="aeron-message-action";copy.textContent="📋";copy.title="Copiar mensagem";copy.setAttribute("aria-label","Copiar mensagem");copy.onclick=()=>navigator.clipboard?.writeText(m.texto).catch(()=>{});actions.appendChild(copy);}
                             const react=document.createElement("button");react.type="button";react.className="aeron-message-action";react.textContent="☺+";react.title="Adicionar ou retirar reação";react.setAttribute("aria-label","Reagir à mensagem");react.onclick=()=>alternarSeletorReacao(m.id,actions,m.my_reaction||"");actions.appendChild(react);
                             const del=document.createElement("button");del.type="button";del.className="aeron-message-action";del.textContent="🗑️";del.title="Apagar mensagem";del.setAttribute("aria-label","Apagar mensagem");del.onclick=()=>alternarOpcoesApagar(m.id,minha,actions);actions.appendChild(del);
@@ -24481,10 +24521,10 @@ def aeron_mobile_home():
                 const input = document.getElementById("chat-input");
                 const texto = input.value.trim(); if (!texto) return;
                 try {
-                    const r = await fetch("/messages/send", {method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({from_user_id:utilizador.id,to_user_id:conversaAtual.id,texto})});
+                    const r = await fetch("/messages/send", {method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({from_user_id:utilizador.id,to_user_id:conversaAtual.id,texto,reply_to_id:aeronReplyToMessageId})});
                     const d = await r.json();
                     if (!r.ok) { alert(d.error || "Não foi possível enviar a mensagem."); return; }
-                    input.value = ""; await carregarHistoricoConversa();
+                    input.value = ""; aeronReplyToMessageId=null; input.placeholder="Escreve uma mensagem..."; await carregarHistoricoConversa();
                 } catch (e) { alert("Erro de ligação ao servidor."); }
             });
 
@@ -28321,15 +28361,18 @@ def _aeron_is_verified_or_sponsor(user):
 
 def _aeron_auto_seed_clubs():
     defaults = [
-        ("bmw", "Clube BMW", "Comunidade dedicada à BMW, aos seus modelos, motores e projetos."),
-        ("honda", "Clube Honda", "Partilha de projetos, manutenção e cultura Honda."),
-        ("jdm", "Clube JDM", "Cultura japonesa, tuning responsável e automóveis JDM."),
-        ("muscle-cars", "Muscle Cars", "Clássicos e modernos muscle cars americanos."),
-        ("off-road", "Off-road", "Todo-o-terreno, aventura, preparação e segurança."),
+        ("bmw", "Clube BMW", "Comunidade dedicada à BMW, aos seus modelos, motores e projetos.", "https://cdn.simpleicons.org/bmw"),
+        ("honda", "Clube Honda", "Partilha de projetos, manutenção e cultura Honda.", "https://cdn.simpleicons.org/honda"),
+        ("jdm", "Clube JDM", "Cultura japonesa, tuning responsável e automóveis JDM.", "https://cdn.simpleicons.org/japan"),
+        ("muscle-cars", "Muscle Cars", "Clássicos e modernos muscle cars americanos.", "https://cdn.simpleicons.org/ford"),
+        ("off-road", "Off-road", "Todo-o-terreno, aventura, preparação e segurança.", "https://cdn.simpleicons.org/jeep"),
     ]
-    for slug, name, description in defaults:
-        if not AutoClub.query.filter_by(slug=slug).first():
-            db.session.add(AutoClub(slug=slug, name=name, description=description, category="Automóvel", visibility="public"))
+    for slug, name, description, logo_url in defaults:
+        existing = AutoClub.query.filter_by(slug=slug).first()
+        if not existing:
+            db.session.add(AutoClub(slug=slug, name=name, description=description, category="Automóvel", image_url=logo_url, visibility="public"))
+        elif not existing.image_url:
+            existing.image_url = logo_url
     try:
         db.session.commit()
     except Exception:
@@ -28377,7 +28420,7 @@ def aeron_auto_hub():
 <div class="card"><div class="actions" style="justify-content:space-between;align-items:center"><div><h3>Clubes automóveis</h3><p class="muted">Comunidades por marca e estilo automóvel.</p></div><button class="btn" type="button" onclick="document.getElementById('create-club-form').style.display='block'">＋ Criar clube</button></div>
 <form id="create-club-form" style="display:none;margin-top:14px"><div class="formgrid"><label>Nome<input class="field" name="name" required minlength="3" maxlength="120"></label><label>Categoria / tema<input class="field" name="category" maxlength="60" placeholder="BMW, Honda, JDM..."></label></div><label>Descrição e regras<textarea class="field" name="description" rows="3" required minlength="10" maxlength="3000"></textarea></label><label>Visibilidade<select class="field" name="visibility"><option value="public">Público</option><option value="private">Privado</option></select></label><label>Imagem (link)<input class="field" name="image_url" type="url"></label><label>Ou escolher ficheiro<input class="field" name="image_file" type="file" accept="image/png,image/jpeg,image/webp,image/gif"></label><div class="actions"><button class="btn">Criar clube</button><button class="btn danger" type="button" onclick="document.getElementById('create-club-form').style.display='none'">Cancelar</button></div></form></div>
 <div id="club-list" class="grid" style="margin-top:15px"></div></section>
-<section id="panel-groups" class="panel"><div class="card"><div class="actions" style="justify-content:space-between;align-items:center"><div><h3>Grupos AERON</h3><p class="muted">Comunidades públicas ou privadas para conversar e partilhar fotografias.</p></div><button class="btn" type="button" onclick="document.getElementById('create-group-form').style.display='block'">＋ Criar grupo</button></div><form id="create-group-form" style="display:none;margin-top:14px"><div class="formgrid"><label>Nome<input class="field" name="name" required minlength="3" maxlength="120"></label><label>Visibilidade<select class="field" name="visibility"><option value="public">Público</option><option value="private">Privado</option></select></label></div><label>Descrição e regras<textarea class="field" name="description" rows="3" required minlength="10" maxlength="3000"></textarea></label><div class="actions"><button class="btn">Criar grupo</button><button class="btn danger" type="button" onclick="this.closest('form').style.display='none'">Cancelar</button></div></form></div><div id="group-list" class="grid" style="margin-top:15px"></div></section>
+<section id="panel-groups" class="panel"><div class="card"><div class="actions" style="justify-content:space-between;align-items:center"><div><h3>Grupos AERON</h3><p class="muted">Comunidades públicas ou privadas para conversar e partilhar fotografias.</p></div><button class="btn" type="button" onclick="document.getElementById('create-group-form').style.display='block'">＋ Criar grupo</button></div><form id="create-group-form" style="display:none;margin-top:14px"><div class="formgrid"><label>Nome<input class="field" name="name" required minlength="3" maxlength="120"></label><label>Visibilidade<select class="field" name="visibility"><option value="public">Público</option><option value="private">Privado</option></select></label></div><label>Descrição e regras<textarea class="field" name="description" rows="3" required minlength="10" maxlength="3000"></textarea></label><label>Imagem do grupo (link)<input class="field" name="image_url" type="url" placeholder="https://..."></label><label>Ou carregar imagem<input class="field" name="image_file" type="file" accept="image/png,image/jpeg,image/webp,image/gif"></label><div class="actions"><button class="btn">Criar grupo</button><button class="btn danger" type="button" onclick="this.closest('form').style.display='none'">Cancelar</button></div></form></div><div id="group-list" class="grid" style="margin-top:15px"></div></section>
 <section id="panel-market" class="panel"><div class="card market-toolbar"><div class="market-search-row"><input class="field" id="market-search" placeholder="Pesquisar automóveis, peças, marcas... (ex.: BMW)" onkeydown="if(event.key==='Enter'){event.preventDefault();loadMarket()}"><button class="btn" type="button" onclick="loadMarket()">Pesquisar</button><button class="btn" type="button" onclick="toggleMarketFilters()">⚙ Filtros</button><button class="btn" type="button" onclick="toggleMarketPublish()">＋ Publicar</button></div><div id="market-filters" style="display:none;margin-top:12px"><div class="formgrid"><input class="field" id="market-brand" placeholder="Marca"><input class="field" id="market-model" placeholder="Modelo"><input class="field" id="market-year" type="number" placeholder="Ano"><input class="field" id="market-min-price" type="number" min="0" step="0.01" placeholder="Preço mínimo (€)"><input class="field" id="market-max-price" type="number" min="0" step="0.01" placeholder="Preço máximo (€)"></div><select class="field" id="market-category"><option value="">Todas as categorias</option><option value="car">Automóveis</option><option value="parts">Peças</option><option value="wheels">Jantes e rodas</option><option value="accessories">Acessórios</option><option value="miniatures">Miniaturas</option><option value="equipment">Equipamentos</option></select><button class="btn" type="button" onclick="loadMarket()">Aplicar filtros</button></div></div><div id="market-publish" class="card" style="display:none;margin-top:14px"><h3>Publicar anúncio</h3><form id="market-form"><label>Categoria<select class="field" name="category"><option value="car">Automóvel</option><option value="parts">Peças</option><option value="wheels">Jantes e rodas</option><option value="accessories">Acessórios</option><option value="miniatures">Miniaturas</option><option value="equipment">Equipamentos</option></select></label><label>Título<input class="field" name="title" required maxlength="180"></label><div class="formgrid"><label>Marca<input class="field" name="brand"></label><label>Modelo<input class="field" name="model"></label><label>Ano<input class="field" name="year" type="number" min="1886" max="2100"></label><label>Preço (€)<input class="field" name="price" type="number" min="0" step="0.01" required></label></div><label>Estado<select class="field" name="condition"><option>Novo</option><option>Usado</option><option>Recondicionado</option></select></label><label>Localização<input class="field" name="location"></label><label>Imagem (link)<input class="field" name="image_url" type="url"></label><label>Ou escolher ficheiro<input class="field" name="image_file" type="file" accept="image/png,image/jpeg,image/webp,image/gif"></label><label>Descrição<textarea class="field" name="description" rows="3" required></textarea></label><button class="btn">Publicar anúncio</button></form><button class="btn danger" type="button" style="margin-top:8px" onclick="toggleMarketPublish(false)">Cancelar</button></div><div id="market-list" class="grid" style="margin-top:15px"></div></section>
 <section id="panel-news" class="panel"><div class="card"><h3>Notícias do mundo automóvel</h3><p class="muted">Feed de notícias públicas, com ligações para as fontes originais. A atualização depende da disponibilidade do feed externo.</p><div class="actions"><button class="btn" onclick="loadNews('all')">Todas</button><button class="btn" onclick="loadNews('combustion')">Motores a combustão</button><button class="btn" onclick="loadNews('sports')">Desportivos</button><button class="btn" onclick="loadNews('launches')">Novos lançamentos</button></div></div><div id="news-list" class="grid news" style="margin-top:15px"></div></section>
 </div>
@@ -28396,20 +28439,24 @@ async function deleteVehicle(id,collection){if(!confirm('Queres remover este ve�
 async function submitVehicle(form,collection){const data=await formDataWithUploadedImage(form,'photo_file','photo_url');data.collection=collection;/* Sem imagem automática ambígua: usar apenas ficheiro carregado ou URL indicado pelo utilizador. */const d=await api('/api/garage',{method:'POST',body:JSON.stringify(data)});form.reset();collection==='owned'?loadGarage():loadWishlist()}
 document.getElementById('garage-form').addEventListener('submit',e=>{e.preventDefault();submitVehicle(e.target,'owned').catch(x=>alert(x.message))});document.getElementById('wish-form').addEventListener('submit',e=>{e.preventDefault();submitVehicle(e.target,'wishlist').catch(x=>alert(x.message))});
 let activeCommunity=null;
-async function loadClubs(){const d=await api('/api/auto/clubs');document.getElementById('club-list').innerHTML=d.items.map(c=>`<article class="card">${c.image_url?`<img class="item-img" src="${esc(c.image_url)}">`:''}<h3>${esc(c.name)}</h3><p class="muted">${esc(c.description)}</p><span class="tag">${c.member_count} membros</span><span class="tag">${c.visibility==='private'?'Privado':'Público'}</span><div class="actions" style="margin-top:12px">${c.joined?`<button class="btn" onclick="openCommunity('club','${esc(c.slug)}')">Ver clube / Conversar</button><button class="btn" onclick="leaveClub('${esc(c.slug)}')">Sair</button>`:`<button class="btn" onclick="joinClub('${esc(c.slug)}')">Entrar no clube</button>`}${c.role==='owner'?`<button class="btn danger" onclick="deleteClub('${esc(c.slug)}')">Apagar clube</button>`:''}</div></article>`).join('')||'<div class="empty">Ainda não existem clubes.</div>'}
+async function loadClubs(){const d=await api('/api/auto/clubs');document.getElementById('club-list').innerHTML=d.items.map(c=>`<article class="card"><div style="display:flex;align-items:center;gap:12px;margin-bottom:10px">${c.image_url?`<img src="${esc(c.image_url)}" alt="Logótipo de ${esc(c.name)}" style="width:62px;height:62px;border-radius:13px;object-fit:contain;background:#fff;padding:5px;border:1px solid #526985">`:`<div style="width:62px;height:62px;border-radius:13px;background:#1a2c44;display:grid;place-items:center;font-size:25px">🏁</div>`}<h3>${esc(c.name)}</h3></div><p class="muted">${esc(c.description)}</p><span class="tag">${c.member_count} membros</span><span class="tag">${c.visibility==='private'?'Privado':'Público'}</span><div class="actions" style="margin-top:12px">${c.joined?`<button class="btn" onclick="openCommunity('club','${esc(c.slug)}')">Ver clube / Conversar</button><button class="btn" onclick="leaveClub('${esc(c.slug)}')">Sair</button>`:`<button class="btn" onclick="joinClub('${esc(c.slug)}')">Entrar no clube</button>`}${c.role==='owner'?`<button class="btn danger" onclick="deleteClub('${esc(c.slug)}')">Apagar clube</button>`:''}</div></article>`).join('')||'<div class="empty">Ainda não existem clubes.</div>'}
 document.getElementById('create-club-form').addEventListener('submit',async e=>{e.preventDefault();try{const data=await formDataWithUploadedImage(e.target,'image_file','image_url');await api('/api/auto/clubs',{method:'POST',body:JSON.stringify(data)});e.target.reset();e.target.style.display='none';loadClubs()}catch(x){alert(x.message)}})
 async function joinClub(slug){try{await api('/api/auto/clubs/'+encodeURIComponent(slug)+'/join',{method:'POST',body:'{}'});loadClubs()}catch(e){alert(e.message)}}
 async function leaveClub(slug){if(!confirm('Queres sair deste clube?'))return;try{await api('/api/auto/clubs/'+encodeURIComponent(slug)+'/leave',{method:'POST',body:'{}'});loadClubs()}catch(e){alert(e.message)}}
 async function deleteClub(slug){if(!confirm('Apagar definitivamente este clube e as suas conversas?'))return;try{await api('/api/auto/clubs/'+encodeURIComponent(slug),{method:'DELETE'});loadClubs()}catch(e){alert(e.message)}}
-async function loadGroups(){const d=await api('/api/aeron/groups');document.getElementById('group-list').innerHTML=d.items.map(g=>`<article class="card"><h3>${esc(g.name)}</h3><p class="muted">${esc(g.description)}</p><span class="tag">${g.member_count} membros</span><span class="tag">${g.visibility==='private'?'Privado':'Público'}</span><div class="actions" style="margin-top:12px">${g.joined?`<button class="btn" onclick="openCommunity('group','${g.id}')">Abrir grupo</button><button class="btn" onclick="location.href='/groups/${g.id}/share'">Partilhar</button><button class="btn" onclick="leaveGroup(${g.id})">Sair</button>`:g.visibility==='public'?`<button class="btn" onclick="joinGroup(${g.id})">Entrar</button>`:`<button class="btn" onclick="requestGroup(${g.id})">Pedir acesso</button>`}${g.owner?`<button class="btn" onclick="manageGroupRequests(${g.id})">Pedidos</button><button class="btn danger" onclick="deleteGroup(${g.id})">Apagar grupo</button>`:''}</div></article>`).join('')||'<div class="empty">Ainda não existem grupos.</div>'}
-document.getElementById('create-group-form').addEventListener('submit',async e=>{e.preventDefault();try{await api('/api/aeron/groups',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(e.target)))});e.target.reset();e.target.style.display='none';loadGroups()}catch(x){alert(x.message)}})
+async function loadGroups(){const d=await api('/api/aeron/groups');document.getElementById('group-list').innerHTML=d.items.map(g=>`<article class="card"><div style="display:flex;align-items:center;gap:12px;margin-bottom:10px">${g.image_url?`<img src="${esc(g.image_url)}" alt="Imagem de ${esc(g.name)}" style="width:58px;height:58px;border-radius:13px;object-fit:cover;border:1px solid #526985">`:`<div style="width:58px;height:58px;border-radius:13px;background:#1a2c44;display:grid;place-items:center;font-size:25px">👥</div>`}<h3>${esc(g.name)}</h3></div><p class="muted">${esc(g.description)}</p><span class="tag">${g.member_count} membros</span><span class="tag">${g.visibility==='private'?'Privado':'Público'}</span><div class="actions" style="margin-top:12px">${g.joined?`<button class="btn" onclick="openCommunity('group','${g.id}')">Abrir grupo</button><button class="btn" onclick="location.href='/groups/${g.id}/share'">Partilhar</button><button class="btn" onclick="leaveGroup(${g.id})">Sair</button>`:g.visibility==='public'?`<button class="btn" onclick="joinGroup(${g.id})">Entrar</button>`:`<button class="btn" onclick="requestGroup(${g.id})">Pedir acesso</button>`}${g.owner?`<button class="btn" onclick="manageGroupRequests(${g.id})">Pedidos</button><button class="btn danger" onclick="deleteGroup(${g.id})">Apagar grupo</button>`:''}</div></article>`).join('')||'<div class="empty">Ainda não existem grupos.</div>'}
+document.getElementById('create-group-form').addEventListener('submit',async e=>{e.preventDefault();try{const data=await formDataWithUploadedImage(e.target,'image_file','image_url');await api('/api/aeron/groups',{method:'POST',body:JSON.stringify(data)});e.target.reset();e.target.style.display='none';loadGroups()}catch(x){alert(x.message)}})
 async function joinGroup(id){try{await api('/api/aeron/groups/'+id+'/join',{method:'POST',body:'{}'});loadGroups()}catch(e){alert(e.message)}}
 async function requestGroup(id){try{await api('/api/aeron/groups/'+id+'/request',{method:'POST',body:'{}'});alert('Pedido de entrada enviado.');}catch(e){alert(e.message)}}
 async function leaveGroup(id){if(!confirm('Queres sair deste grupo?'))return;try{await api('/api/aeron/groups/'+id+'/leave',{method:'POST',body:'{}'});loadGroups()}catch(e){alert(e.message)}}
 async function deleteGroup(id){if(!confirm('Apagar este grupo e todas as mensagens?'))return;try{await api('/api/aeron/groups/'+id,{method:'DELETE'});loadGroups()}catch(e){alert(e.message)}}
 async function manageGroupRequests(id){try{const d=await api('/api/aeron/groups/'+id+'/requests');let modal=document.getElementById('aeron-group-requests-modal');if(!modal){modal=document.createElement('div');modal.id='aeron-group-requests-modal';modal.style.cssText='position:fixed;inset:0;z-index:99999;background:#020617dd;display:grid;place-items:center;padding:18px';modal.innerHTML='<section style="width:min(620px,100%);max-height:82vh;overflow:auto;background:#101d30;border:1px solid #d6ad42;border-radius:17px;padding:18px;color:#eef4ff"><div style="display:flex;justify-content:space-between;align-items:center"><h2>Pedidos para entrar no grupo</h2><button id="aeron-group-requests-close" class="btn">Fechar</button></div><div id="aeron-group-requests-list"></div></section>';document.body.append(modal);modal.querySelector('#aeron-group-requests-close').onclick=()=>modal.remove()}const box=modal.querySelector('#aeron-group-requests-list');box.innerHTML='';if(!d.items.length){box.textContent='Não existem pedidos pendentes.';return}d.items.forEach(r=>{const row=document.createElement('article');row.style.cssText='display:flex;align-items:center;gap:12px;padding:12px;margin:9px 0;background:#0b1728;border:1px solid #2d4361;border-radius:12px';const img=document.createElement('img');img.src=r.avatar||'/static/default-avatar.png';img.alt='Avatar';img.style.cssText='width:48px;height:48px;border-radius:50%;object-fit:cover';const info=document.createElement('div');info.style.flex='1';const name=document.createElement('strong');name.textContent=r.name||r.username;const user=document.createElement('div');user.style.color='#9eafc7';user.textContent='@'+r.username;info.append(name,user);const accept=document.createElement('button');accept.className='btn';accept.textContent='Aceitar';accept.onclick=()=>resolve(r.user_id,'accept',row);const reject=document.createElement('button');reject.className='btn danger';reject.textContent='Recusar';reject.onclick=()=>resolve(r.user_id,'reject',row);row.append(img,info,accept,reject);box.append(row)});async function resolve(uid,action,row){try{await api('/api/aeron/groups/'+id+'/requests',{method:'POST',body:JSON.stringify({user_id:uid,action})});row.remove();if(!box.children.length)box.textContent='Todos os pedidos foram tratados.';loadGroups()}catch(e){alert(e.message)}}}catch(e){alert(e.message)}}
-async function openCommunity(kind,key){activeCommunity={kind,key};try{const d=kind==='club'?await api('/api/auto/clubs/'+encodeURIComponent(key)):await api('/api/aeron/groups/'+key);document.getElementById('community-title').textContent=kind==='club'?d.club.name:d.group.name;document.getElementById('community-description').textContent=kind==='club'?d.club.description:d.group.description;renderCommunityMessages(d.posts||d.messages||[]);document.getElementById('community-chat').style.display='block';}catch(e){alert(e.message)}}
-function renderCommunityMessages(items){const box=document.getElementById('community-messages');box.innerHTML=items.map(m=>{const dt=m.created_at?new Date(m.created_at).toLocaleString('pt-PT'):'Data indisponível';const role=m.role==='moderator'?'MODERADOR':m.role==='owner'?'PROPRIETÁRIO':'';const profile=m.user_id?`<a href="{{ auto_profile_prefix }}/${encodeURIComponent(m.public_id||m.user_id)}" style="display:flex;align-items:center;gap:10px;color:#e5c76b;text-decoration:none"><img src="${esc(m.avatar||'/avatar/default.png')}" alt="Avatar" style="width:40px;height:40px;border-radius:50%;object-fit:cover;border:1px solid #526985"><span><strong style="display:block">${esc(m.name||m.username||'Utilizador')}</strong>${role?`<small style="color:#8fc5ff;font-weight:800">${role}</small>`:''}</span></a>`:`<strong>${esc(m.name||m.username||'Utilizador')}</strong>`;const del=m.user_id===currentUserId||m.can_delete?`<button class="btn danger" onclick="deleteCommunityMessage(${Number(m.id)})">Apagar</button>`:'';return `<article class="card"><div class="actions" style="justify-content:space-between;align-items:center">${profile}${del}</div><p style="white-space:pre-wrap">${esc(m.body||m.message||'')}</p>${m.image_url?`<img class="item-img" src="${esc(m.image_url)}" loading="lazy">`:''}<small class="muted">${esc(dt)}</small></article>`}).join('')||'<div class="empty">Ainda não há mensagens. Começa a conversa!</div>';box.scrollTop=box.scrollHeight}
+async function openCommunity(kind,key){activeCommunity={kind,key};try{const d=kind==='club'?await api('/api/auto/clubs/'+encodeURIComponent(key)):await api('/api/aeron/groups/'+key);document.getElementById('community-title').textContent=kind==='club'?d.club.name:d.group.name;document.getElementById('community-description').textContent=kind==='club'?d.club.description:d.group.description;renderCommunityMessages(d.posts||d.messages||[]);document.getElementById('community-chat').style.display='block';await loadCommunityInteractions(d.posts||d.messages||[]);}catch(e){alert(e.message)}}
+function renderCommunityMessages(items){const box=document.getElementById('community-messages');box.innerHTML=items.map(m=>{const dt=m.created_at?new Date(m.created_at).toLocaleString('pt-PT'):'Data indisponível';const role=m.role==='moderator'?'MODERADOR':m.role==='owner'?'PROPRIETÁRIO':'';const profile=m.user_id?`<a href="{{ auto_profile_prefix }}/${encodeURIComponent(m.public_id||m.user_id)}" style="display:flex;align-items:center;gap:10px;color:#e5c76b;text-decoration:none"><img src="${esc(m.avatar||'/avatar/default.png')}" alt="Avatar" style="width:40px;height:40px;border-radius:50%;object-fit:cover;border:1px solid #526985"><span><strong style="display:block">${esc(m.name||m.username||'Utilizador')}</strong>${role?`<small style="color:#8fc5ff;font-weight:800">${role}</small>`:''}</span></a>`:`<strong>${esc(m.name||m.username||'Utilizador')}</strong>`;const del=m.user_id===currentUserId||m.can_delete?`<button class="btn danger" onclick="deleteCommunityMessage(${Number(m.id)})">Apagar</button>`:'';const kind=activeCommunity.kind;return `<article class="card"><div class="actions" style="justify-content:space-between;align-items:center">${profile}${del}</div><p style="white-space:pre-wrap">${esc(m.body||m.message||'')}</p>${m.image_url?`<img class="item-img" src="${esc(m.image_url)}" loading="lazy">`:''}<small class="muted">${esc(dt)}</small><div class="actions" style="margin-top:9px"><button class="btn" onclick="communityReact('${kind}',${Number(m.id)},'❤️')">❤️ Coração (${Number(m.interaction_count||0)})</button><button class="btn" onclick="communityReact('${kind}',${Number(m.id)},'👍')">👍 Gostar</button><button class="btn" onclick="communityReply('${kind}',${Number(m.id)})">↩ Responder</button></div><div id="community-interactions-${kind}-${Number(m.id)}" class="muted" style="margin-top:6px"></div></article>`}).join('')||'<div class="empty">Ainda não há mensagens. Começa a conversa!</div>';box.scrollTop=box.scrollHeight}
+
+async function loadCommunityInteractions(items){if(!activeCommunity)return;const kind=activeCommunity.kind;for(const m of items){const url=kind==='club'?`/api/auto/clubs/${encodeURIComponent(activeCommunity.key)}/posts/${m.id}/interactions`:`/api/aeron/groups/${activeCommunity.key}/messages/${m.id}/interactions`;try{const d=await api(url);const box=document.getElementById(`community-interactions-${kind}-${m.id}`);if(!box)continue;const reactions=(d.items||[]).filter(x=>x.emoji).map(x=>x.emoji);const replies=(d.items||[]).filter(x=>x.body);box.innerHTML='';const summary=document.createElement('div');summary.textContent=[reactions.length?reactions.join(' '):'',...replies.map(x=>'↳ '+x.body)].filter(Boolean).join(' · ')||'Sem reações ou respostas ainda.';box.appendChild(summary);for(const reply of replies){if(!reply.can_delete)continue;const del=document.createElement('button');del.type='button';del.textContent='Apagar resposta';del.className='btn danger';del.style.cssText='padding:5px 8px;font-size:11px;margin:4px';del.onclick=async()=>{if(!confirm('Apagar esta resposta?'))return;const deleteUrl=url+'/'+reply.id;try{await api(deleteUrl,{method:'DELETE'});await loadCommunityInteractions([m])}catch(err){alert(err.message)}};box.appendChild(del)}}catch(e){}}}
+async function communityReact(kind,id,emoji){if(!activeCommunity)return;try{const url=kind==='club'?`/api/auto/clubs/${encodeURIComponent(activeCommunity.key)}/posts/${id}/interactions`:`/api/aeron/groups/${activeCommunity.key}/messages/${id}/interactions`;await api(url,{method:'POST',body:JSON.stringify({emoji})});const box=document.getElementById(`community-interactions-${kind}-${id}`);if(box)box.textContent='❤️ Reação registada.'}catch(e){alert(e.message)}}
+async function communityReply(kind,id){if(!activeCommunity)return;const body=prompt('Escreve a tua resposta:');if(!body||!body.trim())return;try{const url=kind==='club'?`/api/auto/clubs/${encodeURIComponent(activeCommunity.key)}/posts/${id}/interactions`:`/api/aeron/groups/${activeCommunity.key}/messages/${id}/interactions`;await api(url,{method:'POST',body:JSON.stringify({body:body.trim()})});const box=document.getElementById(`community-interactions-${kind}-${id}`);if(box)box.textContent='Resposta publicada.'}catch(e){alert(e.message)}}
 async function deleteCommunityMessage(id){if(!activeCommunity||!confirm('Apagar esta mensagem/fotografia?'))return;try{const url=activeCommunity.kind==='club'?`/api/auto/clubs/${encodeURIComponent(activeCommunity.key)}/posts/${id}`:`/api/aeron/groups/${activeCommunity.key}/messages/${id}`;await api(url,{method:'DELETE'});await openCommunity(activeCommunity.kind,activeCommunity.key)}catch(e){alert(e.message)}}
 function closeCommunityChat(){document.getElementById('community-chat').style.display='none';activeCommunity=null}
 document.getElementById('community-message-form').addEventListener('submit',async e=>{e.preventDefault();if(!activeCommunity)return;const data=await formDataWithUploadedImage(e.target,'image_file','image_url');try{const url=activeCommunity.kind==='club'?`/api/auto/clubs/${encodeURIComponent(activeCommunity.key)}/posts`:`/api/aeron/groups/${activeCommunity.key}/messages`;await api(url,{method:'POST',body:JSON.stringify(data)});e.target.reset();await openCommunity(activeCommunity.kind,activeCommunity.key)}catch(x){alert(x.message)}})
@@ -28990,7 +29037,8 @@ def aeron_api_auto_club_detail(slug):
                 "avatar": normalizar_avatar_aeron(getattr(author, "avatar", None)) if author else "/avatar/default.png",
                 "role": author_role if author_role in ("owner", "moderator") else "member",
                 "body": p.body, "image_url": p.image_url, "created_at": p.created_at.isoformat(),
-                "can_delete": bool(p.user_id == user.id or _aeron_club_can_moderate(club.id, user))}
+                "can_delete": bool(p.user_id == user.id or _aeron_club_can_moderate(club.id, user)),
+                "interaction_count": AeronCommunityInteraction.query.filter_by(kind="club",target_id=str(p.id),body=None).count() if "AeronCommunityInteraction" in globals() else 0}
     return jsonify(status="ok", club={"id": club.id, "slug": club.slug, "name": club.name,
         "description": club.description, "visibility": club.visibility, "member_count": AutoClubMember.query.filter_by(club_id=club.id).count(),
         "joined": bool(member), "role": member.role if member else None},
@@ -31061,6 +31109,19 @@ try:
         _aeron_migrate_poll_vote_change()
 except Exception:
     app.logger.exception("Falha ao criar as tabelas adicionais AERON.")
+# Migração aditiva para a fotografia dos grupos (não elimina dados existentes).
+try:
+    with app.app_context():
+        _insp = inspect(db.engine)
+        if "aeron_community_groups" in _insp.get_table_names():
+            _cols = {c["name"] for c in _insp.get_columns("aeron_community_groups")}
+            if "image_url" not in _cols:
+                with db.engine.begin() as _conn:
+                    _conn.execute(text("ALTER TABLE aeron_community_groups ADD COLUMN image_url VARCHAR(1000)"))
+        db.create_all()
+except Exception:
+    app.logger.exception("Não foi possível aplicar a migração de imagens e interações de comunidade.")
+
 # ================= FIM DAS EXTENSÕES ADITIVAS =================
 
 
@@ -31080,6 +31141,7 @@ class AeronCommunityGroup(db.Model):
     name = db.Column(db.String(120), nullable=False)
     description = db.Column(db.Text, nullable=False, default="")
     visibility = db.Column(db.String(20), nullable=False, default="public")
+    image_url = db.Column(db.String(1000), nullable=True)
     owner_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
 
@@ -31100,6 +31162,17 @@ class AeronCommunityGroupMessage(db.Model):
     user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
     body = db.Column(db.Text, nullable=False, default="")
     image_url = db.Column(db.String(1000), nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+class AeronCommunityInteraction(db.Model):
+    __tablename__ = "aeron_community_interactions"
+    id = db.Column(db.Integer, primary_key=True)
+    kind = db.Column(db.String(12), nullable=False, index=True)  # club | group
+    target_id = db.Column(db.String(40), nullable=False, index=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    emoji = db.Column(db.String(16), nullable=True)
+    body = db.Column(db.String(2000), nullable=True)
+    parent_id = db.Column(db.Integer, db.ForeignKey("aeron_community_interactions.id", ondelete="CASCADE"), nullable=True)
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
 
 class AeronCommunityGroupActivity(db.Model):
@@ -31149,6 +31222,10 @@ class AeronCommunityGroupPollVote(db.Model):
 # Cria apenas as novas tabelas de grupos; as tabelas existentes e os dados são preservados.
 with app.app_context():
     db.create_all()
+    _group_cols = {c["name"] for c in inspect(db.engine).get_columns("aeron_community_groups")}
+    if "image_url" not in _group_cols:
+        with db.engine.begin() as _conn:
+            _conn.execute(text("ALTER TABLE aeron_community_groups ADD COLUMN image_url VARCHAR(1000)"))
 
 
 def _aeron_group_member(group_id, user_id):
@@ -31384,13 +31461,13 @@ def aeron_api_groups():
             if g.visibility == "private" and not member and not _aeron_group_can_manage(g,user):
                 # Nome/descrição são listados para permitir pedido de entrada; mensagens ficam protegidas.
                 pass
-            items.append({"id":g.id,"name":g.name,"description":g.description,"visibility":g.visibility,"joined":bool(member),"pending":bool(pending),"owner":_aeron_group_can_manage(g,user),"member_count":AeronCommunityGroupMember.query.filter_by(group_id=g.id,status="member").count()})
+            items.append({"id":g.id,"name":g.name,"description":g.description,"image_url":getattr(g,"image_url",None),"visibility":g.visibility,"joined":bool(member),"pending":bool(pending),"owner":_aeron_group_can_manage(g,user),"member_count":AeronCommunityGroupMember.query.filter_by(group_id=g.id,status="member").count()})
         return jsonify(status="ok",items=items)
     data=request.get_json(silent=True) or {}
     name=str(data.get("name") or "").strip()[:120]; desc=str(data.get("description") or "").strip()[:3000]
     if len(name)<3 or len(desc)<10: return _aeron_auto_json_error("Indica um nome e uma descrição com pelo menos 10 caracteres.")
     visibility="private" if data.get("visibility")=="private" else "public"
-    g=AeronCommunityGroup(name=name,description=desc,visibility=visibility,owner_id=user.id)
+    g=AeronCommunityGroup(name=name,description=desc,visibility=visibility,image_url=_aeron_auto_valid_url(data.get("image_url")),owner_id=user.id)
     db.session.add(g); db.session.flush(); db.session.add(AeronCommunityGroupMember(group_id=g.id,user_id=user.id,role="owner",status="member")); db.session.commit()
     return jsonify(status="ok",id=g.id),201
 
@@ -31421,7 +31498,9 @@ def aeron_api_group_detail(group_id):
             if len(name)<3 or len(desc)<10: return _aeron_auto_json_error("Nome ou descrição inválidos.")
             g.name=name; g.description=desc
             if old_name != name: _aeron_group_log(g.id,user.id,"group_renamed",f"Nome alterado de {old_name} para {name}")
-            if "image_url" in data: _aeron_group_log(g.id,user.id,"group_photo_changed","Fotografia do grupo atualizada")
+            if "image_url" in data:
+                g.image_url = _aeron_auto_valid_url(data.get("image_url"))
+                _aeron_group_log(g.id,user.id,"group_photo_changed","Fotografia do grupo atualizada")
         elif action in ("promote_moderator","remove_moderator","remove_member"):
             try: target_id=int(data.get("user_id"))
             except (TypeError,ValueError): return _aeron_auto_json_error("Utilizador inválido.")
@@ -31472,8 +31551,9 @@ def aeron_api_group_detail(group_id):
             "image_url": message.image_url,
             "created_at": message.created_at.isoformat(),
             "can_delete": bool(message.user_id == user.id or _aeron_group_can_manage(g, user)),
+            "interaction_count": AeronCommunityInteraction.query.filter_by(kind="group",target_id=str(message.id),body=None).count() if "AeronCommunityInteraction" in globals() else 0,
         })
-    return jsonify(status="ok", group={"id":g.id,"name":g.name,"description":g.description,"visibility":g.visibility}, messages=message_items)
+    return jsonify(status="ok", group={"id":g.id,"name":g.name,"description":g.description,"image_url":getattr(g,"image_url",None),"visibility":g.visibility}, messages=message_items)
 
 @app.route("/api/aeron/groups/<int:group_id>/join",methods=["POST"])
 def aeron_api_group_join(group_id):
@@ -31606,6 +31686,56 @@ def aeron_api_group_message_delete(group_id, message_id):
     if not group or not message or message.group_id!=group_id:return _aeron_auto_json_error("Mensagem não encontrada.",404)
     if message.user_id!=user.id and not _aeron_group_can_manage(group,user):return _aeron_auto_json_error("Não tens permissão para apagar esta mensagem.",403)
     db.session.delete(message);db.session.commit();return jsonify(status="ok")
+
+# Interações de mensagens em clubes e grupos: reações e respostas em fio.
+@app.route("/api/auto/clubs/<slug>/posts/<int:post_id>/interactions", methods=["GET", "POST"])
+@app.route("/api/auto/clubs/<slug>/posts/<int:post_id>/interactions/<int:interaction_id>", methods=["DELETE"])
+@app.route("/api/aeron/groups/<int:group_id>/messages/<int:post_id>/interactions", methods=["GET", "POST"])
+@app.route("/api/aeron/groups/<int:group_id>/messages/<int:post_id>/interactions/<int:interaction_id>", methods=["DELETE"])
+def aeron_community_interactions(slug=None, group_id=None, post_id=None, interaction_id=None):
+    user = _aeron_auto_user()
+    if not user: return _aeron_auto_json_error("Inicia sessão para continuar.", 401)
+    kind = "club" if slug is not None else "group"
+    target = str(post_id)
+    if kind == "club":
+        club = AutoClub.query.filter_by(slug=slug).first()
+        item = db.session.get(AutoClubPost, post_id)
+        if not club or not item or item.club_id != club.id: return _aeron_auto_json_error("Publicação não encontrada.", 404)
+        if not _aeron_club_member(club.id, user.id): return _aeron_auto_json_error("Tens de pertencer ao clube.", 403)
+    else:
+        group = db.session.get(AeronCommunityGroup, group_id)
+        item = db.session.get(AeronCommunityGroupMessage, post_id)
+        if not group or not item or item.group_id != group.id: return _aeron_auto_json_error("Mensagem não encontrada.", 404)
+        if not _aeron_group_member(group.id, user.id): return _aeron_auto_json_error("Tens de pertencer ao grupo.", 403)
+    if interaction_id is not None:
+        row = db.session.get(AeronCommunityInteraction, interaction_id)
+        if not row or row.kind != kind or row.target_id != target: return _aeron_auto_json_error("Resposta ou reação não encontrada.", 404)
+        can_moderate = _aeron_club_can_moderate(club.id, user) if kind == "club" else _aeron_group_can_manage(group, user)
+        if row.user_id != user.id and not can_moderate: return _aeron_auto_json_error("Só podes apagar as tuas respostas/re ações ou moderar este espaço.", 403)
+        db.session.delete(row); db.session.commit(); return jsonify(status="ok")
+    if request.method == "GET":
+        rows = AeronCommunityInteraction.query.filter_by(kind=kind, target_id=target).order_by(AeronCommunityInteraction.created_at.asc()).all()
+        can_moderate = _aeron_club_can_moderate(club.id, user) if kind == "club" else _aeron_group_can_manage(group, user)
+        return jsonify(items=[{"id":r.id,"user_id":r.user_id,"emoji":r.emoji,"body":r.body,"parent_id":r.parent_id,"created_at":r.created_at.isoformat(),"can_delete":bool(r.user_id == user.id or can_moderate)} for r in rows])
+    data = request.get_json(silent=True) or {}
+    emoji = str(data.get("emoji") or "").strip()
+    body = str(data.get("body") or "").strip()[:2000]
+    if emoji and emoji not in {"👍", "❤️", "😂", "😮", "😢", "🙏", "🔥", "👏", "😍", "🎉"}: return _aeron_auto_json_error("Reação não permitida.")
+    if not emoji and not body: return _aeron_auto_json_error("Indica uma reação ou uma resposta.")
+    parent_id = data.get("parent_id")
+    if parent_id:
+        parent = db.session.get(AeronCommunityInteraction, int(parent_id))
+        if not parent or parent.kind != kind or parent.target_id != target: return _aeron_auto_json_error("Resposta original inválida.")
+    if emoji:
+        existing = AeronCommunityInteraction.query.filter_by(kind=kind,target_id=target,user_id=user.id,emoji=emoji,body=None).first()
+        if existing: db.session.delete(existing)
+        else: db.session.add(AeronCommunityInteraction(kind=kind,target_id=target,user_id=user.id,emoji=emoji))
+    else:
+        decision = _aeron_moderar_conteudo(user, body, "resposta de comunidade")
+        if decision and not decision.get("allowed", True): return _aeron_auto_json_error(decision.get("message", "Resposta bloqueada pela moderação."), 422)
+        db.session.add(AeronCommunityInteraction(kind=kind,target_id=target,user_id=user.id,body=body,parent_id=int(parent_id) if parent_id else None))
+    db.session.commit()
+    return jsonify(status="ok"), 201
 
 # =============================================================
 # AERON AI MODERATION, WARNINGS, TEMPORARY PENALTIES & VERIFIED
