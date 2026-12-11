@@ -9793,7 +9793,7 @@ def aeron_admin_guest_ticket(ticket_id):
             try:
                 mobile_email_envio(ticket.contact_email, f"AERON · Atualização do ticket #{ticket.id}",
                     _aeron_email_layout(f"Atualização do ticket #{ticket.id}",
-                    "A equipa AERON respondeu ao teu pedido de suporte.", "CONSULTAR AERON",
+                    "A equipa AERON respondeu ao teu pedido de suporte.", "",
                     request.url_root.rstrip("/") + "/support/guest",
                     reply + "\\n\\nNão respondas com palavras-passe ou códigos de autenticação."))
             except Exception:
@@ -9812,7 +9812,7 @@ def aeron_admin_guest_ticket(ticket_id):
     recovery_panel = ""
     if ticket.recovery_requested and user:
         recovery_panel = f"""<section class="panel"><h2>Recuperação de conta</h2><p>Antes de emitir um link, confirma a titularidade através do processo de análise manual. Não peças nem guardes palavras-passe ou códigos.</p><form method="post" action="/admin/guest-ticket/{ticket.id}/recovery-link"><label><input type="checkbox" name="verified" value="yes" required> Confirmo que concluí a validação manual da titularidade.</label><label>Notas da validação (mínimo 20 caracteres)</label><textarea name="review_notes" minlength="20" maxlength="2000" required></textarea><label>Email de contacto verificado durante a análise</label><input type="email" name="destination" value="{escape(ticket.contact_email)}" required><button class="btn" type="submit">Emitir link seguro de recuperação</button></form></section>"""
-    return render_template_string("""<!doctype html><html lang='pt'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>AERON · Ticket público</title><style>*{box-sizing:border-box}body{margin:0;background:#080d18;color:#eef4fb;font:15px Arial;padding:20px}.wrap{max-width:900px;margin:auto}.panel{background:#101d30;border:1px solid #344b69;border-radius:15px;padding:20px;margin:14px 0}.muted{color:#a9bad1;line-height:1.7}label{display:block;margin:12px 0 6px;color:#e7c96d}input,textarea{width:100%;padding:12px;border:1px solid #405776;border-radius:9px;background:#081322;color:white;font:inherit}textarea{min-height:130px}.btn,button{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:12px 16px;margin-top:12px;border:0;border-radius:9px;background:#d7b85f;color:#101827;text-decoration:none;font-weight:800;cursor:pointer}.secondary{background:#737b88;color:white}</style></head><body><main class='wrap'><a class='btn secondary' href='/admin/tickets?section=guest'>← Tickets sem conta</a><section class='panel'><small class='muted'>AERON · TICKET PÚBLICO #{{ ticket.id }}</small><h1>{{ ticket.title }}</h1><p><b>Nome:</b> {{ ticket.name }}</p><p><b>Email de contacto:</b> {{ ticket.contact_email }}</p><p><b>Username indicado:</b> {{ ticket.username_hint or 'Não indicado' }}</p><p><b>Categoria:</b> {{ ticket.category }} · <b>Estado:</b> {{ ticket.status }}</p><p class='muted'>{{ ticket.message }}</p>{{ user_link|safe }}{{ compose_link|safe }}<h3>Emails enviados</h3><ul>{{ guest_email_history|safe }}</ul></section>{{ recovery_panel|safe }}<section class='panel'><h2>Responder ao utilizador</h2><p class='muted'>A resposta será enviada pelo email transacional oficial da AERON.</p><form method='post'><textarea name='reply' maxlength='6000' required placeholder='Escreve a resposta...'></textarea><button type='submit' name='action' value='reply'>Enviar resposta por email</button><button class='secondary' type='submit' name='action' value='close'>Fechar ticket</button></form>{% if ticket.admin_reply %}<h3>Última resposta enviada</h3><p class='muted'>{{ ticket.admin_reply }}</p>{% endif %}</section></main></body></html>""", ticket=ticket, user_link=user_link, compose_link=compose_link, guest_email_history=guest_email_history, recovery_panel=recovery_panel)
+    return render_template_string("""<!doctype html><html lang='pt'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>AERON · Ticket público</title><style>*{box-sizing:border-box}body{margin:0;background:#080d18;color:#eef4fb;font:15px Arial;padding:20px}.wrap{max-width:900px;margin:auto}.panel{background:#101d30;border:1px solid #344b69;border-radius:15px;padding:20px;margin:14px 0}.muted{color:#a9bad1;line-height:1.7}label{display:block;margin:12px 0 6px;color:#e7c96d}input,textarea{width:100%;padding:12px;border:1px solid #405776;border-radius:9px;background:#081322;color:white;font:inherit}textarea{min-height:130px}.btn,button{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:12px 16px;margin-top:12px;border:0;border-radius:9px;background:#d7b85f;color:#101827;text-decoration:none;font-weight:800;cursor:pointer}.secondary{background:#737b88;color:white}</style></head><body><main class='wrap'><a class='btn secondary' href='/admin/tickets?section=guest'>← Tickets sem conta</a><section class='panel'><small class='muted'>AERON · TICKET PÚBLICO #{{ ticket.id }}</small><h1>{{ ticket.title }}</h1><p><b>Nome:</b> {{ ticket.name }}</p><p><b>Email de contacto:</b> {{ ticket.contact_email }}</p><p><b>Username indicado:</b> {{ ticket.username_hint or 'Não indicado' }}</p><p><b>Categoria:</b> {{ ticket.category }} · <b>Estado:</b> {{ ticket.status }}</p><p class='muted'>{{ ticket.message }}</p>{{ user_link|safe }}{{ compose_link|safe }}<h3>Emails enviados</h3><ul>{{ guest_email_history|safe }}</ul></section>{{ recovery_panel|safe }}<section class='panel'><h2>Responder ao utilizador</h2><p class='muted'>A resposta será enviada para o endereço de email indicado.</p><form method='post'><textarea name='reply' maxlength='6000' required placeholder='Escreve a resposta...'></textarea><button type='submit' name='action' value='reply'>Enviar resposta por email</button><button class='secondary' type='submit' name='action' value='close'>Fechar ticket</button></form>{% if ticket.admin_reply %}<h3>Última resposta enviada</h3><p class='muted'>{{ ticket.admin_reply }}</p>{% endif %}</section></main></body></html>""", ticket=ticket, user_link=user_link, compose_link=compose_link, guest_email_history=guest_email_history, recovery_panel=recovery_panel)
 
 
 @app.route("/admin/guest-ticket/<int:ticket_id>/recovery-link", methods=["POST"])
@@ -9868,11 +9868,11 @@ def _aeron_support_email_html(record, login_url, reset_url, questions_url):
     from markupsafe import escape
     body_html = "<br>".join(str(escape(line)) for line in (record.message or "").splitlines())
     buttons = [
-        f'<p style="margin:22px 0 10px"><a href="{escape(login_url)}" style="display:inline-block;padding:14px 22px;background:#d6b65b;color:#101827;border-radius:9px;text-decoration:none;font-weight:800">INICIAR SESSÃO NA AERON</a></p>'
+        f'<p style="margin:22px 0 10px"><a href="{escape(login_url)}" style="display:inline-block;padding:14px 22px;background:#737b88;color:#fff;border-radius:9px;text-decoration:none;font-weight:800">INICIAR SESSÃO NA AERON</a></p>'
     ]
     if reset_url:
         buttons.append(
-            f'<p style="margin:10px 0 22px"><a href="{escape(reset_url)}" style="display:inline-block;padding:14px 22px;background:#737b88;color:#fff;border-radius:9px;text-decoration:none;font-weight:800">DEFINIR NOVA PALAVRA-PASSE</a></p>'
+            f'<p style="margin:10px 0 22px"><a href="{escape(reset_url)}" style="display:inline-block;padding:14px 22px;background:#d6b65b;color:#101827;border-radius:9px;text-decoration:none;font-weight:800">DEFINIR NOVA PALAVRA-PASSE</a></p>'
         )
     if questions_url:
         buttons.append(
@@ -9907,6 +9907,10 @@ def aeron_admin_support_compose(target_type, target_id):
             return "Ticket público não encontrado.", 404
         recipient = (guest_ticket.contact_email or "").strip().lower()
         account = _aeron_resolve_public_user(guest_ticket.username_hint or "") if guest_ticket.username_hint else None
+        if not account:
+            guest_email_key = (guest_ticket.contact_email or "").strip().lower()
+            account = (User.query.filter(func.lower(User.email) == guest_email_key).first()
+                       or User.query.filter(func.lower(User.email_recuperacao) == guest_email_key, User.recovery_email_status == "verified").first())
         user = account
         back_url = f"/admin/guest-ticket/{guest_ticket.id}"
         target_label = f"Ticket público #{guest_ticket.id} · {guest_ticket.name}"
@@ -33255,3 +33259,583 @@ input,textarea,select{max-width:100%;box-sizing:border-box}
     except Exception:
         app.logger.exception("Não foi possível adicionar navegação de regresso AERON.")
     return response
+
+
+# ============================================================================
+# AERON v5 — RECUPERAÇÃO MULTIMÉTODO, ADMINISTRAÇÃO DE CONTA E EMAILS
+# ============================================================================
+
+import unicodedata as _aeron_unicodedata
+
+class AeronAccountRecoveryChallenge(db.Model):
+    # Desafio temporário de recuperação; guarda apenas hashes e metadados.
+    __tablename__ = "aeron_account_recovery_challenges"
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    method = db.Column(db.String(20), nullable=False)  # primary | recovery | questions
+    destination = db.Column(db.String(254), nullable=True)
+    code_hash = db.Column(db.String(64), nullable=True)
+    code_salt = db.Column(db.String(64), nullable=True)
+    attempts = db.Column(db.Integer, nullable=False, default=0)
+    expires_at = db.Column(db.DateTime, nullable=False, index=True)
+    reset_token_hash = db.Column(db.String(64), nullable=True, index=True)
+    reset_expires_at = db.Column(db.DateTime, nullable=True)
+    reset_used_at = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+with app.app_context():
+    db.create_all()
+
+
+def _aeron_normalize_recovery_answer(value):
+    value = _aeron_unicodedata.normalize("NFKD", str(value or "").casefold())
+    value = "".join(ch for ch in value if not _aeron_unicodedata.combining(ch))
+    return "".join(ch for ch in value if ch.isalnum())
+
+
+def _aeron_answer_pepper():
+    return str(app.config.get("SECRET_KEY") or "aeron-recovery").encode("utf-8")
+
+
+def _aeron_recovery_answer_hash(answer):
+    normalized_old = " ".join(str(answer or "").strip().casefold().split())
+    salt = secrets.token_bytes(16)
+    rounds = 260000
+    digest = hashlib.pbkdf2_hmac("sha256", normalized_old.encode("utf-8"), salt, rounds)
+    fuzzy = hmac.new(_aeron_answer_pepper(), _aeron_normalize_recovery_answer(answer).encode("utf-8"), hashlib.sha256).hexdigest()
+    return "pbkdf2_sha256${}${}${}|hmac_sha256${}".format(rounds, salt.hex(), digest.hex(), fuzzy)
+
+
+def _aeron_answer_one_edit_candidates(value):
+    value = _aeron_normalize_recovery_answer(value)
+    yield value
+    if not value or len(value) > 80:
+        return
+    alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
+    for i in range(len(value)):
+        yield value[:i] + value[i+1:]
+        for char in alphabet:
+            if char != value[i]:
+                yield value[:i] + char + value[i+1:]
+    for i in range(len(value) + 1):
+        for char in alphabet:
+            yield value[:i] + char + value[i:]
+
+
+def _aeron_recovery_answer_matches(answer, stored):
+    stored = str(stored or "")
+    if not stored:
+        return False
+    extras = []
+    try:
+        pbkdf_part, *extras = stored.split("|")
+        _, rounds, salt_hex, digest_hex = pbkdf_part.split("$", 3)
+        normalized_old = " ".join(str(answer or "").strip().casefold().split())
+        digest = hashlib.pbkdf2_hmac("sha256", normalized_old.encode("utf-8"), bytes.fromhex(salt_hex), int(rounds))
+        if hmac.compare_digest(digest.hex(), digest_hex):
+            return True
+    except Exception:
+        # Compatibilidade com hashes SHA-256 antigos.
+        try:
+            if hmac.compare_digest(hash_resposta(answer), stored):
+                return True
+        except Exception:
+            pass
+    fuzzy_hash = None
+    for item in extras:
+        if item.startswith("hmac_sha256$"):
+            fuzzy_hash = item.split("$", 1)[1]
+            break
+    if not fuzzy_hash:
+        return False
+    seen = set()
+    for candidate in _aeron_answer_one_edit_candidates(answer):
+        if candidate in seen:
+            continue
+        seen.add(candidate)
+        candidate_hash = hmac.new(_aeron_answer_pepper(), candidate.encode("utf-8"), hashlib.sha256).hexdigest()
+        if hmac.compare_digest(candidate_hash, fuzzy_hash):
+            return True
+    return False
+
+
+def _aeron_recovery_questions_for_storage(items):
+    if not isinstance(items, list) or not 1 <= len(items) <= 5:
+        raise ValueError("Adiciona entre 1 e 5 perguntas de recuperação.")
+    saved = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        question = str(item.get("pergunta") or item.get("question") or "").strip()
+        answer = str(item.get("resposta") or item.get("answer") or "").strip()
+        if not question or not answer or len(question) > 180 or len(answer) > 180:
+            raise ValueError("Preenche cada pergunta e resposta (máximo de 180 caracteres).")
+        saved.append({"pergunta": question, "hash": _aeron_recovery_answer_hash(answer)})
+    if not 1 <= len(saved) <= 5:
+        raise ValueError("Adiciona entre 1 e 5 perguntas de recuperação.")
+    return json.dumps(saved, ensure_ascii=False)
+
+
+def _aeron_recovery_page(title, content, error=""):
+    error_html = f'<p style="color:#ffaaaa;line-height:1.6">{escape(error)}</p>' if error else ""
+    return render_template_string(r'''<!doctype html><html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#080d18"><title>AERON · {{ title }}</title><style>*{box-sizing:border-box}body{margin:0;min-height:100vh;padding:20px;display:grid;place-items:center;background:radial-gradient(circle at top,#172b49,#050914 72%);color:#eef4fb;font:15px Arial}.card{width:min(100%,560px);padding:26px;background:#101d30;border:1px solid #344b69;border-radius:18px;box-shadow:0 18px 55px #0008}.logo{display:block;width:86px;height:86px;object-fit:contain;margin:0 auto 10px}.muted{color:#aebdd0;line-height:1.7}label{display:block;margin:14px 0 6px;color:#e5c76b;font-weight:700}input,textarea,select{width:100%;padding:13px;border:1px solid #405776;border-radius:9px;background:#081322;color:white;font:inherit}button,.btn{display:flex;width:100%;align-items:center;justify-content:center;min-height:46px;padding:13px;margin-top:14px;border:0;border-radius:10px;background:#d7b85f;color:#101827;font-weight:900;text-decoration:none;cursor:pointer}.secondary{background:#737b88;color:white}.yellow{background:#d7b85f;color:#101827}.question{padding:12px;margin:12px 0;background:#0b1729;border:1px solid #344b69;border-radius:10px}.small{font-size:12px;color:#9eafc5}.links{display:flex;gap:10px;flex-wrap:wrap}.links a{flex:1;min-width:170px}@media(max-width:520px){.card{padding:20px}}</style></head><body><main class="card"><img class="logo" src="/static/LOGO/AERON.png" alt="AERON"><h1>{{ title }}</h1>{{ error_html|safe }}{{ content|safe }}</main></body></html>''', title=title, content=content, error_html=error_html)
+
+
+def _aeron_recovery_find_user(primary_email):
+    email = str(primary_email or "").strip().lower()
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        return None
+    return User.query.filter(db.func.lower(User.email) == email, User.apagado.is_(False)).first()
+
+
+def _aeron_create_recovery_challenge(user, method, destination=None, code=None):
+    salt = secrets.token_hex(16) if code else None
+    record = AeronAccountRecoveryChallenge(
+        user_id=user.id, method=method, destination=destination,
+        code_salt=salt,
+        code_hash=hashlib.sha256((salt + str(code)).encode("utf-8")).hexdigest() if code else None,
+        attempts=0, expires_at=datetime.utcnow() + timedelta(minutes=10)
+    )
+    db.session.add(record)
+    db.session.commit()
+    return record
+
+
+def _aeron_issue_recovery_reset(record):
+    token = secrets.token_urlsafe(36)
+    record.reset_token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    record.reset_expires_at = datetime.utcnow() + timedelta(minutes=30)
+    db.session.commit()
+    return "/account-recovery/reset/" + token
+
+
+def _aeron_recovery_code_email(destination, code, method):
+    from markupsafe import escape as _esc
+    method_label = "email principal" if method == "primary" else "email de recuperação"
+    html = f'''<!doctype html><html lang="pt"><meta charset="utf-8"><body style="margin:0;padding:28px 12px;background:#08111f;font-family:Arial;color:#eaf1fb"><main style="max-width:560px;margin:auto;background:#111d30;border:1px solid #30445f;border-radius:18px;padding:28px"><div style="text-align:center"><img src="{_esc(request.url_root.rstrip('/') + '/static/LOGO/AERON.png')}" width="100" alt="AERON"></div><h1 style="color:#f4d982">Código de recuperação AERON</h1><p style="line-height:1.7;color:#d4deeb">Foi pedido um código de recuperação através do teu {method_label}.</p><div style="padding:18px;text-align:center;background:#081322;border:1px solid #405776;border-radius:12px;font-size:30px;font-weight:900;letter-spacing:8px;color:#f4d982">{_esc(code)}</div><p style="color:#9eafc5;line-height:1.6">O código expira em 10 minutos e só pode ser utilizado uma vez. Se não fizeste este pedido, ignora este email. Nunca partilhes este código.</p></main></body></html>'''
+    mobile_email_envio(destination, "AERON · Código de recuperação", html)
+
+
+@app.route("/recover-password", methods=["GET", "POST"], endpoint="aeron_recover_password_v5")
+def aeron_recover_password_v5():
+    from markupsafe import escape as _esc
+    error = ""
+    challenge = None
+    if request.method == "POST":
+        action = str(request.form.get("action") or "start")
+        if action == "options":
+            email = str(request.form.get("email") or "").strip().lower()
+            user = _aeron_recovery_find_user(email)
+            if not user:
+                error = "Não foi possível identificar métodos de recuperação para os dados fornecidos. Se precisares, envia um ticket de suporte."
+            else:
+                methods = [("primary", "Enviar código para o email principal")] if user.email_verified else []
+                if user.email_recuperacao and user.recovery_email_status == "verified":
+                    methods.append(("recovery", "Enviar código para o email de recuperação confirmado"))
+                try:
+                    available_questions = json.loads(user.perguntas_recuperacao or "[]")
+                except Exception:
+                    available_questions = []
+                if available_questions and all(q.get("hash") for q in available_questions):
+                    methods.append(("questions", "Responder às perguntas de recuperação"))
+                if not methods:
+                    content = '<p class="muted">Não foi possível recuperar automaticamente esta conta: não existe um email confirmado nem perguntas de recuperação utilizáveis. Contacta o suporte para uma análise manual.</p><a class="btn yellow" href="/support/guest?type=account-recovery">Enviar ticket de suporte</a><a class="btn secondary" href="/recuperacao">Voltar</a>'
+                    return _aeron_recovery_page("Não foi possível recuperar a conta", content)
+                option_html = "".join(f'<option value="{m}">{_esc(label)}</option>' for m, label in methods)
+                limitation = '<p class="small">Esta conta não tem email de recuperação confirmado nem perguntas de recuperação configuradas. Se não tens acesso ao email principal, não será possível confirmar automaticamente a titularidade. Contacta o suporte.</p>' if len(methods) == 1 and methods[0][0] == "primary" else ''
+                content = f'<p class="muted">Encontrámos os seguintes métodos disponíveis para esta conta. Escolhe um para continuar.</p>{limitation}<form method="post"><input type="hidden" name="action" value="start"><input type="hidden" name="email" value="{_esc(email)}"><label>Método de recuperação</label><select name="method">{option_html}</select><button class="yellow" type="submit">Continuar recuperação</button></form><a class="btn secondary" href="/recover-password">Tentar com outro email</a>'
+                return _aeron_recovery_page("Métodos de recuperação", content)
+        elif action == "start":
+            try:
+                last = float(session.get("aeron_recovery_start_at", 0) or 0)
+            except Exception:
+                last = 0
+            if time.time() - last < 30:
+                error = "Aguarda alguns segundos antes de tentares novamente."
+            else:
+                email = str(request.form.get("email") or "").strip().lower()
+                method = str(request.form.get("method") or "primary")
+                user = _aeron_recovery_find_user(email)
+                if not user:
+                    error = "Não foi possível iniciar a recuperação com os dados fornecidos. Se não conseguires prosseguir, envia um ticket de suporte."
+                elif AeronAccountRecoveryChallenge.query.filter(AeronAccountRecoveryChallenge.user_id == user.id, AeronAccountRecoveryChallenge.created_at >= datetime.utcnow() - timedelta(hours=1)).count() >= 3:
+                    error = "Foram iniciados demasiados processos de recuperação para esta conta. Aguarda algum tempo ou contacta o suporte."
+                elif method == "recovery":
+                    destination = (user.email_recuperacao or "").strip().lower()
+                    if user.recovery_email_status != "verified" or not destination:
+                        error = "Esta conta não tem um email de recuperação confirmado. Escolhe outra forma."
+                    else:
+                        code = f"{secrets.randbelow(1000000):06d}"
+                        challenge = _aeron_create_recovery_challenge(user, "recovery", destination, code)
+                        try:
+                            _aeron_recovery_code_email(destination, code, "recovery")
+                            session["aeron_recovery_start_at"] = time.time()
+                            return redirect(f"/recover-password?challenge={challenge.id}")
+                        except Exception:
+                            app.logger.exception("Falha ao enviar código para email de recuperação.")
+                            db.session.delete(challenge); db.session.commit()
+                            error = "Não foi possível enviar o código. Confirma o endereço ou tenta outra forma."
+                elif method == "questions":
+                    try:
+                        questions = json.loads(user.perguntas_recuperacao or "[]")
+                    except Exception:
+                        questions = []
+                    if not questions or any(not q.get("hash") for q in questions):
+                        error = "Esta conta não tem perguntas de recuperação utilizáveis. Escolhe outra forma."
+                    else:
+                        challenge = _aeron_create_recovery_challenge(user, "questions")
+                        session["aeron_recovery_start_at"] = time.time()
+                        return redirect(f"/recover-password?challenge={challenge.id}")
+                elif method == "primary":
+                    if not user.email_verified:
+                        error = "O email principal ainda não está confirmado. Escolhe outro método disponível ou contacta o suporte."
+                    else:
+                        destination = (user.email or "").strip().lower()
+                        code = f"{secrets.randbelow(1000000):06d}"
+                        challenge = _aeron_create_recovery_challenge(user, "primary", destination, code)
+                        try:
+                            _aeron_recovery_code_email(destination, code, "primary")
+                            session["aeron_recovery_start_at"] = time.time()
+                            return redirect(f"/recover-password?challenge={challenge.id}")
+                        except Exception:
+                            app.logger.exception("Falha ao enviar código para email principal.")
+                            db.session.delete(challenge); db.session.commit()
+                            error = "Não foi possível enviar o código. Tenta outra forma ou contacta o suporte."
+                else:
+                    error = "Seleciona um método de recuperação válido."
+        elif action in ("verify_code", "verify_questions"):
+            try:
+                challenge_id = int(request.form.get("challenge_id") or 0)
+            except Exception:
+                challenge_id = 0
+            challenge = db.session.get(AeronAccountRecoveryChallenge, challenge_id)
+            if not challenge or challenge.expires_at <= datetime.utcnow() or challenge.reset_used_at or challenge.reset_token_hash:
+                error = "Este processo expirou. Começa novamente ou tenta outra forma."
+                challenge = None
+            elif challenge.attempts >= 5:
+                error = "Atingiste o limite de tentativas. Tenta outra forma ou contacta o suporte."
+                challenge = None
+            else:
+                user = db.session.get(User, challenge.user_id)
+                valid = False
+                if action == "verify_code" and challenge.method in ("primary", "recovery"):
+                    code = str(request.form.get("code") or "").strip()
+                    candidate = hashlib.sha256(((challenge.code_salt or "") + code).encode("utf-8")).hexdigest()
+                    valid = bool(re.fullmatch(r"\d{6}", code) and challenge.code_hash and hmac.compare_digest(candidate, challenge.code_hash))
+                elif action == "verify_questions" and challenge.method == "questions" and user:
+                    try:
+                        questions = json.loads(user.perguntas_recuperacao or "[]")
+                    except Exception:
+                        questions = []
+                    answers = [str(request.form.get(f"answer_{i}") or "") for i in range(len(questions))]
+                    valid = bool(questions) and len(answers) == len(questions) and all(_aeron_recovery_answer_matches(a, q.get("hash")) for a, q in zip(answers, questions))
+                if valid:
+                    reset_path = _aeron_issue_recovery_reset(challenge)
+                    return redirect(reset_path)
+                challenge.attempts += 1
+                db.session.commit()
+                error = "A validação não foi aceite. Verifica os dados ou tenta outra forma."
+    challenge_id = request.args.get("challenge")
+    if challenge_id and request.method == "GET":
+        try:
+            challenge = db.session.get(AeronAccountRecoveryChallenge, int(challenge_id))
+        except Exception:
+            challenge = None
+        if not challenge or challenge.expires_at <= datetime.utcnow() or challenge.attempts >= 5:
+            challenge = None
+            error = "Este processo expirou ou atingiu o limite de tentativas. Começa novamente."
+    if challenge and challenge.method == "questions":
+        user = db.session.get(User, challenge.user_id)
+        try:
+            questions = json.loads(user.perguntas_recuperacao or "[]") if user else []
+        except Exception:
+            questions = []
+        fields = "".join(f'<div class="question"><label>{i+1}. {_esc(q.get("pergunta") or "Pergunta")}</label><input name="answer_{i}" maxlength="180" required autocomplete="off"></div>' for i, q in enumerate(questions))
+        content = f'<p class="muted">Responde às perguntas configuradas na tua conta. A comparação ignora maiúsculas, acentos e espaços e aceita, nas respostas novas, no máximo um pequeno erro de escrita.</p><form method="post"><input type="hidden" name="action" value="verify_questions"><input type="hidden" name="challenge_id" value="{challenge.id}">{fields}<button class="yellow" type="submit">Validar respostas</button></form><a class="btn secondary" href="/recover-password">Tentar de outra forma</a>'
+        return _aeron_recovery_page("Responder às perguntas", content, error)
+    if challenge:
+        content = f'<p class="muted">Enviámos um código de 6 dígitos para o endereço escolhido. O código expira em 10 minutos.</p><form method="post"><input type="hidden" name="action" value="verify_code"><input type="hidden" name="challenge_id" value="{challenge.id}"><label>Código recebido</label><input name="code" inputmode="numeric" pattern="[0-9]{{6}}" minlength="6" maxlength="6" required autocomplete="one-time-code"><button class="yellow" type="submit">Confirmar código</button></form><a class="btn secondary" href="/recover-password">Tentar de outra forma</a>'
+        return _aeron_recovery_page("Confirmar código", content, error)
+    content = '''<p class="muted">Introduz o email principal associado à tua conta para verificarmos quais os métodos de recuperação disponíveis.</p><form method="post"><input type="hidden" name="action" value="options"><label>Email principal da conta</label><input type="email" name="email" maxlength="120" autocomplete="email" required><button class="yellow" type="submit">Verificar opções de recuperação</button></form><p class="small">Se não conseguires utilizar nenhum método, contacta o suporte AERON.</p><a class="btn secondary" href="/support/guest?type=account-recovery">Enviar ticket de suporte</a>'''
+    return _aeron_recovery_page("Recuperar palavra-passe", content, error)
+
+
+@app.route("/account-recovery/reset/<token>", methods=["GET", "POST"], endpoint="aeron_account_recovery_reset_v5")
+def aeron_account_recovery_reset_v5(token):
+    token_hash = hashlib.sha256(str(token or "").encode("utf-8")).hexdigest()
+    challenge = AeronAccountRecoveryChallenge.query.filter_by(reset_token_hash=token_hash).first()
+    now = datetime.utcnow()
+    if not challenge or challenge.reset_used_at or not challenge.reset_expires_at or challenge.reset_expires_at <= now:
+        return _aeron_recovery_page("Link inválido", '<p class="muted">Este link expirou, já foi utilizado ou não é válido. Começa novamente ou contacta o suporte.</p><a class="btn yellow" href="/recover-password">Voltar à recuperação</a>'), 410
+    user = db.session.get(User, challenge.user_id)
+    if not user:
+        return "Conta não encontrada.", 404
+    error = ""
+    if request.method == "POST":
+        password = str(request.form.get("password") or "")
+        confirm = str(request.form.get("confirm") or "")
+        if len(password) < 12:
+            error = "A palavra-passe deve ter pelo menos 12 caracteres."
+        elif password != confirm:
+            error = "As palavras-passe não coincidem."
+        else:
+            user.password = hash_password(password)
+            user.password_changed = now
+            challenge.reset_used_at = now
+            challenge.reset_token_hash = None
+            try:
+                UserSession.query.filter_by(user_id=user.id, active=True).update({"active": False, "terminated_at": now})
+            except Exception:
+                app.logger.exception("Não foi possível terminar sessões antigas após recuperação.")
+            db.session.commit()
+            try:
+                mobile_email_envio(user.email, "AERON · Palavra-passe alterada", _aeron_email_layout("Palavra-passe alterada", "A palavra-passe da tua conta AERON foi alterada.", "INICIAR SESSÃO", request.url_root.rstrip("/") + "/tkinter", "Se não fizeste esta alteração, contacta o suporte AERON."))
+            except Exception:
+                app.logger.exception("Falha ao enviar aviso de alteração de palavra-passe.")
+            content = '<p class="muted">A tua palavra-passe foi alterada. Já podes iniciar sessão na AERON.</p><a class="btn yellow" href="/tkinter">Iniciar sessão na AERON</a>'
+            return _aeron_recovery_page("Palavra-passe atualizada", content)
+    content = '''<p class="muted">Define uma palavra-passe nova com pelo menos 12 caracteres.</p><form method="post"><label>Nova palavra-passe</label><input type="password" name="password" minlength="12" autocomplete="new-password" required><label>Confirmar palavra-passe</label><input type="password" name="confirm" minlength="12" autocomplete="new-password" required><button class="yellow" type="submit">Guardar nova palavra-passe</button></form>'''
+    return _aeron_recovery_page("Definir nova palavra-passe", content, error)
+
+
+@app.route("/recover-username", methods=["GET", "POST"], endpoint="aeron_recover_username_v5")
+def aeron_recover_username_v5():
+    error = ""
+    if request.method == "POST":
+        email = str(request.form.get("email") or "").strip().lower()
+        user = User.query.filter(db.func.lower(User.email) == email, User.email_verified.is_(True), User.apagado.is_(False)).first()
+        if not user:
+            user = User.query.filter(db.func.lower(User.email_recuperacao) == email, User.recovery_email_status == "verified", User.apagado.is_(False)).first()
+        if user and email:
+            try:
+                from markupsafe import escape as _esc
+                html = f'''<!doctype html><html lang="pt"><meta charset="utf-8"><body style="margin:0;padding:28px 12px;background:#08111f;font-family:Arial;color:#eaf1fb"><main style="max-width:560px;margin:auto;background:#111d30;border:1px solid #30445f;border-radius:18px;padding:28px"><div style="text-align:center"><img src="{_esc(request.url_root.rstrip('/') + '/static/LOGO/AERON.png')}" width="100" alt="AERON"></div><h1 style="color:#f4d982">Recuperação do nome de utilizador</h1><p style="line-height:1.7;color:#d4deeb">O nome de utilizador associado ao endereço indicado é:</p><p style="padding:16px;background:#081322;border-radius:10px;text-align:center;font-size:22px;font-weight:900;color:#f4d982">@{_esc(user.username)}</p><p style="color:#9eafc5">Se não pediste esta informação, ignora este email.</p></main></body></html>'''
+                mobile_email_envio(email, "AERON · Recuperação do nome de utilizador", html)
+            except Exception:
+                app.logger.exception("Falha ao enviar nome de utilizador recuperado.")
+        # Resposta igual exista ou não a conta, para não revelar registos.
+        content = '<p class="muted">Se o endereço estiver associado a uma conta e for um email confirmado, receberás uma mensagem com o nome de utilizador.</p><a class="btn yellow" href="/recover-username">Voltar</a>'
+        return _aeron_recovery_page("Verifica o teu email", content)
+    content = '''<p class="muted">Introduz o email principal ou o email de recuperação confirmado que está associado à conta. Enviaremos o nome de utilizador para esse mesmo endereço.</p><form method="post"><label>Email associado à conta</label><input type="email" name="email" maxlength="254" autocomplete="email" required><button class="yellow" type="submit">Enviar nome de utilizador</button></form><a class="btn secondary" href="/recuperacao">Voltar à recuperação</a>'''
+    return _aeron_recovery_page("Recuperar nome de utilizador", content, error)
+
+
+@app.route("/recuperacao", endpoint="aeron_recovery_landing_v5")
+@app.route("/account-recovery", endpoint="aeron_account_recovery_landing_v5")
+def aeron_recovery_landing_v5():
+    content = '''<p class="muted">Escolhe o que pretendes recuperar.</p><a class="btn yellow" href="/recover-password">Recuperar palavra-passe</a><a class="btn secondary" href="/recover-username">Recuperar nome de utilizador</a><p class="small">Se não conseguires recuperar a conta através dos métodos disponíveis, podes enviar um ticket de suporte.</p><a class="btn secondary" href="/support/guest?type=account-recovery">Contactar suporte</a>'''
+    return _aeron_recovery_page("Recuperação de conta", content)
+
+
+# Substitui os endpoints antigos, mantendo os URLs usados nos emails e na aplicação.
+app.view_functions["recover_password"] = aeron_recover_password_v5
+app.view_functions["recover_username"] = aeron_recover_username_v5
+app.view_functions["pagina_recuperacao"] = aeron_recovery_landing_v5
+
+
+@app.route("/admin/support/user/<int:user_id>/edit", methods=["GET", "POST"], endpoint="aeron_admin_support_user_edit_v5")
+def aeron_admin_support_user_edit_v5(user_id):
+    from markupsafe import escape as _esc
+    admin_id = _aeron_support_admin_id()
+    if not admin_id:
+        return redirect("/admin/tickets/login")
+    user = db.session.get(User, user_id)
+    admin = db.session.get(User, admin_id)
+    if not user or not admin:
+        return "Conta não encontrada.", 404
+    error = ""
+    notice = ""
+    try:
+        questions = json.loads(user.perguntas_recuperacao or "[]")
+    except Exception:
+        questions = []
+    if request.method == "POST":
+        admin_password = str(request.form.get("admin_password") or "")
+        if not verificar_hash_password(admin_password, admin.password):
+            error = "Confirma a tua palavra-passe de administrador para guardar alterações sensíveis."
+        else:
+            old_snapshot = {"username": user.username, "nome": user.nome, "bio": user.bio, "email": user.email, "email_recuperacao": user.email_recuperacao}
+            username = str(request.form.get("username") or "").strip()[:80]
+            primary_email = str(request.form.get("email") or "").strip().lower()
+            recovery_email = str(request.form.get("email_recuperacao") or "").strip().lower()
+            if not username:
+                error = "O nome de utilizador não pode ficar vazio."
+            elif User.query.filter(func.lower(User.username) == username.lower(), User.id != user.id).first():
+                error = "Esse nome de utilizador já está a ser utilizado."
+            elif primary_email and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", primary_email):
+                error = "O email principal não é válido."
+            elif primary_email and User.query.filter(func.lower(User.email) == primary_email, User.id != user.id).first():
+                error = "Esse email principal já pertence a outra conta."
+            elif recovery_email and (not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", recovery_email) or recovery_email == primary_email):
+                error = "O email de recuperação é inválido ou igual ao email principal."
+            elif recovery_email and (User.query.filter(func.lower(User.email_recuperacao) == recovery_email, User.id != user.id).first() or User.query.filter(func.lower(User.pending_recovery_email) == recovery_email, User.id != user.id).first()):
+                error = "Esse email de recuperação já está associado a outra conta."
+            else:
+                user.username = username
+                user.nome = str(request.form.get("nome") or "").strip()[:120] or None
+                user.bio = str(request.form.get("bio") or "").strip()[:175] or None
+                if primary_email and primary_email != (user.email or "").lower():
+                    token = _aeron_new_expiring_token()
+                    user.pending_email = primary_email
+                    user.pending_email_token = token
+                    user.pending_email_status = "pending"
+                    notice += " O novo email principal aguarda confirmação pelo destinatário."
+                if recovery_email and recovery_email != (user.email_recuperacao or "").lower():
+                    token = _aeron_new_expiring_token()
+                    user.pending_recovery_email = recovery_email
+                    user.pending_recovery_token = token
+                    user.recovery_email_status = "pending"
+                    notice += " O novo email de recuperação aguarda confirmação."
+                # Atualização opcional das perguntas; resposta vazia mantém o hash atual.
+                updated_questions = []
+                for i in range(5):
+                    qlabel = str(request.form.get(f"question_{i}") or "").strip()[:180]
+                    answer = str(request.form.get(f"answer_{i}") or "").strip()[:180]
+                    old_item = questions[i] if i < len(questions) else None
+                    if not qlabel and not answer and not old_item:
+                        continue
+                    if not qlabel and old_item:
+                        qlabel = str(old_item.get("pergunta") or "")
+                    if not answer and old_item and old_item.get("hash"):
+                        updated_questions.append({"pergunta": qlabel, "hash": old_item["hash"]})
+                    elif qlabel and answer:
+                        updated_questions.append({"pergunta": qlabel, "hash": _aeron_recovery_answer_hash(answer)})
+                    else:
+                        error = "Cada nova pergunta precisa de uma resposta. Para manter uma resposta antiga, deixa o campo de resposta vazio."
+                        break
+                new_password = str(request.form.get("new_password") or "")
+                if not error and new_password and len(new_password) < 12:
+                    error = "A nova palavra-passe deve ter pelo menos 12 caracteres."
+                if not error and (updated_questions or any(request.form.get(f"question_{i}") for i in range(5))):
+                    if not 1 <= len(updated_questions) <= 5:
+                        error = "Configura entre 1 e 5 perguntas de recuperação."
+                    else:
+                        user.perguntas_recuperacao = json.dumps(updated_questions, ensure_ascii=False)
+                if not error and new_password:
+                    user.password = hash_password(new_password)
+                    user.password_changed = datetime.utcnow()
+                    try:
+                        UserSession.query.filter_by(user_id=user.id, active=True).update({"active": False, "terminated_at": datetime.utcnow()})
+                    except Exception:
+                        app.logger.exception("Falha ao terminar sessões após alteração administrativa da palavra-passe.")
+                    notice += " A palavra-passe foi alterada e as sessões anteriores foram terminadas."
+                if not error:
+                    db.session.commit()
+                    try:
+                        if primary_email and primary_email != (old_snapshot["email"] or "").lower():
+                            _aeron_send_primary_change_verification(user, user.pending_email_token, primary_email)
+                        if recovery_email and recovery_email != (old_snapshot["email_recuperacao"] or "").lower():
+                            _aeron_send_recovery_verification(user, user.pending_recovery_token, recovery_email)
+                        if new_password and old_snapshot["email"]:
+                            mobile_email_envio(old_snapshot["email"], "AERON · Palavra-passe alterada", _aeron_email_layout("Palavra-passe alterada", "A palavra-passe da tua conta foi alterada por um administrador após um pedido de suporte.", "INICIAR SESSÃO", request.url_root.rstrip("/") + "/tkinter", "Se não reconheces esta alteração, contacta o suporte AERON."))
+                    except Exception:
+                        app.logger.exception("Falha ao enviar aviso de alteração administrativa da conta %s.", user.id)
+                        notice += " Algumas notificações por email não puderam ser enviadas."
+                    try:
+                        db.session.add(AdminActivity(user_id=user.id, admin_name=admin.username or "Admin", action="support_account_edit", old_value=json.dumps(old_snapshot, ensure_ascii=False), new_value=json.dumps({"username": user.username, "nome": user.nome, "bio": user.bio, "email": user.email, "pending_email": user.pending_email, "email_recuperacao": user.email_recuperacao, "pending_recovery_email": user.pending_recovery_email, "password_changed": bool(new_password)}, ensure_ascii=False), created_at=datetime.utcnow()))
+                        db.session.commit()
+                    except Exception:
+                        db.session.rollback()
+                        app.logger.exception("Falha ao registar edição administrativa da conta.")
+                    return redirect(f"/admin/support/user/{user.id}/view?updated=1")
+    # Recarrega perguntas para preencher o formulário depois de erro.
+    try:
+        questions = json.loads(user.perguntas_recuperacao or "[]")
+    except Exception:
+        questions = []
+    question_fields = ""
+    for i in range(5):
+        item = questions[i] if i < len(questions) else {}
+        question_fields += f'<div class="q"><label>Pergunta {i+1}</label><input name="question_{i}" maxlength="180" value="{_esc(item.get("pergunta", ""))}" placeholder="Ex.: Qual era o teu primeiro carro?"><label>Resposta {i+1}</label><input name="answer_{i}" maxlength="180" autocomplete="off" placeholder="Deixa vazio para manter a resposta atual"></div>'
+    content = f'''<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Editar conta</title><style>*{{box-sizing:border-box}}body{{margin:0;padding:20px;background:#080d18;color:#eef4fb;font:15px Arial}}main{{max-width:850px;margin:auto}}.card{{background:#101d30;border:1px solid #344b69;border-radius:16px;padding:22px;margin:12px 0}}label{{display:block;margin:13px 0 6px;color:#e7c96d}}input,textarea{{width:100%;padding:12px;border:1px solid #405776;border-radius:9px;background:#081322;color:white;font:inherit}}button,a{{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:12px 16px;margin-top:12px;border:0;border-radius:9px;background:#d7b85f;color:#101827;text-decoration:none;font-weight:800;cursor:pointer}}.secondary{{background:#737b88;color:white}}.muted{{color:#a9bad1;line-height:1.7}}.q{{padding:12px;margin:12px 0;border:1px solid #344b69;border-radius:10px}}</style><main><a class="secondary" href="/admin/support/user/{user.id}/view">← Voltar à conta</a><h1>Editar conta AERON · @{_esc(user.username)}</h1><p class="muted">O email principal e o email de recuperação só ficam alterados depois de o destinatário confirmar a ligação enviada. A palavra-passe nunca é mostrada: podes definir uma nova.</p>{f'<p style="color:#ffaaaa">{_esc(error)}</p>' if error else ''}<form method="post"><section class="card"><h2>Dados da conta</h2><label>Nome de utilizador</label><input name="username" maxlength="80" value="{_esc(user.username)}" required><label>Nome apresentado</label><input name="nome" maxlength="120" value="{_esc(user.nome or '')}"><label>Biografia</label><textarea name="bio" maxlength="175">{_esc(user.bio or '')}</textarea></section><section class="card"><h2>Emails</h2><label>Email principal atual</label><input value="{_esc(user.email or '')}" readonly><label>Alterar email principal</label><input type="email" name="email" maxlength="120" placeholder="Novo email principal"><p class="muted">Estado atual: {'Confirmado' if user.email_verified else 'Por confirmar'}.</p><label>Email de recuperação atual</label><input value="{_esc(user.email_recuperacao or '')}" readonly><label>Adicionar / alterar email de recuperação</label><input type="email" name="email_recuperacao" maxlength="120" placeholder="Novo email de recuperação"><p class="muted">Estado: {_esc(user.recovery_email_status or 'Não configurado')}.</p></section><section class="card"><h2>Perguntas de recuperação</h2><p class="muted">As respostas são guardadas como hashes. Nas respostas novas, a validação ignora maiúsculas, acentos e espaços e tolera um erro simples de escrita.</p>{question_fields}</section><section class="card"><h2>Palavra-passe</h2><label>Nova palavra-passe (opcional)</label><input type="password" name="new_password" minlength="12" autocomplete="new-password" placeholder="Deixa vazio para não alterar"><p class="muted">A alteração termina as sessões anteriores e envia um aviso para o email atual.</p></section><section class="card"><h2>Confirmação administrativa</h2><label>A tua palavra-passe de administrador</label><input type="password" name="admin_password" autocomplete="current-password" required><button type="submit">Guardar alterações</button></section></form></main></html>'''
+    return content, (400 if error else 200)
+
+
+app.view_functions["aeron_admin_support_user_edit"] = aeron_admin_support_user_edit_v5
+
+
+@app.route("/admin/support/user/<int:user_id>/view", endpoint="aeron_admin_support_user_view_v5")
+def aeron_admin_support_user_view_v5(user_id):
+    from markupsafe import escape as _esc
+    admin_id = _aeron_support_admin_id()
+    if not admin_id:
+        return redirect("/admin/tickets/login")
+    user = db.session.get(User, user_id)
+    if not user:
+        return "Utilizador não encontrado.", 404
+    try:
+        admin = db.session.get(User, admin_id)
+        db.session.add(AdminActivity(user_id=user.id, admin_name=getattr(admin, "username", "Admin"), action="support_readonly_view", old_value="", new_value="", created_at=datetime.utcnow()))
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Falha ao registar consulta de assistência.")
+    try:
+        questions = json.loads(user.perguntas_recuperacao or "[]")
+    except Exception:
+        questions = []
+    question_html = "".join(f"<li>{_esc(q.get('pergunta') or 'Pergunta')}</li>" for q in questions) or "<li>Não configuradas</li>"
+    created = user.created_at.strftime("%d/%m/%Y %H:%M UTC") if user.created_at else "Não disponível"
+    last = user.last_login.strftime("%d/%m/%Y %H:%M UTC") if user.last_login else "Não disponível"
+    status = "Banida" if user.banido else ("Suspensa" if user.suspenso_ate and user.suspenso_ate > datetime.utcnow() else ("Ativa" if user.ativo else "Inativa"))
+    return render_template_string('''<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Assistência</title><style>body{margin:0;padding:20px;background:#080d18;color:#eef4fb;font:15px Arial}.wrap{max-width:850px;margin:auto}.card{background:#101d30;border:1px solid #344b69;border-radius:16px;padding:22px;margin:12px 0}.muted{color:#a9bad1;line-height:1.7}.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:12px 16px;border-radius:9px;background:#d7b85f;color:#101827;text-decoration:none;font-weight:800}.secondary{background:#737b88;color:white}</style><main class="wrap"><p class="muted">AERON · MODO DE ASSISTÊNCIA · CONSULTA REGISTADA</p><h1>Conta de @{{ user.username }}</h1><section class="card"><h2>Informações da conta</h2><p><b>Username:</b> {{ user.username }}</p><p><b>ID público:</b> {{ public_id }}</p><p><b>ID interno:</b> {{ user.id }}</p><p><b>Nome:</b> {{ user.nome or 'Não indicado' }}</p><p><b>Email principal:</b> {{ user.email or 'Não disponível' }}</p><p><b>Email principal confirmado:</b> {{ 'Sim' if user.email_verified else 'Não' }}</p><p><b>Email de recuperação:</b> {{ user.email_recuperacao or 'Não configurado' }}</p><p><b>Estado do email de recuperação:</b> {{ user.recovery_email_status or 'Não configurado' }}</p><p><b>Cargo:</b> {{ user.role }}</p><p><b>Estado da conta:</b> {{ status }}</p><p><b>Conta criada:</b> {{ created }}</p><p><b>Último acesso:</b> {{ last }}</p><p><b>Biografia:</b> {{ user.bio or 'Sem biografia' }}</p></section><section class="card"><h2>Perguntas de recuperação configuradas</h2><ul>{{ question_html|safe }}</ul><p class="muted">As respostas nunca são mostradas.</p></section><section class="card"><h2>Histórico de emails</h2><ul>{{ emails_html|safe }}</ul></section><a class="btn secondary" href="/admin/tickets?section=users">Voltar à pesquisa</a> <a class="btn" href="/admin/support/compose/user/{{ user.id }}">Enviar email personalizado</a> <a class="btn" href="/admin/support/user/{{ user.id }}/edit">Editar conta</a></main></html>''', user=user, public_id=_aeron_public_id(user), status=status, created=created, last=last, question_html=question_html, emails_html="".join(f"<li><a href='/admin/support/email/{m.id}'>{_esc(m.subject)}</a> · {_esc(m.status)}</li>" for m in AeronSupportEmail.query.filter_by(user_id=user.id).order_by(AeronSupportEmail.created_at.desc()).limit(15).all()) or "<li>Sem emails enviados.</li>")
+
+
+app.view_functions["aeron_admin_support_user_view"] = aeron_admin_support_user_view_v5
+
+
+@app.route("/admin/guest-ticket/<int:ticket_id>", methods=["GET", "POST"], endpoint="aeron_admin_guest_ticket_v5")
+def aeron_admin_guest_ticket_v5(ticket_id):
+    from markupsafe import escape as _esc
+    admin_id = _aeron_support_admin_id()
+    if not admin_id:
+        return redirect("/admin/tickets/login")
+    ticket = db.session.get(AeronGuestSupportTicket, ticket_id)
+    if not ticket:
+        return "Ticket não encontrado.", 404
+    notice = ""
+    if request.method == "POST":
+        action = str(request.form.get("action") or "reply")
+        if action == "close":
+            ticket.status = "closed"
+            ticket.admin_id = admin_id
+            ticket.updated_at = datetime.utcnow()
+            db.session.commit()
+            return redirect(f"/admin/guest-ticket/{ticket.id}")
+        if action == "reply":
+            reply = str(request.form.get("reply") or "").strip()[:6000]
+            if not reply:
+                notice = "Escreve a resposta antes de enviar."
+            else:
+                ticket.admin_reply = reply
+                ticket.admin_id = admin_id
+                ticket.status = "answered"
+                ticket.updated_at = datetime.utcnow()
+                db.session.commit()
+                # A resposta do administrador é o único texto de conteúdo do email: sem botão, introdução ou URL automático.
+                body = "<html lang='pt'><meta charset='utf-8'><body style='margin:0;padding:24px;background:#ffffff;font-family:Arial,sans-serif;color:#202124'><div style='font-size:15px;line-height:1.7;white-space:pre-wrap'>" + _esc(reply) + "</div></body></html>"
+                try:
+                    mobile_email_envio(ticket.contact_email, f"AERON · Atualização do ticket #{ticket.id}", body)
+                except Exception:
+                    app.logger.exception("Resposta do ticket #%s guardada, mas não foi possível enviar o email.", ticket.id)
+                    notice = "A resposta ficou guardada, mas o email não foi enviado. Tenta novamente mais tarde."
+    user = _aeron_resolve_public_user(ticket.username_hint or "") if ticket.username_hint else None
+    if not user:
+        guest_email_key = (ticket.contact_email or "").strip().lower()
+        user = (User.query.filter(func.lower(User.email) == guest_email_key).first()
+                or User.query.filter(func.lower(User.email_recuperacao) == guest_email_key, User.recovery_email_status == "verified").first())
+    if user:
+        account_html = f'''<section class="panel"><h2>Conta AERON encontrada</h2><p><b>Username:</b> {_esc(user.username)}</p><p><b>ID público:</b> {_esc(_aeron_public_id(user))}</p><p><b>Nome:</b> {_esc(user.nome or 'Não indicado')}</p><p><b>Email principal:</b> {_esc(user.email or 'Não disponível')}</p><p><b>Email confirmado:</b> {'Sim' if user.email_verified else 'Não'}</p><p><b>Email de recuperação:</b> {_esc(user.email_recuperacao or 'Não configurado')}</p><p><b>Estado do email de recuperação:</b> {_esc(user.recovery_email_status or 'Não configurado')}</p><p><b>Cargo:</b> {_esc(user.role)}</p><p><b>Biografia:</b> {_esc(user.bio or 'Sem biografia')}</p><a class="btn" href="/admin/support/user/{user.id}/view">Abrir conta completa</a><a class="btn secondary" href="/admin/support/user/{user.id}/edit">Editar conta</a></section>'''
+    else:
+        account_html = '<section class="panel"><h2>Conta AERON</h2><p class="muted">Não foi encontrada uma conta com o username ou email indicado neste ticket.</p></section>'
+    recovery_panel_html = ""
+    if ticket.recovery_requested and user:
+        recovery_panel_html = f'''<section class="panel"><h2>Recuperação de conta</h2><p class="muted">Valida a titularidade manualmente antes de emitir o link. Não peças palavras-passe nem códigos ao utilizador.</p><form method="post" action="/admin/guest-ticket/{ticket.id}/recovery-link"><label><input type="checkbox" name="verified" value="yes" required> Confirmo que validei a titularidade da conta.</label><label>Notas internas da validação (mínimo 20 caracteres)</label><textarea name="review_notes" minlength="20" maxlength="2000" required></textarea><label>Email verificado para receber o link</label><input type="email" name="destination" value="{_esc(user.email or ticket.contact_email)}" required><button type="submit">Emitir link seguro de recuperação</button></form></section>'''
+    emails = AeronSupportEmail.query.filter_by(guest_ticket_id=ticket.id).order_by(AeronSupportEmail.created_at.desc()).limit(15).all()
+    email_html = "".join(f"<li><a href='/admin/support/email/{m.id}'>{_esc(m.subject)}</a> · {_esc(m.status)}</li>" for m in emails) or "<li>Sem emails personalizados.</li>"
+    close_html = "<p class='muted'>Este ticket está fechado.</p>" if ticket.status == "closed" else "<form method='post'><button class='secondary' type='submit' name='action' value='close'>Fechar ticket</button></form>"
+    return render_template_string('''<!doctype html><html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Ticket público</title><style>*{box-sizing:border-box}body{margin:0;background:#080d18;color:#eef4fb;font:15px Arial;padding:20px}.wrap{max-width:900px;margin:auto}.panel{background:#101d30;border:1px solid #344b69;border-radius:15px;padding:20px;margin:14px 0}.muted{color:#a9bad1;line-height:1.7}label{display:block;margin:12px 0 6px;color:#e7c96d}textarea{width:100%;padding:12px;border:1px solid #405776;border-radius:9px;background:#081322;color:white;font:inherit;min-height:130px}.btn,button{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:12px 16px;margin:8px 8px 0 0;border:0;border-radius:9px;background:#d7b85f;color:#101827;text-decoration:none;font-weight:800;cursor:pointer}.secondary{background:#737b88;color:white}</style></head><body><main class="wrap"><a class="btn secondary" href="/admin/tickets?section=guest">← Tickets sem conta</a><section class="panel"><small class="muted">AERON · TICKET PÚBLICO #{{ ticket.id }}</small><h1>{{ ticket.title }}</h1><p><b>Nome:</b> {{ ticket.name }}</p><p><b>Email de contacto:</b> {{ ticket.contact_email }}</p><p><b>Username indicado:</b> {{ ticket.username_hint or 'Não indicado' }}</p><p><b>Categoria:</b> {{ ticket.category }} · <b>Estado:</b> {{ ticket.status }}</p><p class="muted" style="white-space:pre-wrap">{{ ticket.message }}</p><h3>Emails enviados</h3><ul>{{ email_html|safe }}</ul></section>{{ account_html|safe }}{{ recovery_panel_html|safe }}<section class="panel"><h2>Responder ao utilizador</h2>{% if notice %}<p style="color:#f4d982">{{ notice }}</p>{% endif %}<form method="post"><textarea name="reply" maxlength="6000" placeholder="Escreve a resposta..." required></textarea><button type="submit" name="action" value="reply">Enviar resposta por email</button></form>{{ close_html|safe }}{% if ticket.admin_reply %}<h3>Última resposta enviada</h3><p style="white-space:pre-wrap">{{ ticket.admin_reply }}</p>{% endif %}</section></main></body></html>''', ticket=ticket, email_html=email_html, account_html=account_html, recovery_panel_html=recovery_panel_html, close_html=close_html, notice=notice)
+
+
+app.view_functions["aeron_admin_guest_ticket"] = aeron_admin_guest_ticket_v5
+
