@@ -18333,16 +18333,28 @@ def mobile_email_envio(destino, assunto, corpo_html):
     if not remetente:
         raise RuntimeError("Falta configurar GMAIL_SENDER no Render.")
 
+    from email.policy import SMTP
+    from html import unescape as _html_unescape
+
+    html_body = str(corpo_html or "")
+    # A versão text/plain é útil para clientes que não apresentam HTML.
+    plain_body = re.sub(r"(?i)<br\s*/?>", "\n", html_body)
+    plain_body = re.sub(r"(?i)</(p|div|section|h[1-6])\s*>", "\n\n", plain_body)
+    plain_body = re.sub(r"<[^>]+>", "", plain_body)
+    plain_body = _html_unescape(plain_body).strip() or "Mensagem AERON."
+
     msg = EmailMessage()
     msg["From"] = f"AERON <{remetente}>"
     msg["To"] = destino
     msg["Subject"] = str(assunto or "AERON")
-    msg.set_content(
-        "Este email contém conteúdo HTML. Abre-o num cliente de email compatível."
-    )
-    msg.add_alternative(str(corpo_html or ""), subtype="html")
+    msg.set_content(plain_body, subtype="plain", charset="utf-8")
+    msg.add_alternative(html_body, subtype="html", charset="utf-8")
 
-    raw_message = base64.urlsafe_b64encode(msg.as_bytes()).decode("ascii").rstrip("=")
+    # SMTP policy serializa corretamente os cabeçalhos MIME e o boundary.
+    mime_bytes = msg.as_bytes(policy=SMTP)
+    if b"Content-Type: multipart/alternative" not in mime_bytes:
+        raise RuntimeError("Não foi possível preparar o email em formato HTML.")
+    raw_message = base64.urlsafe_b64encode(mime_bytes).decode("ascii").rstrip("=")
     access_token = _aeron_gmail_refresh_access_token()
     payload = json.dumps({"raw": raw_message}).encode("utf-8")
 
@@ -33784,6 +33796,31 @@ def aeron_admin_support_user_view_v5(user_id):
 app.view_functions["aeron_admin_support_user_view"] = aeron_admin_support_user_view_v5
 
 
+def _aeron_ticket_reply_email_html(ticket_id, reply):
+    """Email de resposta a ticket com identidade visual AERON e sem botões automáticos."""
+    from html import escape as _html_escape
+    logo_url = _html_escape(request.url_root.rstrip("/") + "/static/LOGO/AERON.png", quote=True)
+    safe_reply = _html_escape(str(reply or "")).replace("\n", "<br>")
+    return f'''<!doctype html>
+<html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="margin:0;padding:32px 14px;background:#080f1c;font-family:Arial,Helvetica,sans-serif;color:#eaf1fb">
+  <div style="max-width:620px;margin:0 auto;background:#111d30;border:1px solid #30445f;border-radius:18px;overflow:hidden">
+    <div style="padding:28px 24px;text-align:center;background:linear-gradient(135deg,#0b1729,#172943);border-bottom:1px solid #30445f">
+      <img src="{logo_url}" alt="AERON" width="88" style="display:block;width:88px;max-width:35%;height:auto;margin:0 auto 12px">
+      <div style="font-size:11px;letter-spacing:2.5px;color:#a8bad2;font-weight:700">MASTERING PERFORMANCE</div>
+    </div>
+    <div style="padding:30px 28px">
+      <div style="font-size:11px;letter-spacing:1.5px;color:#d9bd68;font-weight:700;text-transform:uppercase">Suporte AERON · Ticket #{int(ticket_id)}</div>
+      <h1 style="margin:10px 0 20px;font-size:23px;line-height:1.3;color:#f4d982">Temos uma atualização para ti</h1>
+      <div style="padding:20px;background:#0b1728;border:1px solid #30445f;border-radius:12px;font-size:15px;line-height:1.8;color:#e5edf8;overflow-wrap:anywhere">{safe_reply}</div>
+      <p style="margin:22px 0 0;font-size:12px;line-height:1.7;color:#9eafc5">Esta mensagem foi enviada pela equipa de suporte AERON relativamente ao teu pedido.
+      </p>
+    </div>
+    <div style="padding:16px 24px;border-top:1px solid #30445f;text-align:center;font-size:11px;color:#8295af">© AERON · Suporte e assistência</div>
+  </div>
+</body></html>'''
+
+
 @app.route("/admin/guest-ticket/<int:ticket_id>", methods=["GET", "POST"], endpoint="aeron_admin_guest_ticket_v5")
 def aeron_admin_guest_ticket_v5(ticket_id):
     from markupsafe import escape as _esc
@@ -33813,7 +33850,7 @@ def aeron_admin_guest_ticket_v5(ticket_id):
                 ticket.updated_at = datetime.utcnow()
                 db.session.commit()
                 # A resposta do administrador é o único texto de conteúdo do email: sem botão, introdução ou URL automático.
-                body = "<html lang='pt'><meta charset='utf-8'><body style='margin:0;padding:24px;background:#ffffff;font-family:Arial,sans-serif;color:#202124'><div style='font-size:15px;line-height:1.7;white-space:pre-wrap'>" + _esc(reply) + "</div></body></html>"
+                body = _aeron_ticket_reply_email_html(ticket.id, reply)
                 try:
                     mobile_email_envio(ticket.contact_email, f"AERON · Atualização do ticket #{ticket.id}", body)
                 except Exception:
