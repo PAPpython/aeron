@@ -2905,7 +2905,7 @@ button,.btn,.button,a.btn,a.button,input[type=submit],input[type=button]{min-hei
 <p>Uma visão automóvel criada por Rúben Cordeiro. Um protótipo conceptual que combina exclusividade, design e desempenho, com a ambição de um dia poder ganhar forma no mundo real.</p>
 <div class="download-actions">
 <a class="btn" href="https://github.com/PAPpython/aeron/releases/download/v0.1/AERON.exe">↓ AERON PARA WINDOWS</a>
-<a class="btn alt" href="https://github.com/PAPpython/aeron/raw/refs/heads/main/APLICA%C3%87%C3%83O.exe/AERON.apk">↓ AERON PARA SMARTPHONE</a>
+<a class="btn alt" href="/downloads/aeron.apk">↓ AERON PARA ANDROID</a>
 </div></header>
 <section class="content" id="historia"><h3>A ORIGEM DA MARCA</h3><h2>Uma ideia que começou em 1 de julho de 2024.</h2>
 <p>A ideia que deu origem ao projeto AERON surgiu em 01/07/2024. Criada por Rúben Cordeiro, a AERON nasceu da vontade de desenvolver um hypercar original, reunindo referências de engenharia, estética e arquitetura automóvel num protótipo próprio. A visão é que, no futuro, este conceito possa inspirar uma construção real e uma marca com identidade própria.</p>
@@ -2966,6 +2966,7 @@ button,.btn,.button,a.btn,a.button,input[type=submit],input[type=button]{min-hei
       if(!response.ok)throw new Error(data.error||'Não foi possível carregar as opiniões.');
       list.replaceChildren();
       const items=Array.isArray(data.feedbacks)?data.feedbacks:[];
+      const canManageFeedback=Boolean(data.is_admin);
       summary.textContent=items.length+' comentário(s) publicado(s) · média de '+(Number(data.average_rating||0).toFixed(1).replace('.',','))+'/5 estrelas';
       if(!items.length){
         const empty=document.createElement('p');empty.className='feedback-empty';empty.textContent='Ainda não existem comentários. Sê a primeira pessoa a partilhar a tua opinião!';list.appendChild(empty);return;
@@ -2979,7 +2980,20 @@ button,.btn,.button,a.btn,a.button,input[type=submit],input[type=button]{min-hei
         const rating=document.createElement('div');rating.className='stars';rating.textContent=stars(item.rating);rating.setAttribute('aria-label',item.rating+' em 5 estrelas');
         const kind=document.createElement('span');kind.className='feedback-muted';kind.textContent=({positivo:'Opinião positiva',neutro:'Opinião neutra',negativo:'Opinião negativa',sugestao:'Sugestão'}[item.category]||'Opinião');
         const message=document.createElement('p');message.textContent=item.message;
-        card.append(top,rating,kind,message);list.appendChild(card);
+        card.append(top,rating,kind,message);
+        if(canManageFeedback){
+          const actions=document.createElement('div');actions.style.cssText='display:flex;justify-content:flex-end;margin-top:12px';
+          const remove=document.createElement('button');remove.type='button';remove.textContent='Apagar feedback';
+          remove.style.cssText='border:1px solid #8b4545;background:#351b25;color:#ffd9d9;border-radius:8px;padding:9px 13px;font-weight:800;cursor:pointer';
+          remove.addEventListener('click',async()=>{
+            if(!window.confirm('Tens a certeza de que pretendes apagar este feedback?'))return;
+            remove.disabled=true;remove.textContent='A apagar...';
+            try{const r=await fetch('/api/public-feedback/'+encodeURIComponent(item.id),{method:'DELETE',credentials:'same-origin'});const result=await r.json();if(!r.ok)throw new Error(result.error||'Não foi possível apagar o feedback.');await loadFeedback();}
+            catch(error){remove.disabled=false;remove.textContent='Apagar feedback';window.alert(error.message||'Erro ao apagar feedback.');}
+          });
+          actions.appendChild(remove);card.appendChild(actions);
+        }
+        list.appendChild(card);
       }
     }catch(error){
       list.textContent='Não foi possível carregar os feedbacks neste momento.';
@@ -3030,8 +3044,11 @@ def aeron_public_feedback_api():
                 .all())
         total = len(rows)
         average = (sum(int(row.rating or 0) for row in rows) / total) if total else 0
+        _feedback_viewer = mobile_user_atual() if "mobile_user_atual" in globals() else None
+        _feedback_is_admin = bool(_feedback_viewer and _aeron_is_admin(_feedback_viewer)) if "_aeron_is_admin" in globals() else False
         return jsonify(
             status="ok",
+            is_admin=_feedback_is_admin,
             average_rating=round(average, 2),
             feedbacks=[{
                 "id": row.id,
@@ -3089,6 +3106,24 @@ def aeron_public_feedback_api():
         db.session.rollback()
         app.logger.exception("Falha ao guardar feedback público AERON.")
         return jsonify(status="error", error="Não foi possível guardar o feedback. Tenta novamente mais tarde."), 500
+
+
+@app.route("/api/public-feedback/<int:feedback_id>", methods=["DELETE"])
+def aeron_public_feedback_delete(feedback_id):
+    admin = mobile_user_atual() if "mobile_user_atual" in globals() else None
+    if not admin or not ("_aeron_is_admin" in globals() and _aeron_is_admin(admin)):
+        return jsonify(status="error", error="Apenas administradores autenticados podem apagar feedbacks."), 403
+    row = db.session.get(PublicFeedback, feedback_id)
+    if not row:
+        return jsonify(status="error", error="Este feedback já não existe."), 404
+    try:
+        db.session.delete(row)
+        db.session.commit()
+        return jsonify(status="ok", message="Feedback apagado com sucesso."), 200
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Falha ao apagar feedback público AERON.")
+        return jsonify(status="error", error="Não foi possível apagar o feedback."), 500
 
 
 # ============================================================================
@@ -21024,9 +21059,14 @@ def aeron_info_page(titulo, subtitulo, conteudo, ativo=""):
         f'<a class="{"active" if href == ativo else ""}" href="{href}">{label}</a>'
         for href, label in nav
     )
+    _info_user = mobile_user_atual() if "mobile_user_atual" in globals() else None
+    _info_avatar = mobile_url_avatar(getattr(_info_user, "avatar", "")) if _info_user and "mobile_url_avatar" in globals() else "/static/LOGO/AERON.png"
+    _info_name = escape(str(getattr(_info_user, "nome", "") or getattr(_info_user, "username", "Conta"))) if _info_user else ""
+    _info_account = (f'<a class="info-account" href="/mobile/profile"><img src="{escape(_info_avatar)}" alt=""><span>{_info_name}</span></a>' if _info_user else '<a class="info-account" href="/mobile">Entrar</a>')
+    _info_target = "/mobile/home" if _info_user else "/mobile"
     return f"""<!doctype html><html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{titulo} | AERON</title>
-    <style>*{{box-sizing:border-box}}body{{margin:0;min-height:100vh;background:radial-gradient(circle at 80% 10%,#263d63,#0a1120 62%);color:#eef2f8;font-family:Arial,sans-serif}}header{{display:flex;justify-content:space-between;align-items:center;gap:20px;padding:20px 5vw;border-bottom:1px solid #ffffff20;background:#080e1bcc}}.brand{{color:#e1c263;font-weight:900;letter-spacing:5px;font-size:23px;text-decoration:none}}nav{{display:flex;gap:10px;flex-wrap:wrap}}nav a{{padding:10px 12px;border-radius:9px;color:#cbd5e1;text-decoration:none;font-size:12px}}nav a.active,nav a:hover{{background:#263650;color:#f4d77e}}main{{max-width:950px;margin:55px auto;padding:0 22px}}.panel{{background:linear-gradient(145deg,#17263e,#101827);border:1px solid #ffffff20;border-radius:24px;padding:clamp(25px,5vw,55px);box-shadow:0 25px 80px #0007}}.eyebrow{{color:#d6b65b;font-size:11px;letter-spacing:4px;font-weight:800}}h1{{font-size:clamp(30px,5vw,48px);margin:12px 0;color:#f4f6fb}}.sub{{color:#aab8ca;line-height:1.7;font-size:16px}}.content{{margin-top:28px;color:#cbd5e1;line-height:1.85}}.content h2{{color:#e5c76b;font-size:18px;margin-top:25px}}.actions{{display:flex;gap:12px;flex-wrap:wrap;margin-top:30px}}.btn{{display:inline-flex;padding:13px 18px;border-radius:10px;background:#d6b65b;color:#111827;font-weight:800;text-decoration:none}}.btn.secondary{{background:#293a55;color:#f1f5f9}}footer{{text-align:center;color:#718096;padding:30px;font-size:12px}}@media(max-width:700px){{header{{align-items:flex-start;flex-direction:column}}nav a{{padding:8px 5px}}nav a[href="/desktop/download"]{{display:none}}}}</style></head>
-    <body><header><a class="brand" href="/desktop">AERON</a><nav>{links}</nav></header><main><section class="panel"><div class="eyebrow">MASTERING PERFORMANCE</div><h1>{titulo}</h1><p class="sub">{subtitulo}</p><div class="content">{conteudo}</div><div class="actions"><a class="btn secondary" href="/desktop">Voltar ao início</a></div></section></main><footer>AERON © 2026 · MASTERING PERFORMANCE</footer></body></html>"""
+    <style>*{{box-sizing:border-box}}body{{margin:0;min-height:100vh;background:radial-gradient(circle at 80% 10%,#263d63,#0a1120 62%);color:#eef2f8;font-family:Arial,sans-serif}}header{{display:flex;justify-content:space-between;align-items:center;gap:20px;padding:12px clamp(14px,4vw,55px);border-bottom:1px solid #ffffff20;background:#080e1bcc;min-height:76px}}.header-brand{{display:flex;align-items:center;gap:10px;flex:0 0 auto;color:#e1c263;font-weight:900;letter-spacing:4px;font-size:22px;text-decoration:none}}.header-brand img{{width:45px;height:45px;object-fit:contain}}.header-right{{display:flex;align-items:center;justify-content:flex-end;gap:10px;margin-left:auto;min-width:0}}.info-account{{display:flex;align-items:center;gap:8px;padding:7px 10px;border:1px solid #344966;border-radius:10px;color:#e7edf7;text-decoration:none;font-size:12px;font-weight:800;max-width:190px;overflow:hidden}}.info-account img{{width:30px;height:30px;border-radius:50%;object-fit:cover}}.info-account span{{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}.open-aeron{{display:inline-flex;align-items:center;justify-content:center;padding:12px 16px;border-radius:10px;background:#d6b65b;color:#111827;text-decoration:none;font-size:12px;font-weight:900;white-space:nowrap}}.info-menu{{position:relative}}.info-menu summary{{list-style:none;cursor:pointer;width:42px;height:42px;display:grid;place-items:center;border:1px solid #344966;border-radius:12px;background:#17243a;color:#f1d77e;font-size:26px}}.info-menu nav{{position:absolute;right:0;top:49px;z-index:20;width:min(280px,86vw);padding:8px;background:#111d31;border:1px solid #344966;border-radius:14px;box-shadow:0 18px 50px #000b;display:grid}}.info-menu nav a{{padding:12px;color:#e4edf9;text-decoration:none;font-size:12px}}main{{max-width:950px;margin:55px auto;padding:0 22px}}.panel{{background:linear-gradient(145deg,#17263e,#101827);border:1px solid #ffffff20;border-radius:24px;padding:clamp(25px,5vw,55px);box-shadow:0 25px 80px #0007}}.eyebrow{{color:#d6b65b;font-size:11px;letter-spacing:4px;font-weight:800}}h1{{font-size:clamp(30px,5vw,48px);margin:12px 0;color:#f4f6fb}}.sub{{color:#aab8ca;line-height:1.7;font-size:16px}}.content{{margin-top:28px;color:#cbd5e1;line-height:1.85}}.content h2{{color:#e5c76b;font-size:18px;margin-top:25px}}.actions{{display:flex;gap:12px;flex-wrap:wrap;margin-top:30px}}.btn{{display:inline-flex;padding:13px 18px;border-radius:10px;background:#d6b65b;color:#111827;font-weight:800;text-decoration:none}}.btn.secondary{{background:#293a55;color:#f1f5f9}}footer{{text-align:center;color:#718096;padding:30px;font-size:12px}}@media(max-width:700px){{header{{gap:8px;padding:10px 12px;min-height:64px}}.header-brand{{font-size:17px;letter-spacing:2px;gap:6px}}.header-brand img{{width:34px;height:34px}}.header-right{{gap:6px}}.info-account{{padding:5px 7px;max-width:88px;font-size:10px}}.info-account img{{width:26px;height:26px}}.open-aeron{{padding:10px 9px;font-size:10px}}.info-menu summary{{width:36px;height:38px}}main{{margin:28px auto}}}}@media(max-width:380px){{.info-account span{{display:none}}.info-account{{max-width:40px}}.open-aeron{{font-size:9px;padding:9px 7px}}}}</style></head>
+    <body><header><a class="header-brand" href="/mobile/"><img src="/static/LOGO/AERON.png" alt=""><span>AERON</span></a><div class="header-right">{_info_account}<a class="open-aeron" href="{_info_target}">ABRIR AERON</a><details class="info-menu"><summary aria-label="Mais opções">⋮</summary><nav>{links}</nav></details></div></header><main><section class="panel"><div class="eyebrow">MASTERING PERFORMANCE</div><h1>{titulo}</h1><p class="sub">{subtitulo}</p><div class="content">{conteudo}</div><div class="actions"><a class="btn secondary" href="/mobile/">Voltar ao início</a></div></section></main><footer>AERON © 2026 · MASTERING PERFORMANCE</footer></body></html>"""
 
 
 def _aeron_pdf_bytes(title, paragraphs):
@@ -21208,6 +21248,47 @@ def aeron_downloads_alias():
     return redirect("/desktop/download")
 
 
+@app.route("/downloads/aeron.apk", methods=["GET", "HEAD"])
+def aeron_android_apk_download():
+    """Entrega o APK com nome e MIME corretos para browsers Android.
+
+    O ficheiro continua alojado no repositório/CDN configurado; esta rota
+    faz proxy e define explicitamente AERON.apk em Content-Disposition.
+    """
+    android_url = (os.environ.get("AERON_ANDROID_DOWNLOAD_URL") or
+                   "https://github.com/PAPpython/aeron/raw/refs/heads/main/APLICA%C3%87%C3%83O.exe/AERON.apk").strip()
+    parsed = urlparse(android_url)
+    if parsed.scheme != "https" or parsed.hostname not in {
+        "github.com", "raw.githubusercontent.com"
+    }:
+        return make_response("Origem do APK não autorizada.", 502)
+
+    try:
+        req = urllib.request.Request(
+            android_url,
+            headers={"User-Agent": "AERON-Android-APK-Download/1.0", "Accept": "application/vnd.android.package-archive, application/octet-stream"},
+            method="GET",
+        )
+        with urllib.request.urlopen(req, timeout=45) as remote:
+            apk_bytes = remote.read(250 * 1024 * 1024 + 1)
+        if len(apk_bytes) > 250 * 1024 * 1024:
+            return make_response("O APK excede o tamanho máximo permitido.", 413)
+        # APKs são contentores ZIP; validar a assinatura evita servir uma página HTML
+        # de erro do GitHub com o nome de um instalador.
+        if not apk_bytes.startswith(b"PK\x03\x04"):
+            return make_response("O ficheiro remoto não parece ser um APK válido. Confirma o ficheiro publicado no GitHub.", 502)
+        response = make_response(apk_bytes)
+        response.headers["Content-Type"] = "application/vnd.android.package-archive"
+        response.headers["Content-Disposition"] = 'attachment; filename="AERON.apk"; filename*=UTF-8''AERON.apk'
+        response.headers["Content-Length"] = str(len(apk_bytes))
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Cache-Control"] = "public, max-age=300"
+        return response
+    except Exception as exc:
+        app.logger.exception("Falha ao obter o APK AERON")
+        return make_response("Não foi possível obter o APK neste momento. Tenta novamente mais tarde.", 502)
+
+
 @app.route("/desktop/download")
 def aeron_desktop_download():
     # URLs oficiais por defeito; as variáveis de ambiente podem substituí-las
@@ -21225,7 +21306,7 @@ def aeron_desktop_download():
         windows_status = "<p>O instalador Windows ficará disponível quando for publicada uma versão oficial.</p>"
 
     if android_url.startswith(("https://", "http://")):
-        android_action = f'<a class="btn secondary" href="{escape(android_url)}" rel="noopener">↓ Transferir AERON para Android</a>'
+        android_action = '<a class="btn secondary" href="/downloads/aeron.apk">↓ Transferir AERON para Android</a>'
         android_status = "<p>A versão móvel está disponível para transferência.</p>"
     else:
         android_action = '<span class="btn secondary" style="opacity:.65">↓ Android · Download em breve</span>'
@@ -21233,7 +21314,7 @@ def aeron_desktop_download():
 
     action = windows_action + android_action
     status = windows_status + android_status
-    conteudo = f"""<h2>Escolhe a tua versão AERON</h2><p>Transfere a aplicação para o dispositivo que utilizas. A versão Windows é disponibilizada como instalador executável e a versão para smartphone como ficheiro APK para Android.</p>{status}<h2>A experiência AERON no Windows</h2><p>A versão para computador foi pensada para proporcionar acesso confortável à plataforma num ecrã maior, mantendo a identidade visual e as principais áreas da experiência AERON. Também podes experimentar a interface web AERON TKINTER em <a href="/tkinter" style="color:#e7c96d">/tkinter</a>.</p><p>O objetivo é reunir num único ambiente a comunidade, os perfis, as publicações, as conversas e as ferramentas de participação.</p><h2>Antes de instalar</h2><p>Transfere apenas instaladores disponibilizados nesta página. Confirma a origem do ficheiro antes de o executares, evita fontes desconhecidas e mantém o sistema operativo atualizado.</p><h2>Compatibilidade</h2><p>Esta versão destina-se a computadores com Windows. A compatibilidade pode variar consoante a versão do sistema operativo e os componentes instalados.</p><h2>Atualizações</h2><p>Serão disponibilizadas novas versões sempre que existam melhorias, correções ou funcionalidades relevantes. Recomenda-se utilizar a versão mais recente publicada.</p><h2>Projeto académico</h2><p>AERON é um projeto desenvolvido por Rúben Cordeiro no âmbito da Prova de Aptidão Profissional, com foco na experiência digital, comunidade e cultura automóvel.</p><div class="actions">{action}</div>"""
+    conteudo = f"""<h2>Escolhe a tua versão AERON</h2><p>Transfere a aplicação para o dispositivo que utilizas. A versão Windows é disponibilizada como instalador executável e a versão Android como ficheiro APK.</p>{status}<h2>A experiência AERON no Windows</h2><p>A versão para computador foi pensada para proporcionar acesso confortável à plataforma num ecrã maior, mantendo a identidade visual e as principais áreas da experiência AERON. Também podes experimentar a interface web AERON TKINTER em <a href="/tkinter" style="color:#e7c96d">/tkinter</a>.</p><p>O objetivo é reunir num único ambiente a comunidade, os perfis, as publicações, as conversas e as ferramentas de participação.</p><h2>Antes de instalar</h2><p>Transfere apenas instaladores disponibilizados nesta página. Confirma a origem do ficheiro antes de o executares, evita fontes desconhecidas e mantém o sistema operativo atualizado.</p><h2>Compatibilidade</h2><p>Esta versão destina-se a computadores com Windows. A compatibilidade pode variar consoante a versão do sistema operativo e os componentes instalados.</p><h2>Atualizações</h2><p>Serão disponibilizadas novas versões sempre que existam melhorias, correções ou funcionalidades relevantes. Recomenda-se utilizar a versão mais recente publicada.</p><h2>Projeto académico</h2><p>AERON é um projeto desenvolvido por Rúben Cordeiro no âmbito da Prova de Aptidão Profissional, com foco na experiência digital, comunidade e cultura automóvel.</p><div class="actions">{action}</div>"""
     return aeron_info_page("Download AERON", "Aplicações oficiais para Windows e smartphones Android.", conteudo, "/desktop/download")
 
 
