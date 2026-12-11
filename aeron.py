@@ -6997,35 +6997,37 @@ def _aeron_account_restriction(user):
         metadata = _aeron_restriction_metadata(user, "ban")
         return {"status": "banida", "message": "Conta banida permanentemente.", "reason": reason or metadata.get("reason"), **metadata}
 
-    now = datetime.utcnow()
-    for field, label in (
-        ("suspenso_ate", "Conta suspensa"),
-        ("bloqueado_ate", "Conta suspensa"),
-        ("ia_suspenso_ate", "Conta suspensa pela moderação AERON"),
-    ):
-        until = getattr(user, field, None)
-        if until:
-            if getattr(until, "tzinfo", None) is not None:
-                until = until.replace(tzinfo=None)
-            remaining = (until - now).total_seconds()
-            if remaining > 0:
-                metadata = _aeron_restriction_metadata(user, "suspension")
-                return {
-                    "status": "suspensa", "message": label,
-                    "remaining": max(1, int(remaining)), "until": until,
-                    "reason": metadata.get("reason") or getattr(user, "ia_ban_reason", None),
-                    **metadata,
-                }
-            setattr(user, field, None)
-            if field == "bloqueado_ate":
-                user.bloqueado = False
-            # A libertação só é registada depois de todas as datas terem expirado.
-            if not (getattr(user, "suspenso_ate", None) or getattr(user, "bloqueado_ate", None) or getattr(user, "ia_suspenso_ate", None)):
-                _aeron_release_restriction(user)
-                user.bloqueado = False
-            db.session.commit()
+    # Administradores não podem ficar suspensos; os banimentos continuam a ser verificados acima.
+    if not _aeron_is_admin(user):
+        now = datetime.utcnow()
+        for field, label in (
+            ("suspenso_ate", "Conta suspensa"),
+            ("bloqueado_ate", "Conta suspensa"),
+            ("ia_suspenso_ate", "Conta suspensa pela moderação AERON"),
+        ):
+            until = getattr(user, field, None)
+            if until:
+                if getattr(until, "tzinfo", None) is not None:
+                    until = until.replace(tzinfo=None)
+                remaining = (until - now).total_seconds()
+                if remaining > 0:
+                    metadata = _aeron_restriction_metadata(user, "suspension")
+                    return {
+                        "status": "suspensa", "message": label,
+                        "remaining": max(1, int(remaining)), "until": until,
+                        "reason": metadata.get("reason") or getattr(user, "ia_ban_reason", None),
+                        **metadata,
+                    }
+                setattr(user, field, None)
+                if field == "bloqueado_ate":
+                    user.bloqueado = False
+                # A libertação só é registada depois de todas as datas terem expirado.
+                if not (getattr(user, "suspenso_ate", None) or getattr(user, "bloqueado_ate", None) or getattr(user, "ia_suspenso_ate", None)):
+                    _aeron_release_restriction(user)
+                    user.bloqueado = False
+                db.session.commit()
 
-    if getattr(user, "bloqueado", False):
+    if not _aeron_is_admin(user) and getattr(user, "bloqueado", False):
         metadata = _aeron_restriction_metadata(user, "suspension")
         return {"status": "suspensa", "message": "Conta suspensa pela administração.", "remaining": 0, **metadata}
     return None
@@ -7362,6 +7364,9 @@ def admin_block_user(user_identifier):
     if not user:
         return jsonify(error="Conta não encontrada. Confirma o ID público ou utiliza @username."), 404
 
+    if _aeron_is_admin(user):
+        return jsonify(error="As contas de administrador não podem ser suspensas."), 403
+
     user.bloqueado = True
     user.bloqueado_ate = (
         datetime.utcnow() + timedelta(days=dias)
@@ -7436,6 +7441,9 @@ def suspend_ia(user_identifier):
 
     if not user:
         return jsonify(error="Conta não encontrada. Confirma o ID público ou utiliza @username."), 404
+
+    if _aeron_is_admin(user):
+        return jsonify(error="As contas de administrador não podem ser suspensas."), 403
 
     # 🔥 CONVERSOR DO TEU COMBOBOX
     def converter_tempo(txt):
@@ -21205,7 +21213,6 @@ def aeron_mobile_home():
                         <label class="image-label" for="post-videos">🎬 Adicionar vídeos</label>
                         <input id="post-videos" type="file" accept="video/mp4,video/webm,video/quicktime" multiple hidden>
                         <button type="button" class="image-label" id="post-record-video" onclick="iniciarGravacaoVideoPost()">🔴 Gravar vídeo</button>
-                        <button type="button" class="image-label" id="post-switch-camera" onclick="alternarCameraVideoPost()" disabled>🔄 Virar câmara</button>
                         <button type="button" class="image-label" id="post-pause-video" onclick="pausarRetomarGravacaoVideoPost()" disabled>⏸ Pausar</button>
                         <button type="button" class="image-label" id="post-stop-video" onclick="pararGravacaoVideoPost()" disabled>⏹ Parar gravação</button>
                         <button type="button" class="image-label" id="post-delete-video" onclick="apagarGravacaoVideoPost()" disabled>🗑 Apagar vídeo</button>
@@ -22774,7 +22781,6 @@ def aeron_mobile_home():
             let postVideoChunks = [];
             let postRecordedVideo = null;
             let postVideoPreviewUrl = null;
-            let postVideoFacingMode = "user";
             let postVideoIsPaused = false;
             let postVideoIsRecording = false;
             let formatacaoPost = [];
@@ -22785,7 +22791,6 @@ def aeron_mobile_home():
                 const gravar = document.getElementById("post-record-video");
                 const parar = document.getElementById("post-stop-video");
                 const pausar = document.getElementById("post-pause-video");
-                const virar = document.getElementById("post-switch-camera");
                 const apagar = document.getElementById("post-delete-video");
                 if (gravar) gravar.disabled = ativo;
                 if (parar) parar.disabled = !ativo;
@@ -22793,7 +22798,6 @@ def aeron_mobile_home():
                     pausar.disabled = !ativo;
                     pausar.textContent = postVideoIsPaused ? "▶ Retomar" : "⏸ Pausar";
                 }
-                if (virar) virar.disabled = !ativo;
                 if (apagar) apagar.disabled = ativo || !postRecordedVideo;
             }
 
@@ -22805,8 +22809,7 @@ def aeron_mobile_home():
                     return;
                 }
                 try {
-                    postVideoFacingMode = "user";
-                    postVideoStream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:postVideoFacingMode}}, audio:true});
+                    postVideoStream = await navigator.mediaDevices.getUserMedia({video:true, audio:true});
                     postVideoChunks = [];
                     postVideoIsPaused = false;
                     preview.pause();
@@ -22847,7 +22850,7 @@ def aeron_mobile_home():
                     postVideoRecorder.start(1000);
                     postVideoIsRecording = true;
                     atualizarBotoesGravacaoVideoPost();
-                    if (status) status.textContent = "A gravar. A imagem da câmara aparece aqui em direto; podes pausar, retomar ou virar a câmara.";
+                    if (status) status.textContent = "A gravar. A imagem da câmara aparece aqui em direto; podes pausar ou retomar.";
                 } catch (error) {
                     postVideoStream?.getTracks().forEach(track => track.stop());
                     postVideoStream = null;
@@ -22856,24 +22859,6 @@ def aeron_mobile_home():
                     postVideoIsRecording = false;
                     atualizarBotoesGravacaoVideoPost();
                     if (status) status.textContent = "Não foi possível aceder à câmara/microfone. Verifica as permissões do navegador.";
-                }
-            }
-
-            async function alternarCameraVideoPost() {
-                const status = document.getElementById("post-video-record-status");
-                if (!postVideoStream || !postVideoRecorder || postVideoRecorder.state === "inactive") return;
-                const track = postVideoStream.getVideoTracks()[0];
-                if (!track || typeof track.applyConstraints !== "function") {
-                    if (status) status.textContent = "Este dispositivo não permite alternar a câmara durante a gravação.";
-                    return;
-                }
-                const proximoModo = postVideoFacingMode === "user" ? "environment" : "user";
-                try {
-                    await track.applyConstraints({facingMode:{ideal:proximoModo}});
-                    postVideoFacingMode = proximoModo;
-                    if (status) status.textContent = proximoModo === "environment" ? "Câmara traseira selecionada." : "Câmara frontal selecionada.";
-                } catch (error) {
-                    if (status) status.textContent = "Não foi possível mudar de câmara neste dispositivo durante a gravação. Podes continuar a gravar ou parar e iniciar novamente.";
                 }
             }
 
