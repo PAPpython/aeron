@@ -3126,7 +3126,7 @@ def aeron_sobre_mim():
 <section class="content"><h3>A MINHA FORMAÇÃO</h3><h2>Gestor de Equipamentos Informáticos</h2><p>O curso permite-me aprender como funcionam os computadores e outros equipamentos, trabalhar com hardware e software, instalar e configurar sistemas, fazer manutenção e diagnosticar avarias.</p><p>Também desenvolvo conhecimentos de redes, incluindo ligações Ethernet, e competências de resolução de problemas. É uma formação prática que me dá bases para continuar a aprender e criar projetos na área da tecnologia.</p></section>
 <section class="content"><h3>ONDE TUDO COMEÇOU</h3><h2>Uma curiosidade que nasceu cedo</h2><p>Por volta dos meus 6 anos, comecei a descobrir o mundo da informática através de vídeos de pessoas a abrir computadores e a mostrar o que existia dentro deles. Ficava curioso com cada componente e queria perceber como tudo funcionava.</p><p>Mais tarde, comecei também a ver vídeos sobre programação, criação de jogos e desenvolvimento de aplicações através de código. Passei a ter vontade de compreender linguagens como Python, Java e C++, e de descobrir como transformar ideias em projetos que realmente funcionassem.</p></section>
 <section class="content"><h3>O CRESCIMENTO DA PAIXÃO</h3><h2>Aprender, experimentar e construir</h2><p>No 11.º ano, esta curiosidade começou a evoluir ainda mais. Nas aulas de Programação com a professora Sónia Solteiro, comecei a aprofundar conhecimentos e a perceber melhor a lógica por trás do código.</p><p>Com o professor António Lima, tive contacto com áreas como Eletrónica e Automação, que me ajudaram a conhecer melhor a ligação entre hardware, circuitos e sistemas.</p><p>Com o professor Adélio Silva, tive oportunidade de abrir computadores, conhecer melhor os seus componentes e realizar exercícios de configuração de Ethernet e outros temas mais avançados relacionados com equipamentos e redes.</p><p>Estas experiências ajudaram-me a perceber que a informática não é apenas utilizar um computador: é compreender como funciona, resolver problemas, experimentar soluções e criar algo novo.</p></section>
-<section class="content"><h3>UM AGRADECIMENTO ESPECIAL</h3><h2>Obrigado por fazerem parte deste percurso</h2><div class="thanks"><p>Quero agradecer à professora Sónia Solteiro, ao professor António Lima e ao professor Adélio Silva por todo o conhecimento, acompanhamento, paciência e incentivo ao longo destes anos. Cada aula e cada experiência contribuíram para desenvolver a minha curiosidade e a vontade de continuar a aprender.</p><p>Deixo também o meu agradecimento ao antigo diretor, professor Manuel António Sousa Oliveira, ao atual diretor, professor Paulo Manuel Viegas Ferreira, à subdiretora, professora Sandra Inês Brandão dos Santos, e ao adjunto do diretor, professor Armindo Manuel dos Santos Macedo.</p><p>Obrigado à Escola do Cerco e a todo o Agrupamento de Escolas do Cerco do Porto por fazerem parte da minha formação. Agradeço igualmente à minha família, aos meus amigos e a todas as pessoas que me deram ideias, sugestões e apoio para melhorar os meus projetos e continuar a evoluir.</p><p>Levo comigo não só aquilo que aprendi, mas também as pessoas e os momentos que me ajudaram a chegar até aqui. Muito obrigado a todos.</p></div></section>
+<section class="content"><h3>UM AGRADECIMENTO ESPECIAL</h3><h2>Obrigado por fazerem parte deste percurso</h2><div class="thanks"><p>Quero agradecer à professora Sónia Solteiro, ao professor António Lima, ao professor Adélio Silva e ao Professor José por todo o conhecimento, acompanhamento, paciência e incentivo ao longo destes anos. Cada aula e cada experiência contribuíram para desenvolver a minha curiosidade e a vontade de continuar a aprender.</p><p>Deixo também o meu agradecimento ao antigo diretor, professor Manuel António Sousa Oliveira, ao atual diretor, professor Paulo Manuel Viegas Ferreira, à subdiretora, professora Sandra Inês Brandão dos Santos, e ao adjunto do diretor, professor Armindo Manuel dos Santos Macedo.</p><p>Obrigado à Escola do Cerco e a todo o Agrupamento de Escolas do Cerco do Porto por fazerem parte da minha formação. Agradeço igualmente à minha família, aos meus amigos, à minha namorada, pelo carinho, compreensão, apoio e incentivo, e a todas as pessoas que me deram ideias, sugestões e força para melhorar os meus projetos e continuar a evoluir.</p><p>Levo comigo não só aquilo que aprendi, mas também as pessoas e os momentos que me ajudaram a chegar até aqui. Muito obrigado a todos.</p></div></section>
 <footer class="footer"><p><a href="/">Início</a> · <a href="/escola">Escola</a></p><p>Rúben Cordeiro · Gestor de Equipamentos Informáticos</p></footer>
 </body></html>""")
 
@@ -18356,6 +18356,29 @@ def mobile_email_envio(destino, assunto, corpo_html):
     msg.set_content(plain_body, subtype="plain", charset="utf-8")
     msg.add_alternative(html_body, subtype="html", charset="utf-8")
 
+    # QR inline (CID): o Gmail recebe a imagem no próprio MIME e não depende
+    # de carregar uma imagem remota do servidor AERON.
+    if "cid:aeron-recovery-qr" in html_body:
+        try:
+            import qrcode
+            img_tag = re.search(r'<img\b[^>]*src=["\']cid:aeron-recovery-qr["\'][^>]*>', html_body, re.I)
+            target_attr = re.search(r'data-aeron-qr-target=["\']([^"\']+)["\']', img_tag.group(0), re.I) if img_tag else None
+            if not target_attr:
+                raise ValueError("Destino do QR Code não encontrado no email.")
+            target_url = _html_unescape(target_attr.group(1))
+            qr_image = qrcode.make(target_url)
+            qr_buffer = io.BytesIO()
+            qr_image.save(qr_buffer, format="PNG")
+            html_part = msg.get_payload()[-1]
+            html_part.add_related(
+                qr_buffer.getvalue(), maintype="image", subtype="png",
+                cid="<aeron-recovery-qr>", disposition="inline",
+                filename="aeron-recovery-qr.png"
+            )
+        except Exception as exc:
+            app.logger.exception("Não foi possível incorporar o QR Code no email.")
+            raise RuntimeError("Não foi possível preparar o QR Code de recuperação para o email.") from exc
+
     # SMTP policy serializa corretamente os cabeçalhos MIME e o boundary.
     mime_bytes = msg.as_bytes(policy=SMTP)
     if b"Content-Type: multipart/alternative" not in mime_bytes:
@@ -33442,8 +33465,8 @@ def aeron_recover_password_v5():
     if request.method == "POST":
         action = str(request.form.get("action") or "start")
         if action == "options":
-            email = str(request.form.get("email") or "").strip().lower()
-            user = _aeron_recovery_find_user(email)
+            username = str(request.form.get("username") or "").strip()
+            user = User.query.filter(func.lower(User.username) == username.lower(), User.apagado.is_(False)).first()
             if not user:
                 error = "Não foi possível identificar métodos de recuperação para os dados fornecidos. Se precisares, envia um ticket de suporte."
             else:
@@ -33461,7 +33484,7 @@ def aeron_recover_password_v5():
                     return _aeron_recovery_page("Não foi possível recuperar a conta", content)
                 option_html = "".join(f'<option value="{m}">{_esc(label)}</option>' for m, label in methods)
                 limitation = '<p class="small">Esta conta não tem email de recuperação confirmado nem perguntas de recuperação configuradas. Se não tens acesso ao email principal, não será possível confirmar automaticamente a titularidade. Contacta o suporte.</p>' if len(methods) == 1 and methods[0][0] == "primary" else ''
-                content = f'<p class="muted">Encontrámos os seguintes métodos disponíveis para esta conta. Escolhe um para continuar.</p>{limitation}<form method="post"><input type="hidden" name="action" value="start"><input type="hidden" name="email" value="{_esc(email)}"><label>Método de recuperação</label><select name="method">{option_html}</select><button class="yellow" type="submit">Continuar recuperação</button></form><a class="btn secondary" href="/recover-password">Tentar com outro email</a>'
+                content = f'<p class="muted">Encontrámos os seguintes métodos disponíveis para esta conta. Escolhe um para continuar.</p>{limitation}<form method="post"><input type="hidden" name="action" value="start"><input type="hidden" name="username" value="{_esc(username)}"><label>Método de recuperação</label><select name="method">{option_html}</select><button class="yellow" type="submit">Continuar recuperação</button></form><a class="btn secondary" href="/recover-password">Tentar com outro nome de utilizador</a>'
                 return _aeron_recovery_page("Métodos de recuperação", content)
         elif action == "start":
             try:
@@ -33471,9 +33494,9 @@ def aeron_recover_password_v5():
             if time.time() - last < 30:
                 error = "Aguarda alguns segundos antes de tentares novamente."
             else:
-                email = str(request.form.get("email") or "").strip().lower()
+                username = str(request.form.get("username") or "").strip()
                 method = str(request.form.get("method") or "primary")
-                user = _aeron_recovery_find_user(email)
+                user = User.query.filter(func.lower(User.username) == username.lower(), User.apagado.is_(False)).first()
                 if not user:
                     error = "Não foi possível iniciar a recuperação com os dados fornecidos. Se não conseguires prosseguir, envia um ticket de suporte."
                 elif AeronAccountRecoveryChallenge.query.filter(AeronAccountRecoveryChallenge.user_id == user.id, AeronAccountRecoveryChallenge.created_at >= datetime.utcnow() - timedelta(hours=1)).count() >= 3:
@@ -33574,7 +33597,7 @@ def aeron_recover_password_v5():
     if challenge:
         content = f'<p class="muted">Enviámos um código de 6 dígitos para o endereço escolhido. O código expira em 10 minutos.</p><form method="post"><input type="hidden" name="action" value="verify_code"><input type="hidden" name="challenge_id" value="{challenge.id}"><label>Código recebido</label><input name="code" inputmode="numeric" pattern="[0-9]{{6}}" minlength="6" maxlength="6" required autocomplete="one-time-code"><button class="yellow" type="submit">Confirmar código</button></form><a class="btn secondary" href="/recover-password">Tentar de outra forma</a>'
         return _aeron_recovery_page("Confirmar código", content, error)
-    content = '''<p class="muted">Introduz o email principal associado à tua conta para verificarmos quais os métodos de recuperação disponíveis.</p><form method="post"><input type="hidden" name="action" value="options"><label>Email principal da conta</label><input type="email" name="email" maxlength="120" autocomplete="email" required><button class="yellow" type="submit">Verificar opções de recuperação</button></form><p class="small">Se não conseguires utilizar nenhum método, contacta o suporte AERON.</p><a class="btn secondary" href="/support/guest?type=account-recovery">Enviar ticket de suporte</a>'''
+    content = '''<p class="muted">Introduz o teu nome de utilizador AERON para identificarmos a conta e mostrar os métodos de recuperação disponíveis.</p><form method="post"><input type="hidden" name="action" value="options"><label>Nome de utilizador</label><input type="text" name="username" maxlength="80" autocomplete="username" required placeholder="O teu nome de utilizador AERON"><button class="yellow" type="submit">Verificar opções de recuperação</button></form><p class="small">Se não conseguires utilizar nenhum método, contacta o suporte AERON.</p><a class="btn secondary" href="/support/guest?type=account-recovery">Enviar ticket de suporte</a>'''
     return _aeron_recovery_page("Recuperar palavra-passe", content, error)
 
 
@@ -33811,11 +33834,11 @@ def _aeron_recovery_qr_url(reset_url):
 
 def _aeron_add_recovery_qr_to_email(html, reset_url):
     from html import escape as _html_escape
-    qr_url = _html_escape(_aeron_recovery_qr_url(reset_url), quote=True)
+    safe_target = _html_escape(str(reset_url), quote=True)
     block = f"""<div style="margin:24px auto 8px;padding:18px;max-width:330px;text-align:center;background:#0b1728;border:1px solid #30445f;border-radius:14px">
       <div style="font-size:13px;font-weight:800;color:#f4d982;margin-bottom:8px">PREFERES CONTINUAR NO TELEMÓVEL?</div>
       <p style="font-size:12px;line-height:1.6;color:#c3d0e0;margin:0 0 12px">Abre a câmara do telemóvel e aponta para este código QR para abrir a página segura de alteração da palavra-passe.</p>
-      <img src="{qr_url}" alt="Código QR seguro para alterar a palavra-passe" width="190" height="190" style="display:block;width:190px;height:190px;max-width:100%;margin:0 auto;background:#fff;border:8px solid #fff;border-radius:8px">
+      <img src="cid:aeron-recovery-qr" data-aeron-qr-target="{safe_target}" alt="Código QR seguro para alterar a palavra-passe" width="190" height="190" style="display:block;width:190px;height:190px;max-width:100%;margin:0 auto;background:#fff;border:8px solid #fff;border-radius:8px">
       <p style="font-size:11px;line-height:1.5;color:#9eafc5;margin:12px 0 0">O código QR contém o mesmo link pessoal, de utilização única e com validade limitada. Não o partilhes.</p>
     </div>"""
     if "</section>" in html:
@@ -33938,3 +33961,16 @@ app.view_functions["aeron_admin_guest_ticket"] = aeron_admin_guest_ticket_v5
 
 
 # AERON v7: QR codes first-party para recuperação de palavra-passe (email de ticket + páginas de redefinição).
+
+
+# Favicon explícito: evita o 404 pedido automaticamente pelos navegadores.
+@app.route("/favicon.ico")
+def aeron_favicon_v9():
+    from flask import send_from_directory, Response
+    logo_dir = os.path.join(app.static_folder or "static", "LOGO")
+    logo_path = os.path.join(logo_dir, "AERON.png")
+    if os.path.isfile(logo_path):
+        return send_from_directory(logo_dir, "AERON.png", mimetype="image/png", max_age=86400)
+    # Favicon SVG simples como fallback se o logótipo não existir no deploy.
+    svg = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#101d30"/><path d="M32 9 55 53H9Z" fill="none" stroke="#d7b85f" stroke-width="5"/><path d="M22 39h20" stroke="#d7b85f" stroke-width="5"/></svg>'
+    return Response(svg, mimetype="image/svg+xml")
