@@ -28444,15 +28444,21 @@ def _aeron_auto_seed_clubs():
     defaults = [
         ("bmw", "Clube BMW", "Comunidade dedicada à BMW, aos seus modelos, motores e projetos.", "https://cdn.simpleicons.org/bmw"),
         ("honda", "Clube Honda", "Partilha de projetos, manutenção e cultura Honda.", "https://cdn.simpleicons.org/honda"),
-        ("jdm", "Clube JDM", "Cultura japonesa, tuning responsável e automóveis JDM.", "https://cdn.simpleicons.org/japan"),
-        ("muscle-cars", "Muscle Cars", "Clássicos e modernos muscle cars americanos.", "https://cdn.simpleicons.org/ford"),
-        ("off-road", "Off-road", "Todo-o-terreno, aventura, preparação e segurança.", "https://cdn.simpleicons.org/jeep"),
+        ("jdm", "Clube JDM", "Cultura japonesa, tuning responsável e automóveis JDM.", "https://www.shutterstock.com/image-vector/jdm-icon-car-vector-sport-600w-2322501841.jpg"),
+        ("muscle-cars", "Muscle Cars", "Clássicos e modernos muscle cars americanos.", "https://img.magnific.com/premium-vector/american-muscle-car-illustration-logo-vector_498574-1265.jpg"),
+        ("off-road", "Off-road", "Todo-o-terreno, aventura, preparação e segurança.", "https://t4.ftcdn.net/jpg/06/00/44/47/360_F_600444764_I2RoQZldYEuxAIbqJjkCZ2GwITx50b72.jpg"),
     ]
     for slug, name, description, logo_url in defaults:
         existing = AutoClub.query.filter_by(slug=slug).first()
         if not existing:
             db.session.add(AutoClub(slug=slug, name=name, description=description, category="Automóvel", image_url=logo_url, visibility="public"))
-        elif not existing.image_url:
+        elif not existing.image_url or existing.image_url in (
+            "https://cdn.simpleicons.org/japan",
+            "https://cdn.simpleicons.org/ford",
+            "https://cdn.simpleicons.org/jeep",
+        ):
+            # Atualiza as imagens predefinidas antigas, mas preserva uma imagem
+            # personalizada que o proprietário do clube tenha carregado.
             existing.image_url = logo_url
     try:
         db.session.commit()
