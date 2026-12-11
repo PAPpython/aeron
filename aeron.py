@@ -68,7 +68,7 @@ os.makedirs(os.path.join(UPLOAD_FOLDER, "fotos"), exist_ok=True)
 os.makedirs(os.path.join(UPLOAD_FOLDER, "aeron_auto"), exist_ok=True)
 os.makedirs(os.path.join(UPLOAD_FOLDER, "messages"), exist_ok=True)
 os.makedirs(os.path.join(UPLOAD_FOLDER, "posts"), exist_ok=True)
-app.config["MAX_CONTENT_LENGTH"] = int(os.environ.get("AERON_MAX_UPLOAD_BYTES", 20 * 1024 * 1024))
+app.config["MAX_CONTENT_LENGTH"] = int(os.environ.get("AERON_MAX_UPLOAD_BYTES", 120 * 1024 * 1024))
 
 
 def _aeron_cloudinary_upload(file_storage, folder="aeron"):
@@ -2786,7 +2786,7 @@ footer{padding:45px 25px;text-align:center;color:#9aa9bd;line-height:1.9}footer 
 @media(max-width:1050px){aside{position:relative;align-items:center;flex-wrap:wrap;gap:10px;padding:12px 16px}.brand img{width:38px;height:38px}.site-nav{order:3;flex:1 1 100%;overflow-x:auto;flex-wrap:nowrap;padding-bottom:3px}.site-nav a{white-space:nowrap;padding:9px 10px}.top-actions{margin-left:auto}.hero{min-height:560px;padding:55px 25px}.split{grid-template-columns:1fr}.content{padding:55px 24px}}@media(max-width:520px){aside{align-items:flex-start}.top-actions{gap:6px}.login,.register-top{font-size:11px;padding:9px 10px}.site-nav{gap:2px}.site-nav a{font-size:11px}}
 </style></head><body><div class="shell">
 <aside><a class="brand" href="/"><img src="/static/LOGO/AERON.png" alt="AERON">AERON</a>
-<nav class="site-nav"><a href="#inicio">Início</a><a href="#historia">História</a><a href="#aeron-one">AERON One</a><a href="#motor">Motor W16</a><a href="#galeria">Galeria</a><a href="#logotipo">Logótipo</a><a href="#informacao">Informação</a><a href="#feedback">Feedback</a></nav>
+<nav class="site-nav"><a href="#inicio">Início</a><a href="#historia">História</a><a href="#aeron-one">AERON One</a><a href="#motor">Motor W16</a><a href="#galeria">Galeria</a><a href="#logotipo">Logótipo</a><a href="#informacao">Informação</a><a href="#escola">Escola</a><a href="#sobre-mim">Sobre Mim</a><a href="#feedback">Feedback</a></nav>
 <div class="top-actions">
 {% if current_user %}
 <a class="account-chip" href="{{ account_profile_url }}" style="display:flex;align-items:center;gap:9px;padding:7px 10px;border:1px solid #435b7b;border-radius:12px;text-decoration:none;color:#f1d77e;font-weight:800;font-size:12px"><img src="{{ account_avatar }}" alt="Avatar" style="width:34px;height:34px;border-radius:50%;object-fit:cover">{{ current_user.username }}</a>
@@ -2817,6 +2817,8 @@ footer{padding:45px 25px;text-align:center;color:#9aa9bd;line-height:1.9}footer 
 <p>A AERON pretende unir a paixão pelo automóvel, a criatividade e a inovação. O projeto é uma visão em desenvolvimento, criada para explorar ideias de design, desempenho e identidade. Cada desenho e cada evolução fazem parte de um percurso que ainda está a ser construído.</p>
 <p>Enquanto outras marcas competem por atenção, a AERON procura afirmar-se através de uma identidade própria. Não segue tendências: procura antecipar o futuro que imagina.</p>
 <p><strong>Onde a estrada encontra o céu, e a velocidade ganha alma.</strong></p></section>
+<section class="content" id="escola"><h3>FORMAÇÃO E DESENVOLVIMENTO</h3><h2>Escola</h2><p>A AERON integra um percurso de aprendizagem, investigação e desenvolvimento tecnológico. O projeto permite aplicar conhecimentos de informática, programação, bases de dados, interfaces e segurança no desenvolvimento de uma plataforma digital.</p><p>Esta secção apresenta o enquadramento escolar e formativo do projeto, incluindo a sua evolução no âmbito da Prova de Aptidão Profissional.</p></section>
+<section class="content split" id="sobre-mim"><div><h3>O CRIADOR DO PROJETO</h3><h2>Sobre Mim</h2><p>O meu nome é Rúben Cordeiro e sou o criador do projeto AERON. Desenvolvi esta iniciativa a partir da paixão pela tecnologia, pelo design automóvel e pela criação de soluções digitais.</p><p>A AERON reúne duas vertentes: uma visão automóvel conceptual e uma plataforma social construída para aproximar pessoas com interesses em comum. O projeto continua em evolução, com foco na aprendizagem, na criatividade e na melhoria contínua.</p></div><img src="/static/LOGO/AERON.png" alt="Identidade AERON" style="max-width:320px;justify-self:center"></section>
 <section class="content" id="feedback"><h3>A TUA OPINIÃO CONTA</h3><h2>O que achas do nosso projeto?</h2><p>O teu feedback ajuda a melhorar os próximos desenvolvimentos da marca.</p>
 <form class="feedback" id="aeron-feedback-form"><label for="feedback-name">Nome</label><input id="feedback-name" name="name" maxlength="80" required placeholder="O teu nome"><label for="feedback-choice">A tua opinião</label><select id="feedback-choice" name="choice" required><option value="">Seleciona uma opção</option><option>Amei a marca</option><option>Gostei dos carros</option><option>Mudava algumas coisas</option><option>Tenho outra sugestão</option></select><label for="feedback-message">Mensagem</label><textarea id="feedback-message" name="message" rows="5" maxlength="1500" required placeholder="Partilha a tua opinião sobre a AERON..."></textarea><button class="btn" type="submit">Enviar feedback</button><a class="btn alt" href="https://api.whatsapp.com/send/?phone=351930653530&text&type=phone_number&app_absent=0" target="_blank" rel="noopener">Contactar pelo WhatsApp</a><p id="feedback-status" class="muted" aria-live="polite">Ao enviar, será aberta uma conversa WhatsApp com a tua mensagem pronta a enviar.</p></form></section>
 <footer><img src="/static/LOGO/AERON.png" alt="AERON"><p><strong>AERON — MASTERING PERFORMANCE</strong><br>Projeto conceptual criado por Rúben Cordeiro · 01/07/2024</p>
@@ -4095,7 +4097,13 @@ def criar_post():
         f for f in request.files.getlist("ficheiros")
         if f and f.filename
     ]
+    videos = [
+        f for f in request.files.getlist("videos")
+        if f and f.filename
+    ]
 
+    if len(videos) > 3:
+        return jsonify(error="Máximo de 3 vídeos por publicação."), 400
     if len(imagens) > 10:
         return jsonify(
             error="Máximo de 10 imagens"
@@ -4105,6 +4113,14 @@ def criar_post():
         return jsonify(
             error="Máximo de 10 ficheiros"
         ), 400
+    extensoes_video = {".mp4", ".webm", ".mov"}
+    for video_upload in videos:
+        nome_video = os.path.basename(video_upload.filename or "")
+        extensao_video = os.path.splitext(nome_video)[1].lower()
+        if extensao_video not in extensoes_video:
+            return jsonify(error="Formato de vídeo não permitido. Usa MP4, WebM ou MOV."), 400
+        if getattr(video_upload, "content_length", None) and video_upload.content_length > 100 * 1024 * 1024:
+            return jsonify(error="Cada vídeo pode ter no máximo 100 MB."), 413
 
     extensoes_imagem = {
         ".png",
@@ -4290,6 +4306,29 @@ def criar_post():
                     caminho="/static/files/" + novo_nome
                 )
             )
+
+        # --------------------------------------
+        # GUARDAR VÍDEOS (compatível com o modelo de anexos existente)
+        # --------------------------------------
+        pasta_videos = os.path.join(app.config.get("UPLOAD_FOLDER", UPLOAD_FOLDER), "posts")
+        os.makedirs(pasta_videos, exist_ok=True)
+        for video_upload in videos:
+            nome_original = os.path.basename(video_upload.filename or "video.mp4")
+            extensao = os.path.splitext(nome_original)[1].lower()
+            novo_nome = str(uuid.uuid4()) + extensao
+            try:
+                cloud_url = _aeron_cloudinary_upload(video_upload, folder="aeron/posts/videos")
+            except Exception as upload_error:
+                db.session.rollback()
+                return jsonify(status="error", error=str(upload_error)), 503
+            if cloud_url:
+                caminho_video = cloud_url
+            else:
+                caminho_video_local = os.path.join(pasta_videos, novo_nome)
+                video_upload.save(caminho_video_local)
+                ficheiros_criados.append(caminho_video_local)
+                caminho_video = "/uploads/posts/" + novo_nome
+            db.session.add(PostFile(post_id=post.id, nome=nome_original, caminho=caminho_video))
 
         
         # --------------------------------------
@@ -18958,7 +18997,7 @@ def aeron_liked_posts_page():
     return render_template_string(r"""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Publicações curtidas</title><style>
     *{box-sizing:border-box}body{margin:0;background:#080d18;color:#edf4ff;font:15px Arial;padding:22px}.wrap{max-width:900px;margin:auto}.post{display:flex;gap:14px;align-items:flex-start;background:#101d30;border:1px solid #2b405e;border-radius:15px;padding:16px;margin:14px 0}.avatar{width:48px;height:48px;border-radius:50%;object-fit:cover;border:2px solid #d6b34f;flex:0 0 48px}.main{min-width:0;flex:1}.author{color:#e7c96d;text-decoration:none;font-weight:800}.muted{color:#9eafc7;font-size:12px}.text{white-space:pre-wrap;overflow-wrap:anywhere}.unlike{border:0;border-radius:10px;padding:9px 12px;background:#263d5b;color:white;cursor:pointer;white-space:nowrap}.unlike:hover{background:#b33b58}a{color:#e7c96d}img.post-image{max-width:100%;max-height:420px;object-fit:contain;border-radius:12px;margin:8px 5px 0 0}@media(max-width:560px){body{padding:12px}.post{gap:9px;padding:12px}.avatar{width:40px;height:40px;flex-basis:40px}.unlike{padding:8px;font-size:12px}}
     </style><main class="wrap"><a href="/desktop/home">← Voltar à AERON</a><h1>❤️ Publicações curtidas</h1><div id="posts" class="muted">A carregar...</div></main><script>
-    async function load(){const box=document.getElementById('posts');try{const r=await fetch('/api/aeron/liked-posts',{credentials:'same-origin'});const d=await r.json();if(!r.ok)throw new Error(d.error||'Erro ao carregar');box.innerHTML='';(d.posts||[]).forEach(p=>{const el=document.createElement('article');el.className='post';const avatar=document.createElement('img');avatar.className='avatar';avatar.src=p.autor.avatar||'/static/avatars/default.png';avatar.alt='Avatar';el.appendChild(avatar);const main=document.createElement('div');main.className='main';const a=document.createElement('a');a.className='author';a.href='/desktop/profile/'+encodeURIComponent(p.autor.public_id||p.autor.id);a.textContent=(p.autor.nome||p.autor.username)+' (@'+p.autor.username+')';main.appendChild(a);const date=document.createElement('div');date.className='muted';date.textContent=p.data||'';main.appendChild(date);const t=document.createElement('p');t.className='text';t.textContent=p.texto||'';main.appendChild(t);(p.imagens||[]).forEach(u=>{const im=document.createElement('img');im.className='post-image';im.src=u;im.alt='Imagem da publicação';main.appendChild(im)});el.appendChild(main);const btn=document.createElement('button');btn.className='unlike';btn.textContent='❤️ Retirar gosto';btn.onclick=async()=>{btn.disabled=true;try{const rr=await fetch('/posts/'+encodeURIComponent(p.id)+'/like',{method:'POST',credentials:'same-origin'});const dd=await rr.json();if(!rr.ok)throw new Error(dd.error||'Não foi possível retirar o gosto.');el.remove();if(!box.querySelector('.post'))box.textContent='Ainda não gostaste de nenhuma publicação.'}catch(e){btn.disabled=false;alert(e.message)}};el.appendChild(btn);box.appendChild(el)});if(!box.children.length)box.textContent='Ainda não gostaste de nenhuma publicação.'}catch(e){box.textContent=e.message}}load();</script></html>""")
+    async function load(){const box=document.getElementById('posts');try{const r=await fetch('/api/aeron/liked-posts',{credentials:'same-origin'});const d=await r.json();if(!r.ok)throw new Error(d.error||'Erro ao carregar');box.innerHTML='';(d.posts||[]).forEach(p=>{const el=document.createElement('article');el.className='post';const avatar=document.createElement('img');avatar.className='avatar';avatar.src=p.autor.avatar||'/static/avatars/default.png';avatar.alt='Avatar';el.appendChild(avatar);const main=document.createElement('div');main.className='main';const a=document.createElement('a');a.className='author';a.href='/desktop/profile/'+encodeURIComponent(p.autor.public_id||p.autor.id);a.textContent=(p.autor.nome||p.autor.username)+' (@'+p.autor.username+')';main.appendChild(a);const date=document.createElement('div');date.className='muted';date.textContent=p.data||'';main.appendChild(date);const t=document.createElement('p');t.className='text';t.textContent=p.texto||'';main.appendChild(t);(p.imagens||[]).forEach(u=>{const im=document.createElement('img');im.className='post-image';im.src=u;im.alt='Imagem da publicação';main.appendChild(im)});(p.ficheiros||[]).forEach(f=>{if(/\.(mp4|webm|mov)(?:$|[?#])/i.test(String(f.url||''))||/\.(mp4|webm|mov)$/i.test(String(f.nome||''))){const v=document.createElement('video');v.src=f.url;v.controls=true;v.playsInline=true;v.style.cssText='display:block;width:100%;max-height:420px;margin-top:10px;border-radius:12px;background:#050914';main.appendChild(v)}});el.appendChild(main);const btn=document.createElement('button');btn.className='unlike';btn.textContent='❤️ Retirar gosto';btn.onclick=async()=>{btn.disabled=true;try{const rr=await fetch('/posts/'+encodeURIComponent(p.id)+'/like',{method:'POST',credentials:'same-origin'});const dd=await rr.json();if(!rr.ok)throw new Error(dd.error||'Não foi possível retirar o gosto.');el.remove();if(!box.querySelector('.post'))box.textContent='Ainda não gostaste de nenhuma publicação.'}catch(e){btn.disabled=false;alert(e.message)}};el.appendChild(btn);box.appendChild(el)});if(!box.children.length)box.textContent='Ainda não gostaste de nenhuma publicação.'}catch(e){box.textContent=e.message}}load();</script></html>""")
 
 @app.route("/mobile/posts/<post_id>/likes", methods=["GET"])
 def mobile_post_likes(post_id):
@@ -21014,7 +21053,7 @@ def aeron_mobile_home():
                 </div>
 
                 <div style="margin:0 0 12px">
-                    <input id="feed-filter" type="search" maxlength="120"
+                    <input id="feed-filter" name="aeron_feed_filter" type="search" maxlength="120" autocomplete="off" autocapitalize="off" spellcheck="false"
                            placeholder="🔎 Filtrar publicações por texto, pessoa ou hashtag..."
                            aria-label="Filtrar publicações"
                            oninput="filtrarPublicacoesFeed(this.value)"
@@ -21078,6 +21117,12 @@ def aeron_mobile_home():
                         <input id="post-image" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
                         <label class="image-label" for="post-files">📎 Anexar ficheiros/documentos</label>
                         <input id="post-files" type="file" accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip,.rar" multiple hidden>
+                        <label class="image-label" for="post-videos">🎬 Adicionar vídeos</label>
+                        <input id="post-videos" type="file" accept="video/mp4,video/webm,video/quicktime" multiple hidden>
+                        <button type="button" class="image-label" id="post-record-video" onclick="iniciarGravacaoVideoPost()">🔴 Gravar vídeo</button>
+                        <button type="button" class="image-label" id="post-stop-video" onclick="pararGravacaoVideoPost()" disabled>⏹ Parar gravação</button>
+                        <video id="post-video-preview" controls playsinline style="display:none;width:100%;max-height:320px;border-radius:12px;margin-top:10px;background:#050914"></video>
+                        <p id="post-video-record-status" style="font-size:12px;color:#9eafc7" aria-live="polite"></p>
                         <button
                             class="publish-button"
                             id="publish-button"
@@ -21537,8 +21582,22 @@ def aeron_mobile_home():
                 <div id="blocked-list"><div class="empty">A carregar utilizadores bloqueados...</div></div>
             </section>
 
-            <section id="privacy-section" class="panel">
-
+            <section id="privacy-section" class="panel" style="position:relative;overflow:hidden;background:radial-gradient(circle at 95% 0%,#263d5b 0,transparent 34%),linear-gradient(145deg,#101d30,#080f1c);border:1px solid #3c5577;border-radius:22px;padding:clamp(16px,3vw,30px);box-shadow:0 18px 55px #0005">
+                <style>
+                #privacy-section .post{background:linear-gradient(145deg,#14243a,#0b1423);border:1px solid #334b6b;border-radius:17px;padding:clamp(14px,2.4vw,22px);box-shadow:0 10px 28px #0003;margin:14px 0}
+                #privacy-section h3{color:#f0d47a;letter-spacing:.4px}
+                #privacy-section hr{border-color:#344b69!important}
+                #privacy-section .publish-button{border-radius:11px;transition:transform .18s,filter .18s}
+                #privacy-section .publish-button:hover{filter:brightness(1.12);transform:translateY(-1px)}
+                #privacy-section .publish-input,#privacy-section input,#privacy-section select{border-radius:10px!important;border:1px solid #405a7d!important;background:#081322!important;color:#edf4ff!important;padding:12px!important}
+                #privacy-section .profile-field-label{color:#b9c9df;font-size:12px;font-weight:800;letter-spacing:.5px;text-transform:uppercase}
+                #privacy-section .detail-value{color:#f1d77e;font-weight:700;padding:8px 0}
+                #privacy-section .privacy-intro{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin:14px 0 20px}
+                #privacy-section .privacy-intro article{padding:14px;border:1px solid #3b5272;border-radius:14px;background:#0b1728}
+                #privacy-section .privacy-intro strong{display:block;color:#f2d77e;margin-bottom:5px}
+                #privacy-section .privacy-intro span{font-size:12px;color:#aebed3;line-height:1.5}
+                </style>
+                <div class="privacy-intro"><article><strong>🛡️ Conta protegida</strong><span>Gere os teus dados e as opções de segurança num único espaço.</span></article><article><strong>🔐 Controlo de acesso</strong><span>Atualiza credenciais, recuperação e privacidade da conta.</span></article><article><strong>🔗 Identidade pública</strong><span>Controla os links e a informação apresentada no teu perfil.</span></article></div>
                 <div class="section-heading">
 
                     <h2 class="section-title">
@@ -21603,7 +21662,7 @@ def aeron_mobile_home():
                     <h3>Conta profissional</h3><p style="color:#94a3b8;font-size:12px">Apresenta a tua atividade, categoria e profissão no perfil. Podes gerir até 3 links externos.</p>
                     <button class="publish-button" type="button" onclick="alternarContaProfissional()">Gerir conta profissional</button>
                     <div id="professional-settings" style="display:none;margin-top:12px"><label>Categoria profissional<select id="professional-category" class="publish-input" style="width:100%"><option value="Criador de conteúdo">Criador de conteúdo</option><option value="Designer">Designer</option><option value="Mecânico">Mecânico</option><option value="Fotógrafo">Fotógrafo</option><option value="Preparador automóvel">Preparador automóvel</option><option value="Outro">Outro</option></select></label><label>Profissão<input id="professional-profession" class="publish-input" maxlength="120" placeholder="Ex.: Designer automóvel"></label><button class="publish-button" onclick="guardarContaProfissional()">Guardar dados profissionais</button></div>
-                    <hr style="border:0;border-top:1px solid #263247;margin:18px 0"><h3>Links do perfil (máximo 3)</h3><div id="profile-links-editor"></div><button class="publish-button" onclick="guardarLinksPerfil()">Guardar links</button>
+                    <hr style="border:0;border-top:1px solid #263247;margin:18px 0"><h3>🔗 Links e redes sociais do perfil (máximo 3)</h3><p style="color:#9eafc7;font-size:12px">Adiciona os teus websites e redes sociais. Os links guardados aparecem no teu perfil com um ícone identificativo.</p><div id="profile-links-editor"></div><button class="publish-button" onclick="guardarLinksPerfil()">Guardar links</button>
                     <hr style="border:0;border-top:1px solid #263247;margin:18px 0"><h3>Contas</h3><p style="color:#94a3b8;font-size:12px">Alterna entre contas voltando a autenticar-te. Se mudares a palavra-passe, terás de iniciar sessão novamente.</p><button class="publish-button" onclick="location.href='/desktop/switch-account'">Trocar de conta</button>
 
                 </div>
@@ -22274,6 +22333,18 @@ def aeron_mobile_home():
                     card.appendChild(imagem);
                 });
 
+                // Vídeos anexados: reproduzir diretamente no cartão da publicação.
+                (Array.isArray(post.ficheiros) ? post.ficheiros : []).forEach(anexo => {
+                    const url = String(anexo.url || "");
+                    const nome = String(anexo.nome || "");
+                    if (!/\\.(mp4|webm|mov)(?:$|[?#])/i.test(url) && !/\\.(mp4|webm|mov)$/i.test(nome)) return;
+                    const video = document.createElement("video");
+                    video.controls = true; video.playsInline = true; video.preload = "metadata";
+                    video.src = url; video.style.cssText = "display:block;width:100%;max-height:460px;margin:12px 0;border-radius:13px;background:#050914";
+                    video.setAttribute("aria-label", "Vídeo da publicação");
+                    card.appendChild(video);
+                });
+
                 // VOTAÇÃO ASSOCIADA À PUBLICAÇÃO
                 if (post.poll && Array.isArray(post.poll.options) && post.poll.options.length >= 2) {
                     const poll = post.poll;
@@ -22609,7 +22680,52 @@ def aeron_mobile_home():
             const postText = document.getElementById("post-text");
             const postImage = document.getElementById("post-image");
             const postFiles = document.getElementById("post-files");
+            const postVideos = document.getElementById("post-videos");
+            let postVideoRecorder = null;
+            let postVideoStream = null;
+            let postVideoChunks = [];
+            let postRecordedVideo = null;
+            let postVideoPreviewUrl = null;
             let formatacaoPost = [];
+
+            async function iniciarGravacaoVideoPost() {
+                const status = document.getElementById("post-video-record-status");
+                if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+                    if (status) status.textContent = "Este navegador não suporta gravação de vídeo. Escolhe um ficheiro de vídeo.";
+                    return;
+                }
+                try {
+                    postVideoStream = await navigator.mediaDevices.getUserMedia({video:{facingMode:"user"}, audio:true});
+                    postVideoChunks = [];
+                    const mime = ["video/webm;codecs=vp9,opus","video/webm;codecs=vp8,opus","video/webm"].find(x => MediaRecorder.isTypeSupported(x)) || "";
+                    postVideoRecorder = new MediaRecorder(postVideoStream, mime ? {mimeType:mime} : undefined);
+                    postVideoRecorder.ondataavailable = event => { if (event.data?.size) postVideoChunks.push(event.data); };
+                    postVideoRecorder.onstop = () => {
+                        const blob = new Blob(postVideoChunks, {type:postVideoRecorder?.mimeType || "video/webm"});
+                        const ext = blob.type.includes("mp4") ? "mp4" : "webm";
+                        postRecordedVideo = new File([blob], "aeron-video-" + Date.now() + "." + ext, {type:blob.type});
+                        const preview = document.getElementById("post-video-preview");
+                        if (postVideoPreviewUrl) URL.revokeObjectURL(postVideoPreviewUrl);
+                        postVideoPreviewUrl = URL.createObjectURL(blob);
+                        preview.src = postVideoPreviewUrl; preview.style.display = "block";
+                        document.getElementById("post-video-record-status").textContent = "Gravação concluída. O vídeo será enviado quando publicares.";
+                        document.getElementById("post-record-video").disabled = false;
+                        document.getElementById("post-stop-video").disabled = true;
+                        postVideoStream?.getTracks().forEach(track => track.stop()); postVideoStream = null;
+                        atualizarListaAnexos();
+                    };
+                    postVideoRecorder.start(1000);
+                    document.getElementById("post-record-video").disabled = true;
+                    document.getElementById("post-stop-video").disabled = false;
+                    if (status) status.textContent = "A gravar vídeo. Seleciona Parar gravação quando terminares.";
+                } catch (error) {
+                    postVideoStream?.getTracks().forEach(track => track.stop()); postVideoStream = null;
+                    if (status) status.textContent = "Não foi possível aceder à câmara/microfone. Verifica as permissões do navegador.";
+                }
+            }
+            function pararGravacaoVideoPost() {
+                if (postVideoRecorder && postVideoRecorder.state !== "inactive") postVideoRecorder.stop();
+            }
 
             function atualizarPrevisualizacaoFormatacao() {
                 const preview = document.getElementById("post-format-preview");
@@ -22744,11 +22860,19 @@ def aeron_mobile_home():
                 if (files.length > 10) { alert("Podes anexar no máximo 10 documentos/ficheiros."); this.value = ""; }
                 atualizarListaAnexos();
             });
+            postVideos.addEventListener("change", function() {
+                const files = Array.from(this.files || []);
+                if (files.length > 3) { alert("Podes anexar no máximo 3 vídeos."); this.value = ""; }
+                for (const file of files) if (file.size > 100 * 1024 * 1024) { alert("Cada vídeo pode ter no máximo 100 MB."); this.value = ""; break; }
+                atualizarListaAnexos();
+            });
 
             function atualizarListaAnexos() {
                 const items = [
                     ...Array.from(postImage.files || []).map(f => "🖼 " + f.name),
-                    ...Array.from(postFiles.files || []).map(f => "📎 " + f.name)
+                    ...Array.from(postFiles.files || []).map(f => "📎 " + f.name),
+                    ...Array.from(postVideos.files || []).map(f => "🎬 " + f.name),
+                    ...(postRecordedVideo ? ["🎥 " + postRecordedVideo.name] : [])
                 ];
                 document.getElementById("post-attachments-list").textContent = items.join(" · ");
             }
@@ -22758,6 +22882,11 @@ def aeron_mobile_home():
 
                 postImage.value = "";
                 if (postFiles) postFiles.value = "";
+                if (postVideos) postVideos.value = "";
+                postRecordedVideo = null;
+                const videoPreview = document.getElementById("post-video-preview");
+                if (videoPreview) { videoPreview.pause(); videoPreview.removeAttribute("src"); videoPreview.load(); videoPreview.style.display = "none"; }
+                if (postVideoPreviewUrl) { URL.revokeObjectURL(postVideoPreviewUrl); postVideoPreviewUrl = null; }
                 document.getElementById("image-preview").style.display = "none";
                 document.getElementById("preview-image").src = "";
                 const anexos = document.getElementById("post-attachments-list");
@@ -22822,6 +22951,8 @@ def aeron_mobile_home():
 
                     Array.from(postImage.files || []).forEach(file => form.append("imagem", file));
                     Array.from(postFiles.files || []).forEach(file => form.append("ficheiros", file));
+                    Array.from(postVideos.files || []).forEach(file => form.append("videos", file));
+                    if (postRecordedVideo) form.append("videos", postRecordedVideo, postRecordedVideo.name);
 
                     const response = await fetch("/posts", {
                         method: "POST",
@@ -24044,12 +24175,23 @@ def aeron_mobile_home():
                     if(p.profession)parts.push("Profissão: "+p.profession);
                     if(p.birthday)parts.push("Aniversário: "+p.birthday.split("-").reverse().join("/"));
                     if(p.interests)parts.push("Interesses: "+p.interests);
-                    if(p.website)parts.push("Website: "+p.website);
                     if(p.activity_status)parts.push(({gaming:"🎮 A jogar",music:"🎵 A ouvir música",coding:"💻 A programar"}[p.activity_status]||p.activity_status));
                     if(p.custom_status)parts.push(p.custom_status);
                     if(p.vacation_until)parts.push("Ausente até "+p.vacation_until.split("-").reverse().join("/"));
                     const box=document.getElementById("profile-about-display");
-                    if(box)box.textContent=parts.length?parts.join(" · "):"Ainda não adicionaste informações sobre ti.";
+                    if(box){
+                        box.replaceChildren();
+                        const addLine=(value)=>{const line=document.createElement("div");line.textContent=value;line.style.margin="4px 0";box.appendChild(line)};
+                        if(p.profession)addLine("💼 Profissão: "+p.profession);
+                        if(p.birthday)addLine("🎂 Aniversário: "+p.birthday.split("-").reverse().join("/"));
+                        if(p.interests)addLine("✨ Interesses: "+p.interests);
+                        const links=[];
+                        if(p.website)links.push({label:"Website",url:p.website});
+                        (Array.isArray(p.external_links)?p.external_links:[]).forEach(x=>{if(x&&x.url)links.push(x)});
+                        links.forEach(x=>{try{const u=new URL(x.url);if(!["http:","https:"].includes(u.protocol))return;const host=u.hostname.toLowerCase();let icon="🌐";if(host.includes("instagram"))icon="📸";else if(host.includes("tiktok"))icon="🎵";else if(host.includes("youtube"))icon="▶️";else if(host.includes("facebook"))icon="📘";else if(host.includes("x.com")||host.includes("twitter"))icon="𝕏";else if(host.includes("discord"))icon="💬";else if(host.includes("github"))icon="💻";const a=document.createElement("a");a.href=u.href;a.target="_blank";a.rel="noopener noreferrer";a.textContent=icon+" "+(x.label||"Website");a.title=u.href;a.style.cssText="display:inline-flex;align-items:center;margin:5px 7px 5px 0;padding:8px 11px;border:1px solid #405776;border-radius:10px;background:#101d30;color:#e7c96d;text-decoration:none;font-weight:700";box.appendChild(a)}catch(_){}});
+                        parts.forEach(addLine);
+                        if(!box.children.length)box.textContent="Ainda não adicionaste informações sobre ti.";
+                    }
                 }catch(e){const box=document.getElementById("profile-about-display");if(box)box.textContent="Não foi possível carregar o Sobre Mim."}
             }
             function editarSobreMim(){const e=document.getElementById("profile-about-editor");if(e)e.style.display="block"}
@@ -24522,7 +24664,7 @@ def aeron_mobile_home():
             async function guardarLinksPerfil(){
                 const labels=[...document.querySelectorAll('.profile-link-label')],urls=[...document.querySelectorAll('.profile-link-url')],links=[];
                 for(let i=0;i<3;i++){const label=labels[i]?.value.trim(),url=urls[i]?.value.trim();if(label&&url)links.push({label,url});else if(label||url){alert('Preenche o nome e o endereço de cada link.');return}}
-                try{const r=await fetch('/api/aeron/profile/extra',{method:'PUT',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({external_links:links})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível guardar.');alert('Links atualizados.');}catch(e){alert(e.message)}
+                try{const r=await fetch('/api/aeron/profile/extra',{method:'PUT',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({external_links:links})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível guardar.');await carregarSobreMim();alert('Links atualizados.');}catch(e){alert(e.message)}
             }
 
             // =============================================
@@ -31163,7 +31305,7 @@ def _aeron_moderar_conteudo(user, texto, origem):
                 temperature=0,
                 max_tokens=180,
                 messages=[
-                    {"role":"system","content":"És o classificador de segurança da rede social AERON. Analisa apenas o texto fornecido. Não confundas conversa educativa, notícia, denúncia ou apoio à vítima com promoção. Bloqueia: ameaças credíveis, assédio direcionado grave/repetido, discurso de ódio dirigido, pornografia/descrições sexuais explícitas, solicitação ou partilha de conteúdo sexual envolvendo menores, phishing e spam comercial repetitivo ou enganador. Para spam ligeiro ou insulto ligeiro isolado usa warning. Responde APENAS JSON: {\"action\":\"allow|warning|block\",\"category\":\"none|spam|harassment|hate|threat|explicit_sexual|sexual_content_minors\",\"severity\":\"low|medium|high|critical\",\"reason\":\"breve motivo em português\"}."},
+                    {"role":"system","content":"És o classificador de segurança da rede social AERON. Analisa apenas o texto fornecido. Não confundas conversa educativa, notícia, denúncia ou apoio à vítima com promoção. Bloqueia: ameaças credíveis, assédio direcionado grave/repetido, discurso de ódio dirigido, pornografia/descrições sexuais explícitas, solicitação ou partilha de conteúdo sexual envolvendo menores, phishing e spam comercial repetitivo ou enganador. Para palavrões isolados sem alvo, ameaça ou assédio usa warning ou allow conforme o contexto; não apliques block por uma palavra isolada. Para spam ligeiro ou insulto ligeiro isolado usa warning. Responde APENAS JSON: {\"action\":\"allow|warning|block\",\"category\":\"none|spam|harassment|hate|threat|explicit_sexual|sexual_content_minors\",\"severity\":\"low|medium|high|critical\",\"reason\":\"breve motivo em português\"}."},
                     {"role":"user","content":texto[:5000]}
                 ]
             )
@@ -31275,6 +31417,19 @@ def _aeron_registar_infracao(user, categoria, severidade, motivo, origem, aplica
     strike = AeronModerationStrike(user_id=user.id, category=categoria, severity=severidade, reason=motivo[:500], source=origem, suspended_until=ate)
     db.session.add(strike)
     db.session.add(AeronUserWarning(user_id=user.id, title="Aviso de moderação AERON", reason=(motivo[:420] + (f" Suspensão temporária: {minutos} minutos." if minutos else " Foi registado um aviso preventivo."))))
+    if ate:
+        # A suspensão fica também no estado central da conta, para bloquear
+        # sessões, publicações e mensagens e apresentar o ecrã de restrição.
+        atual = getattr(user, "suspenso_ate", None)
+        if atual and getattr(atual, "tzinfo", None) is not None:
+            atual = atual.replace(tzinfo=None)
+        if not atual or atual < ate:
+            user.suspenso_ate = ate
+        user.ia_ban_reason = str(motivo or "Infração às regras da comunidade.")[:500]
+        if "_aeron_record_restriction" in globals():
+            _aeron_record_restriction(user, "suspension", applied_by=None,
+                reason=str(motivo or "Infração às regras da comunidade.")[:4000],
+                ends_at=ate, source="ai")
     db.session.commit()
 
 
