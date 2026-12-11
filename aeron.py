@@ -18375,9 +18375,41 @@ def mobile_email_envio(destino, assunto, corpo_html):
                 cid="<aeron-recovery-qr>", disposition="inline",
                 filename="aeron-recovery-qr.png"
             )
+        except ImportError:
+            # A ausência da biblioteca QR não deve impedir o envio do link
+            # seguro de recuperação. Retira apenas o bloco visual do QR e
+            # mantém o botão/link HTML já presente no email.
+            app.logger.warning(
+                "Biblioteca qrcode ausente; email de recuperação será enviado sem QR Code. "
+                "Instala qrcode[pil]>=7.4 no requirements.txt para ativar o QR."
+            )
+            html_body = re.sub(
+                r'<img\b(?=[^>]*src=["\']cid:aeron-recovery-qr["\'])[^>]*>',
+                '<p style="color:#c3d0e0">Para continuares, utiliza o botão de recuperação neste email.</p>',
+                html_body,
+                flags=re.I,
+            )
+            msg = EmailMessage()
+            msg["From"] = f"AERON <{remetente}>"
+            msg["To"] = destino
+            msg["Subject"] = str(assunto or "AERON")
+            msg.set_content(plain_body, subtype="plain", charset="utf-8")
+            msg.add_alternative(html_body, subtype="html", charset="utf-8")
         except Exception as exc:
             app.logger.exception("Não foi possível incorporar o QR Code no email.")
-            raise RuntimeError("Não foi possível preparar o QR Code de recuperação para o email.") from exc
+            # Falhas na imagem também não podem bloquear a recuperação.
+            html_body = re.sub(
+                r'<img\b(?=[^>]*src=["\']cid:aeron-recovery-qr["\'])[^>]*>',
+                '<p style="color:#c3d0e0">Para continuares, utiliza o botão de recuperação neste email.</p>',
+                html_body,
+                flags=re.I,
+            )
+            msg = EmailMessage()
+            msg["From"] = f"AERON <{remetente}>"
+            msg["To"] = destino
+            msg["Subject"] = str(assunto or "AERON")
+            msg.set_content(plain_body, subtype="plain", charset="utf-8")
+            msg.add_alternative(html_body, subtype="html", charset="utf-8")
 
     # SMTP policy serializa corretamente os cabeçalhos MIME e o boundary.
     mime_bytes = msg.as_bytes(policy=SMTP)
@@ -33873,7 +33905,7 @@ def aeron_account_recovery_qr():
         return response
     except ImportError:
         app.logger.exception("A dependência qrcode não está instalada.")
-        return "O gerador de QR não está instalado no servidor.", 503
+        return "O QR Code está temporariamente indisponível. Instala qrcode[pil]>=7.4 no requirements.txt e reinicia a aplicação.", 503
     except Exception:
         app.logger.exception("Não foi possível gerar o QR de recuperação.")
         return "Não foi possível gerar o QR.", 500
