@@ -2786,7 +2786,7 @@ footer{padding:45px 25px;text-align:center;color:#9aa9bd;line-height:1.9}footer 
 @media(max-width:1050px){aside{position:relative;align-items:center;flex-wrap:wrap;gap:10px;padding:12px 16px}.brand img{width:38px;height:38px}.site-nav{order:3;flex:1 1 100%;overflow-x:auto;flex-wrap:nowrap;padding-bottom:3px}.site-nav a{white-space:nowrap;padding:9px 10px}.top-actions{margin-left:auto}.hero{min-height:560px;padding:55px 25px}.split{grid-template-columns:1fr}.content{padding:55px 24px}}@media(max-width:520px){aside{align-items:flex-start}.top-actions{gap:6px}.login,.register-top{font-size:11px;padding:9px 10px}.site-nav{gap:2px}.site-nav a{font-size:11px}}
 </style></head><body><div class="shell">
 <aside><a class="brand" href="/"><img src="/static/LOGO/AERON.png" alt="AERON">AERON</a>
-<nav class="site-nav"><a href="#inicio">Início</a><a href="#historia">História</a><a href="#aeron-one">AERON One</a><a href="#motor">Motor W16</a><a href="#galeria">Galeria</a><a href="#logotipo">Logótipo</a><a href="#informacao">Informação</a><a href="#escola">Escola</a><a href="#sobre-mim">Sobre Mim</a><a href="#feedback">Feedback</a></nav>
+<nav class="site-nav"><a href="#inicio">Início</a><a href="#historia">História</a><a href="#aeron-one">AERON One</a><a href="#motor">Motor W16</a><a href="#galeria">Galeria</a><a href="#logotipo">Logótipo</a><a href="#informacao">Informação</a><a href="/escola">Escola</a><a href="/sobre-mim">Sobre Mim</a><a href="#feedback">Feedback</a></nav>
 <div class="top-actions">
 {% if current_user %}
 <a class="account-chip" href="{{ account_profile_url }}" style="display:flex;align-items:center;gap:9px;padding:7px 10px;border:1px solid #435b7b;border-radius:12px;text-decoration:none;color:#f1d77e;font-weight:800;font-size:12px"><img src="{{ account_avatar }}" alt="Avatar" style="width:34px;height:34px;border-radius:50%;object-fit:cover">{{ current_user.username }}</a>
@@ -2817,8 +2817,6 @@ footer{padding:45px 25px;text-align:center;color:#9aa9bd;line-height:1.9}footer 
 <p>A AERON pretende unir a paixão pelo automóvel, a criatividade e a inovação. O projeto é uma visão em desenvolvimento, criada para explorar ideias de design, desempenho e identidade. Cada desenho e cada evolução fazem parte de um percurso que ainda está a ser construído.</p>
 <p>Enquanto outras marcas competem por atenção, a AERON procura afirmar-se através de uma identidade própria. Não segue tendências: procura antecipar o futuro que imagina.</p>
 <p><strong>Onde a estrada encontra o céu, e a velocidade ganha alma.</strong></p></section>
-<section class="content" id="escola"><h3>FORMAÇÃO E DESENVOLVIMENTO</h3><h2>Escola</h2><p>A AERON integra um percurso de aprendizagem, investigação e desenvolvimento tecnológico. O projeto permite aplicar conhecimentos de informática, programação, bases de dados, interfaces e segurança no desenvolvimento de uma plataforma digital.</p><p>Esta secção apresenta o enquadramento escolar e formativo do projeto, incluindo a sua evolução no âmbito da Prova de Aptidão Profissional.</p></section>
-<section class="content split" id="sobre-mim"><div><h3>O CRIADOR DO PROJETO</h3><h2>Sobre Mim</h2><p>O meu nome é Rúben Cordeiro e sou o criador do projeto AERON. Desenvolvi esta iniciativa a partir da paixão pela tecnologia, pelo design automóvel e pela criação de soluções digitais.</p><p>A AERON reúne duas vertentes: uma visão automóvel conceptual e uma plataforma social construída para aproximar pessoas com interesses em comum. O projeto continua em evolução, com foco na aprendizagem, na criatividade e na melhoria contínua.</p></div><img src="/static/LOGO/AERON.png" alt="Identidade AERON" style="max-width:320px;justify-self:center"></section>
 <section class="content" id="feedback"><h3>A TUA OPINIÃO CONTA</h3><h2>O que achas do nosso projeto?</h2><p>O teu feedback ajuda a melhorar os próximos desenvolvimentos da marca.</p>
 <form class="feedback" id="aeron-feedback-form"><label for="feedback-name">Nome</label><input id="feedback-name" name="name" maxlength="80" required placeholder="O teu nome"><label for="feedback-choice">A tua opinião</label><select id="feedback-choice" name="choice" required><option value="">Seleciona uma opção</option><option>Amei a marca</option><option>Gostei dos carros</option><option>Mudava algumas coisas</option><option>Tenho outra sugestão</option></select><label for="feedback-message">Mensagem</label><textarea id="feedback-message" name="message" rows="5" maxlength="1500" required placeholder="Partilha a tua opinião sobre a AERON..."></textarea><button class="btn" type="submit">Enviar feedback</button><a class="btn alt" href="https://api.whatsapp.com/send/?phone=351930653530&text&type=phone_number&app_absent=0" target="_blank" rel="noopener">Contactar pelo WhatsApp</a><p id="feedback-status" class="muted" aria-live="polite">Ao enviar, será aberta uma conversa WhatsApp com a tua mensagem pronta a enviar.</p></form></section>
 <footer><img src="/static/LOGO/AERON.png" alt="AERON"><p><strong>AERON — MASTERING PERFORMANCE</strong><br>Projeto conceptual criado por Rúben Cordeiro · 01/07/2024</p>
@@ -2830,6 +2828,91 @@ footer{padding:45px 25px;text-align:center;color:#9aa9bd;line-height:1.9}footer 
         current_user=current_user, account_avatar=account_avatar, account_profile_url=account_profile_url,
         account_open_url=account_open_url, account_open_label=account_open_label
     )
+
+# ============================================================================
+# PÁGINAS INDEPENDENTES — ESCOLA E SOBRE MIM
+# Reconstrução editorial baseada no contexto disponível do projeto.
+# O conteúdo autobiográfico original apagado não foi recuperado literalmente.
+# ============================================================================
+
+def _aeron_pagina_institucional(titulo, subtitulo, conteudo, pagina_atual):
+    'Apresenta uma página institucional autónoma com navegação responsiva.'
+    current_user = mobile_user_atual() if "mobile_user_atual" in globals() else None
+    account_open_url = _aeron_home_url() if current_user and "_aeron_home_url" in globals() else "/desktop"
+    account_open_label = {"mobile": "Abrir AERON Mobile", "tkinter": "Abrir AERON Tkinter", "desktop": "Abrir AERON Desktop"}.get(
+        _aeron_current_ui_mode() if "_aeron_current_ui_mode" in globals() else "desktop", "Abrir AERON"
+    )
+    return render_template_string(r'''<!doctype html>
+<html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="{{ titulo }} — AERON, percurso académico e projeto de Rúben Cordeiro.">
+<title>{{ titulo }} · AERON</title>
+<style>
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:#050914;color:#eef3fb;font-family:Arial,Helvetica,sans-serif;line-height:1.75}
+a{color:inherit}.top{position:sticky;top:0;z-index:20;background:#081222f5;border-bottom:1px solid #293b56;backdrop-filter:blur(12px)}
+.nav{max-width:1180px;margin:auto;padding:12px 22px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}.brand{font-weight:900;letter-spacing:4px;color:#e5c76b;text-decoration:none;font-size:19px;margin-right:auto}.links{display:flex;gap:7px;flex-wrap:wrap}.links a,.open{padding:8px 11px;border:1px solid #30445f;border-radius:9px;text-decoration:none;color:#d4deeb;font-size:12px;font-weight:700}.links a.active,.links a:hover,.open{color:#f2d77e;border-color:#a88d49;background:#14243a}
+.hero{padding:70px 24px 55px;background:radial-gradient(ellipse at 80% 10%,#1a3557 0,transparent 45%),linear-gradient(130deg,#081222,#050914)}.wrap{max-width:1050px;margin:auto}.eyebrow{color:#e5c76b;font-size:11px;letter-spacing:3px;font-weight:900;text-transform:uppercase}.hero h1{font-size:clamp(36px,6vw,66px);line-height:1.1;margin:12px 0;color:#f2d77e}.hero p{max-width:780px;color:#c5d0df;font-size:17px}.content{max-width:1050px;margin:auto;padding:36px 24px 75px}.panel{padding:27px;margin:20px 0;background:linear-gradient(145deg,#12243b,#091321);border:1px solid #2e4564;border-radius:18px;box-shadow:0 15px 40px #0003}.panel h2{color:#f2d77e;font-size:25px;margin:0 0 12px}.panel h3{color:#e5c76b;font-size:12px;letter-spacing:2px;text-transform:uppercase}.panel p,.panel li{color:#c7d2e0;line-height:1.9}.panel ul{padding-left:22px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:15px}.tile{padding:18px;border:1px solid #304761;border-radius:13px;background:#0a1728}.tile strong{display:block;color:#f0d47a;margin-bottom:6px}.quote{border-left:3px solid #d7b85f;padding:12px 18px;color:#e8d9a8;background:#0a1728;border-radius:0 12px 12px 0}.actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:24px}.btn{display:inline-block;padding:11px 16px;border-radius:9px;text-decoration:none;background:#d7b85f;color:#101827;font-weight:900;font-size:13px}.btn.alt{background:#172943;color:#f1d77e;border:1px solid #435b7b}footer{text-align:center;padding:30px 18px;color:#91a1b7;border-top:1px solid #1e2d43;font-size:12px}
+@media(max-width:650px){.nav{align-items:flex-start}.links{width:100%;overflow-x:auto;flex-wrap:nowrap}.links a{white-space:nowrap}.hero{padding:48px 22px 35px}.content{padding:20px 14px 45px}.panel{padding:20px}}
+</style></head><body>
+<header class="top"><nav class="nav"><a class="brand" href="/">AERON</a><div class="links">
+<a href="/">Início</a><a href="/#historia">História</a><a href="/#aeron-one">AERON One</a><a href="/#motor">Motor W16</a><a href="/#galeria">Galeria</a><a href="/#logotipo">Logótipo</a><a href="/#informacao">Informação</a><a href="/escola" class="{{ 'active' if pagina_atual == 'escola' else '' }}">Escola</a><a href="/sobre-mim" class="{{ 'active' if pagina_atual == 'sobre-mim' else '' }}">Sobre Mim</a><a href="/#feedback">Feedback</a>
+</div>{% if current_user %}<a class="open" href="{{ account_open_url }}">{{ account_open_label }}</a>{% else %}<a class="open" href="/desktop">Entrar na AERON</a>{% endif %}</nav></header>
+<section class="hero"><div class="wrap"><span class="eyebrow">AERON · Percurso e formação</span><h1>{{ titulo }}</h1><p>{{ subtitulo }}</p></div></section>
+<main class="content">{{ conteudo|safe }}<div class="actions"><a class="btn" href="/">Voltar ao site AERON</a><a class="btn alt" href="/sobre-mim">Sobre Mim</a><a class="btn alt" href="/escola">Escola</a></div></main>
+<footer><strong>AERON — MASTERING PERFORMANCE</strong><br>Projeto criado por Rúben Cordeiro · 01/07/2024</footer></body></html>''',
+        titulo=titulo, subtitulo=subtitulo, conteudo=conteudo, pagina_atual=pagina_atual,
+        current_user=current_user, account_open_url=account_open_url, account_open_label=account_open_label)
+
+
+@app.route("/escola")
+@app.route("/school")
+def aeron_pagina_escola():
+    conteudo = r'''<section class="panel"><h3>O meu percurso académico</h3><h2>Escola do Cerco do Porto</h2>
+<p>A Escola do Cerco do Porto faz parte do percurso de formação de Rúben Cordeiro. Foi neste contexto escolar que desenvolveu competências, contactou com diferentes áreas de conhecimento e aprofundou o interesse pela tecnologia e pela informática.</p>
+<p>Esta página reúne o enquadramento escolar associado ao percurso no curso de <strong>Gestor de Equipamentos Informáticos</strong>, bem como a ligação entre a aprendizagem em contexto de sala de aula, a componente prática e o desenvolvimento do projeto AERON.</p></section>
+<section class="panel"><h3>Curso profissional</h3><h2>Gestor de Equipamentos Informáticos</h2>
+<p>O curso prepara os alunos para compreender, instalar, configurar, manter e diagnosticar equipamentos e sistemas informáticos. A formação combina conhecimentos técnicos com atividades práticas, resolução de problemas, organização do trabalho e atenção à segurança.</p>
+<div class="grid"><div class="tile"><strong>Hardware</strong><span>Conhecer os componentes de um computador, as suas funções, compatibilidades e procedimentos de manutenção.</span></div><div class="tile"><strong>Sistemas operativos</strong><span>Instalar, configurar e administrar sistemas, aplicações, utilizadores e recursos.</span></div><div class="tile"><strong>Redes e conectividade</strong><span>Compreender redes, ligações, equipamentos e princípios de comunicação entre sistemas.</span></div><div class="tile"><strong>Diagnóstico e manutenção</strong><span>Identificar avarias, testar soluções e executar manutenção preventiva e corretiva.</span></div><div class="tile"><strong>Programação e desenvolvimento</strong><span>Aplicar lógica, automatização e desenvolvimento de soluções digitais em projetos práticos.</span></div><div class="tile"><strong>Segurança informática</strong><span>Adotar boas práticas de proteção de dados, contas, equipamentos e informação.</span></div></div></section>
+<section class="panel"><h3>Aprender fazendo</h3><h2>Conhecimentos aplicados a projetos reais</h2>
+<p>Ao longo de um curso profissional, a componente prática permite transformar a teoria em tarefas concretas: preparar equipamentos, resolver problemas técnicos, configurar sistemas, documentar procedimentos e desenvolver soluções adequadas a necessidades identificadas.</p>
+<p>O desenvolvimento da AERON representa uma aplicação pessoal de várias destas aprendizagens. O projeto envolve programação, estruturação de dados, interfaces, autenticação, segurança, testes, manutenção e melhoria contínua de uma plataforma digital.</p></section>
+<section class="panel"><h3>Prova de Aptidão Profissional</h3><h2>AERON como projeto de desenvolvimento</h2>
+<p>A AERON é apresentada como um projeto desenvolvido por Rúben Cordeiro no âmbito do seu percurso académico e da Prova de Aptidão Profissional. A iniciativa começou por uma visão ligada ao universo automóvel e evoluiu para incluir uma plataforma social, juntando criatividade, tecnologia e desenvolvimento de software.</p>
+<p>O trabalho exige planeamento, pesquisa, implementação, identificação de erros, testes e aperfeiçoamento. Mais do que o resultado final, o processo permite consolidar conhecimentos e demonstrar capacidade de transformar uma ideia numa solução tecnológica em evolução.</p></section>
+<section class="panel"><h3>Experiência em contexto de trabalho</h3><h2>Aprendizagem para além da sala de aula</h2>
+<p>A formação inclui também a aproximação ao contexto profissional, onde a pontualidade, a responsabilidade, a comunicação, o trabalho em equipa e o cumprimento de procedimentos são tão importantes como os conhecimentos técnicos.</p>
+<p>O contacto com ambientes de trabalho permite observar métodos, compreender necessidades de utilizadores e perceber como a informática apoia o funcionamento diário de organizações.</p></section>
+<section class="panel"><h3>Reconhecimento</h3><h2>Agradecimentos à comunidade escolar</h2>
+<p>Este percurso não se constrói sozinho. Fica um agradecimento à Escola do Cerco do Porto, aos professores e formadores que acompanharam a aprendizagem, aos funcionários e a todas as pessoas que contribuíram para o percurso académico, partilhando conhecimentos, orientação, disponibilidade e incentivo.</p>
+<p>Um agradecimento especial a quem apoiou o desenvolvimento da AERON, ajudou a ultrapassar dificuldades, acompanhou as diferentes etapas do projeto e incentivou a continuar a aprender e a melhorar.</p></section>'''
+    return _aeron_pagina_institucional("Escola", "O percurso académico, a formação em informática e a aplicação prática de conhecimentos no desenvolvimento da AERON.", conteudo, "escola")
+
+
+@app.route("/sobre-mim")
+@app.route("/about-me")
+def aeron_pagina_sobre_mim():
+    conteudo = r'''<section class="panel"><h3>O criador</h3><h2>Quem sou</h2>
+<p>O meu nome é <strong>Rúben Cordeiro</strong> e sou o criador do projeto AERON. Sou estudante do curso profissional de <strong>Gestor de Equipamentos Informáticos</strong>, na Escola do Cerco do Porto, e tenho interesse pela tecnologia, pela informática, pelo desenvolvimento de projetos digitais e pelo mundo automóvel.</p>
+<p>Gosto de aprender através da prática, experimentar ideias, perceber como as coisas funcionam e procurar soluções quando surgem problemas. A criação de projetos próprios permite-me juntar curiosidade, criatividade e conhecimentos técnicos num trabalho que posso desenvolver e melhorar ao longo do tempo.</p></section>
+<section class="panel"><h3>O meu percurso</h3><h2>Da aprendizagem à criação</h2>
+<p>O curso de Gestor de Equipamentos Informáticos permite-me aprofundar conhecimentos sobre computadores, componentes, sistemas operativos, redes, manutenção e resolução de problemas. Ao mesmo tempo, o contacto com programação e desenvolvimento de software abriu espaço para explorar a criação de aplicações e plataformas.</p>
+<p>Com o tempo, fui percebendo que a informática não se limita a utilizar um computador: também permite construir ferramentas, automatizar tarefas, resolver necessidades e transformar ideias em algo funcional. É essa possibilidade de criar e evoluir que procuro levar para os meus projetos.</p></section>
+<section class="panel"><h3>Onde nasceu a paixão</h3><h2>A curiosidade pela informática e pela tecnologia</h2>
+<p>A minha ligação à área foi crescendo através da curiosidade em compreender a tecnologia, explorar equipamentos e descobrir o que existe por detrás dos programas e sistemas que utilizamos diariamente. A vontade de perceber como funcionam os computadores e de conseguir resolver problemas tornou-se uma motivação para aprender mais.</p>
+<p>Ao descobrir que também podia criar soluções, programar e desenvolver projetos próprios, essa curiosidade transformou-se numa vontade maior de experimentar, aprender e construir. O curso ajudou a dar estrutura a esse interesse, permitindo aprofundar conhecimentos e aplicá-los em tarefas práticas.</p>
+<p class="quote">A tecnologia deixa de ser apenas algo que utilizamos quando começamos a compreender como funciona e percebemos que também podemos criar com ela.</p></section>
+<section class="panel"><h3>O projeto que me representa</h3><h2>AERON — Mastering Performance</h2>
+<p>A AERON começou como uma ideia ligada à paixão pelo mundo automóvel e à ambição de imaginar um conceito de hipercarro com identidade própria. A ideia teve início em <strong>1 de julho de 2024</strong> e foi evoluindo para um projeto mais abrangente.</p>
+<p>Para além da vertente automóvel conceptual, a AERON passou a integrar uma plataforma social, com perfis, publicações, mensagens, notificações e ferramentas de comunidade. O desenvolvimento deste ecossistema tornou-se também uma forma de aplicar e aprofundar conhecimentos de programação, bases de dados, interfaces e segurança informática.</p>
+<p>O projeto continua em evolução. Cada funcionalidade, correção e melhoria representa mais uma oportunidade de aprender, testar ideias e aproximar a visão inicial de uma solução cada vez mais completa.</p></section>
+<section class="panel"><h3>Valores e objetivos</h3><h2>Continuar a aprender e evoluir</h2>
+<div class="grid"><div class="tile"><strong>Curiosidade</strong><span>Procurar compreender como funcionam as tecnologias e descobrir novas possibilidades.</span></div><div class="tile"><strong>Persistência</strong><span>Enfrentar dificuldades, investigar erros e continuar a melhorar as soluções.</span></div><div class="tile"><strong>Criatividade</strong><span>Transformar ideias em conceitos, experiências e projetos concretos.</span></div><div class="tile"><strong>Aprendizagem</strong><span>Adquirir conhecimentos e aplicá-los de forma prática e responsável.</span></div></div></section>
+<section class="panel"><h3>Uma palavra de reconhecimento</h3><h2>Agradecimentos</h2>
+<p>Quero agradecer a todas as pessoas que fizeram parte do meu percurso e que, de alguma forma, contribuíram para a minha aprendizagem e evolução.</p>
+<p>À minha família e às pessoas próximas, pelo apoio, pela compreensão e pelo incentivo ao longo das diferentes etapas. Aos professores e formadores, pelos conhecimentos transmitidos, pela orientação e pela ajuda no desenvolvimento das minhas competências. À Escola do Cerco do Porto, por fazer parte deste percurso de formação.</p>
+<p>Agradeço também a todos os que acompanharam a AERON, deram sugestões, testaram funcionalidades, identificaram problemas ou simplesmente acreditaram na ideia. Cada contributo ajudou a tornar o projeto melhor e deu motivação para continuar.</p>
+<p class="quote">A todos os que contribuíram para este caminho, direta ou indiretamente, o meu sincero obrigado.</p></section>'''
+    return _aeron_pagina_institucional("Sobre Mim", "O meu percurso, a paixão pela informática, a criação da AERON e as pessoas que contribuíram para esta caminhada.", conteudo, "sobre-mim")
+
 
 @app.route("/layout=desktop")
 def aeron_desktop_alias():
