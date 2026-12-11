@@ -2763,7 +2763,7 @@ def home():
         account_avatar = current_user.avatar
     account_profile_url = _aeron_profile_url(current_user) if current_user and "_aeron_profile_url" in globals() else "/desktop/home"
     account_open_url = _aeron_home_url() if current_user and "_aeron_home_url" in globals() else "/desktop/home"
-    account_open_label = {"mobile": "Abrir AERON Mobile", "tkinter": "Abrir AERON Tkinter", "desktop": "Abrir AERON Desktop"}.get(_aeron_current_ui_mode() if "_aeron_current_ui_mode" in globals() else "desktop", "Abrir AERON")
+    account_open_label = "ABRIR AERON"
     return render_template_string(r"""<!doctype html>
 <html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="AERON — Mastering Performance. Conhece a história, o protótipo AERON One e a visão da marca.">
@@ -2839,9 +2839,7 @@ def _aeron_pagina_institucional(titulo, subtitulo, conteudo, pagina_atual):
     'Apresenta uma página institucional autónoma com navegação responsiva.'
     current_user = mobile_user_atual() if "mobile_user_atual" in globals() else None
     account_open_url = _aeron_home_url() if current_user and "_aeron_home_url" in globals() else "/desktop"
-    account_open_label = {"mobile": "Abrir AERON Mobile", "tkinter": "Abrir AERON Tkinter", "desktop": "Abrir AERON Desktop"}.get(
-        _aeron_current_ui_mode() if "_aeron_current_ui_mode" in globals() else "desktop", "Abrir AERON"
-    )
+    account_open_label = "ABRIR AERON"
     return render_template_string(r'''<!doctype html>
 <html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="{{ titulo }} — AERON, percurso académico e projeto de Rúben Cordeiro.">
@@ -2909,7 +2907,9 @@ def aeron_pagina_sobre_mim():
 <p>Quero deixar um agradecimento muito sincero a todos os que fizeram parte do meu percurso e contribuíram para a minha formação e para a concretização da minha Prova de Aptidão Profissional. Esta etapa foi construída não só com trabalho e dedicação, mas também com a orientação, a disponibilidade e o apoio de muitas pessoas que, de diferentes formas, fizeram a diferença ao longo do caminho.</p>
 <p>À professora Sónia Solteiro, agradeço o acompanhamento, a dedicação e os conhecimentos transmitidos na área da Programação. Ao professor António Lima, agradeço as aprendizagens nas áreas da Automação e da Eletrónica, bem como a disponibilidade e o tempo que dedicou às aulas de apoio à minha Prova de Aptidão Profissional. Ao professor Adélio Silva, agradeço os conhecimentos de Redes, Internet e Cisco Packet Tracer, mas também a ajuda fundamental para compreender melhor o funcionamento do software, aprender a identificar e resolver problemas, perceber a função de cada componente e desenvolver conhecimentos que me permitem analisar, abrir e escolher um computador de forma mais informada. Quero agradecer especialmente ao professor Adélio Silva e ao professor António Lima pelo tempo de aulas que disponibilizaram e pelas aulas que dedicaram à PAP. Esses momentos de acompanhamento e aprendizagem foram particularmente especiais e essenciais para mim, ajudando-me a esclarecer dúvidas, ultrapassar dificuldades e avançar com o projeto. Agradeço a ambos a disponibilidade, a compreensão e o apoio demonstrados.</p>
 <p>Agradeço igualmente ao antigo diretor, professor Manuel António Sousa Oliveira, ao atual diretor, professor Paulo Manuel Viegas Ferreira, à subdiretora Sandra Inês Brandão dos Santos e aos adjuntos da direção, Cristina Maria Rodrigues Costa e Ricardo Afonso Santos, pelo empenho e pelas responsabilidades que assumiram para apoiar o funcionamento da escola, os alunos e toda a comunidade educativa. Deixo também uma palavra de reconhecimento ao professor Armindo e ao professor José Fernandes, à Escola do Cerco e ao Agrupamento de Escolas do Cerco do Porto, bem como a todos os docentes e funcionários que fizeram parte deste percurso e que, diariamente, contribuem para a formação dos alunos, acompanhando-os, transmitindo conhecimentos e ajudando a criar oportunidades de aprendizagem e crescimento.</p>
-<p>À minha família, deixo um agradecimento muito especial por todo o apoio, compreensão, incentivo e confiança que me transmitiram. Obrigado por estarem presentes, por acreditarem em mim, por respeitarem os momentos de maior dedicação ao projeto e por me darem força para continuar, mesmo perante as dificuldades. Aos meus amigos, agradeço a companhia, a amizade, as palavras de motivação, a disponibilidade e todos os momentos partilhados ao longo desta etapa.</p>
+<p>À minha mãe, deixo um agradecimento muito especial e sentido por todo o amor, apoio, paciência, compreensão e incentivo ao longo do meu percurso. Obrigado por estares sempre presente, por acreditares em mim, por me dares força nos momentos mais exigentes e por me ajudares a continuar, mesmo quando surgiram dificuldades. O teu apoio foi muito importante durante o desenvolvimento da PAP e em todas as etapas da minha formação.</p>
+<p>Ao restante da minha família, agradeço igualmente a preocupação, o carinho, a compreensão e o apoio que me deram. Obrigado por estarem ao meu lado, por respeitarem o tempo e a dedicação que este projeto exigiu e por contribuírem, cada um à sua maneira, para que pudesse chegar até aqui.</p>
+<p>Aos meus amigos, agradeço a amizade, a companhia, as palavras de motivação, a disponibilidade e os momentos partilhados ao longo desta etapa. A vossa presença e apoio também fizeram parte deste percurso e ajudaram a tornar esta fase mais positiva.</p>
 <p>À minha namorada, deixo também um agradecimento muito especial pelo carinho, pela paciência, pela compreensão e pelo incentivo constante. Obrigado por estares ao meu lado, por acreditares em mim e por me apoiares durante este caminho, incluindo nos momentos em que a dedicação à PAP exigiu mais tempo e atenção.</p>
 <p>Por fim, agradeço a todas as pessoas que partilharam sugestões, ideias, opiniões e críticas construtivas, contribuindo para melhorar e desenvolver a minha PAP. Cada ensinamento, gesto de apoio e palavra de incentivo teve importância neste percurso. A todos os que contribuíram, direta ou indiretamente, para esta conquista, deixo o meu mais sincero obrigado.</p>
 </div></section>'''
@@ -21205,8 +21205,11 @@ def aeron_mobile_home():
                         <label class="image-label" for="post-videos">🎬 Adicionar vídeos</label>
                         <input id="post-videos" type="file" accept="video/mp4,video/webm,video/quicktime" multiple hidden>
                         <button type="button" class="image-label" id="post-record-video" onclick="iniciarGravacaoVideoPost()">🔴 Gravar vídeo</button>
+                        <button type="button" class="image-label" id="post-switch-camera" onclick="alternarCameraVideoPost()" disabled>🔄 Virar câmara</button>
+                        <button type="button" class="image-label" id="post-pause-video" onclick="pausarRetomarGravacaoVideoPost()" disabled>⏸ Pausar</button>
                         <button type="button" class="image-label" id="post-stop-video" onclick="pararGravacaoVideoPost()" disabled>⏹ Parar gravação</button>
-                        <video id="post-video-preview" controls playsinline style="display:none;width:100%;max-height:320px;border-radius:12px;margin-top:10px;background:#050914"></video>
+                        <button type="button" class="image-label" id="post-delete-video" onclick="apagarGravacaoVideoPost()" disabled>🗑 Apagar vídeo</button>
+                        <video id="post-video-preview" controls playsinline muted style="display:none;width:100%;max-height:360px;border-radius:12px;margin-top:10px;background:#050914"></video>
                         <p id="post-video-record-status" style="font-size:12px;color:#9eafc7" aria-live="polite"></p>
                         <button
                             class="publish-button"
@@ -22771,45 +22774,151 @@ def aeron_mobile_home():
             let postVideoChunks = [];
             let postRecordedVideo = null;
             let postVideoPreviewUrl = null;
+            let postVideoFacingMode = "user";
+            let postVideoIsPaused = false;
+            let postVideoIsRecording = false;
             let formatacaoPost = [];
+
+            function atualizarBotoesGravacaoVideoPost() {
+                const recorder = postVideoRecorder;
+                const ativo = !!(recorder && recorder.state !== "inactive");
+                const gravar = document.getElementById("post-record-video");
+                const parar = document.getElementById("post-stop-video");
+                const pausar = document.getElementById("post-pause-video");
+                const virar = document.getElementById("post-switch-camera");
+                const apagar = document.getElementById("post-delete-video");
+                if (gravar) gravar.disabled = ativo;
+                if (parar) parar.disabled = !ativo;
+                if (pausar) {
+                    pausar.disabled = !ativo;
+                    pausar.textContent = postVideoIsPaused ? "▶ Retomar" : "⏸ Pausar";
+                }
+                if (virar) virar.disabled = !ativo;
+                if (apagar) apagar.disabled = ativo || !postRecordedVideo;
+            }
 
             async function iniciarGravacaoVideoPost() {
                 const status = document.getElementById("post-video-record-status");
+                const preview = document.getElementById("post-video-preview");
                 if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
                     if (status) status.textContent = "Este navegador não suporta gravação de vídeo. Escolhe um ficheiro de vídeo.";
                     return;
                 }
                 try {
-                    postVideoStream = await navigator.mediaDevices.getUserMedia({video:{facingMode:"user"}, audio:true});
+                    postVideoFacingMode = "user";
+                    postVideoStream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:postVideoFacingMode}}, audio:true});
                     postVideoChunks = [];
+                    postVideoIsPaused = false;
+                    preview.pause();
+                    preview.removeAttribute("src");
+                    preview.srcObject = postVideoStream;
+                    preview.muted = true;
+                    preview.style.display = "block";
+                    await preview.play().catch(() => {});
                     const mime = ["video/webm;codecs=vp9,opus","video/webm;codecs=vp8,opus","video/webm"].find(x => MediaRecorder.isTypeSupported(x)) || "";
                     postVideoRecorder = new MediaRecorder(postVideoStream, mime ? {mimeType:mime} : undefined);
                     postVideoRecorder.ondataavailable = event => { if (event.data?.size) postVideoChunks.push(event.data); };
                     postVideoRecorder.onstop = () => {
                         const blob = new Blob(postVideoChunks, {type:postVideoRecorder?.mimeType || "video/webm"});
-                        const ext = blob.type.includes("mp4") ? "mp4" : "webm";
-                        postRecordedVideo = new File([blob], "aeron-video-" + Date.now() + "." + ext, {type:blob.type});
-                        const preview = document.getElementById("post-video-preview");
-                        if (postVideoPreviewUrl) URL.revokeObjectURL(postVideoPreviewUrl);
-                        postVideoPreviewUrl = URL.createObjectURL(blob);
-                        preview.src = postVideoPreviewUrl; preview.style.display = "block";
-                        document.getElementById("post-video-record-status").textContent = "Gravação concluída. O vídeo será enviado quando publicares.";
-                        document.getElementById("post-record-video").disabled = false;
-                        document.getElementById("post-stop-video").disabled = true;
-                        postVideoStream?.getTracks().forEach(track => track.stop()); postVideoStream = null;
+                        if (blob.size) {
+                            const ext = blob.type.includes("mp4") ? "mp4" : "webm";
+                            postRecordedVideo = new File([blob], "aeron-video-" + Date.now() + "." + ext, {type:blob.type});
+                            if (postVideoPreviewUrl) URL.revokeObjectURL(postVideoPreviewUrl);
+                            postVideoPreviewUrl = URL.createObjectURL(blob);
+                            preview.pause();
+                            preview.srcObject = null;
+                            preview.src = postVideoPreviewUrl;
+                            preview.muted = false;
+                            preview.controls = true;
+                            preview.style.display = "block";
+                            document.getElementById("post-video-record-status").textContent = "Gravação concluída. Podes rever o vídeo, apagá-lo se não gostares ou publicar quando estiveres satisfeito.";
+                        } else {
+                            preview.srcObject = null;
+                            preview.style.display = "none";
+                            if (status) status.textContent = "A gravação não produziu um vídeo. Tenta novamente.";
+                        }
+                        postVideoStream?.getTracks().forEach(track => track.stop());
+                        postVideoStream = null;
+                        postVideoIsRecording = false;
+                        postVideoIsPaused = false;
+                        atualizarBotoesGravacaoVideoPost();
                         atualizarListaAnexos();
                     };
                     postVideoRecorder.start(1000);
-                    document.getElementById("post-record-video").disabled = true;
-                    document.getElementById("post-stop-video").disabled = false;
-                    if (status) status.textContent = "A gravar vídeo. Seleciona Parar gravação quando terminares.";
+                    postVideoIsRecording = true;
+                    atualizarBotoesGravacaoVideoPost();
+                    if (status) status.textContent = "A gravar. A imagem da câmara aparece aqui em direto; podes pausar, retomar ou virar a câmara.";
                 } catch (error) {
-                    postVideoStream?.getTracks().forEach(track => track.stop()); postVideoStream = null;
+                    postVideoStream?.getTracks().forEach(track => track.stop());
+                    postVideoStream = null;
+                    preview.srcObject = null;
+                    preview.style.display = "none";
+                    postVideoIsRecording = false;
+                    atualizarBotoesGravacaoVideoPost();
                     if (status) status.textContent = "Não foi possível aceder à câmara/microfone. Verifica as permissões do navegador.";
                 }
             }
+
+            async function alternarCameraVideoPost() {
+                const status = document.getElementById("post-video-record-status");
+                if (!postVideoStream || !postVideoRecorder || postVideoRecorder.state === "inactive") return;
+                const track = postVideoStream.getVideoTracks()[0];
+                if (!track || typeof track.applyConstraints !== "function") {
+                    if (status) status.textContent = "Este dispositivo não permite alternar a câmara durante a gravação.";
+                    return;
+                }
+                const proximoModo = postVideoFacingMode === "user" ? "environment" : "user";
+                try {
+                    await track.applyConstraints({facingMode:{ideal:proximoModo}});
+                    postVideoFacingMode = proximoModo;
+                    if (status) status.textContent = proximoModo === "environment" ? "Câmara traseira selecionada." : "Câmara frontal selecionada.";
+                } catch (error) {
+                    if (status) status.textContent = "Não foi possível mudar de câmara neste dispositivo durante a gravação. Podes continuar a gravar ou parar e iniciar novamente.";
+                }
+            }
+
+            function pausarRetomarGravacaoVideoPost() {
+                if (!postVideoRecorder || postVideoRecorder.state === "inactive") return;
+                if (postVideoRecorder.state === "recording") {
+                    postVideoRecorder.pause();
+                    postVideoIsPaused = true;
+                    const status = document.getElementById("post-video-record-status");
+                    if (status) status.textContent = "Gravação em pausa. Carrega em Retomar para continuar.";
+                } else if (postVideoRecorder.state === "paused") {
+                    postVideoRecorder.resume();
+                    postVideoIsPaused = false;
+                    const status = document.getElementById("post-video-record-status");
+                    if (status) status.textContent = "Gravação retomada.";
+                }
+                atualizarBotoesGravacaoVideoPost();
+            }
+
             function pararGravacaoVideoPost() {
                 if (postVideoRecorder && postVideoRecorder.state !== "inactive") postVideoRecorder.stop();
+            }
+
+            function apagarGravacaoVideoPost() {
+                if (postVideoRecorder && postVideoRecorder.state !== "inactive") {
+                    postVideoRecorder.stop();
+                    return;
+                }
+                postRecordedVideo = null;
+                const preview = document.getElementById("post-video-preview");
+                if (preview) {
+                    preview.pause();
+                    preview.srcObject = null;
+                    preview.removeAttribute("src");
+                    preview.load();
+                    preview.style.display = "none";
+                }
+                if (postVideoPreviewUrl) {
+                    URL.revokeObjectURL(postVideoPreviewUrl);
+                    postVideoPreviewUrl = null;
+                }
+                const status = document.getElementById("post-video-record-status");
+                if (status) status.textContent = "Vídeo gravado apagado. Podes gravar outro ou escolher um ficheiro.";
+                atualizarBotoesGravacaoVideoPost();
+                atualizarListaAnexos();
             }
 
             function atualizarPrevisualizacaoFormatacao() {
@@ -22969,9 +23078,15 @@ def aeron_mobile_home():
                 if (postFiles) postFiles.value = "";
                 if (postVideos) postVideos.value = "";
                 postRecordedVideo = null;
+                if (postVideoRecorder && postVideoRecorder.state !== "inactive") postVideoRecorder.stop();
+                postVideoStream?.getTracks().forEach(track => track.stop());
+                postVideoStream = null;
+                postVideoIsRecording = false;
+                postVideoIsPaused = false;
                 const videoPreview = document.getElementById("post-video-preview");
-                if (videoPreview) { videoPreview.pause(); videoPreview.removeAttribute("src"); videoPreview.load(); videoPreview.style.display = "none"; }
+                if (videoPreview) { videoPreview.pause(); videoPreview.srcObject = null; videoPreview.removeAttribute("src"); videoPreview.load(); videoPreview.style.display = "none"; }
                 if (postVideoPreviewUrl) { URL.revokeObjectURL(postVideoPreviewUrl); postVideoPreviewUrl = null; }
+                atualizarBotoesGravacaoVideoPost();
                 document.getElementById("image-preview").style.display = "none";
                 document.getElementById("preview-image").src = "";
                 const anexos = document.getElementById("post-attachments-list");
