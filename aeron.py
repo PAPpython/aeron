@@ -15167,6 +15167,11 @@ def friend_zone_pesquisar():
 
 @app.route("/users/<int:user_id>/suggestions", methods=["GET"])
 def friend_zone_sugestoes(user_id):
+    sessao_user = mobile_user_atual()
+    if not sessao_user:
+        return jsonify(error="Inicia sessão para ver sugestões."), 401
+    if int(sessao_user.id) != int(user_id):
+        return jsonify(error="Sem permissão."), 403
     utilizador = db.session.get(User, user_id)
 
     if not utilizador:
@@ -15213,7 +15218,11 @@ def friend_zone_sugestoes(user_id):
         .filter(
             ~User.id.in_(excluidos),
             User.id != 1,
-            db.func.lower(User.role).notin_(["admin", "administrator", "bot"])
+            User.ativo.is_(True),
+            User.apagado.is_(False),
+            User.banido.is_(False),
+            User.bloqueado.is_(False),
+            db.func.lower(User.role).notin_(["admin", "administrator", "administrador", "bot"])
         )
         .order_by(User.id.desc())
         .limit(100)
@@ -19934,10 +19943,16 @@ def mobile_notifications():
             else:
                 mensagem = "Tens uma nova notificação da AERON."
 
+        ja_segue = bool(origem and Follow.query.filter_by(
+            follower_id=user.id, followed_id=origem.id
+        ).first())
         resultado.append({
             "id": n.id,
             "tipo": n.tipo,
             "from": n.origem_id,
+            "from_public_id": _aeron_public_id(origem) if origem else None,
+            "origin_profile_url": _aeron_profile_url(origem) if origem else None,
+            "already_following": ja_segue,
             "origin_name": nome_origem,
             "origin_username": getattr(origem, "username", "") if origem else "",
             "origin_avatar": mobile_url_avatar(getattr(origem, "avatar", None)) if origem else "/static/avatars/default.png",
@@ -24039,20 +24054,23 @@ def aeron_mobile_home():
 
                     notificacoes.forEach(n => {
                         const item = document.createElement("div");
-                        item.className = "notification";
-                        if (!n.lida) item.style.background = "#172033";
+                        item.className = "notification aeron-notification-card";
+                        item.style.cssText = "display:flex;align-items:flex-start;gap:14px;padding:16px;margin:10px 0;border:1px solid "+(n.lida?"#263b56":"#9b8245")+";border-radius:16px;background:"+(n.lida?"#101d30":"linear-gradient(135deg,#192a40,#111e31)")+";box-shadow:0 10px 28px #0003;";
 
                         const icon = document.createElement("img");
                         icon.className = "notification-icon";
                         icon.alt = n.origin_username ? "@" + n.origin_username : "AERON";
                         aplicarAvatar(icon, n.origin_avatar);
                         icon.style.objectFit = "cover";
+                        icon.style.cssText += ";width:54px;height:54px;min-width:54px;border-radius:50%;border:2px solid #d6b65b;box-shadow:0 3px 12px #0006";
                         const tipo = String(n.tipo || "").toLowerCase();
 
                         const conteudo = document.createElement("div");
                         conteudo.className = "notification-content";
+                        conteudo.style.cssText = "flex:1;min-width:0;line-height:1.5";
                         const titulo = document.createElement("strong");
                         titulo.textContent = n.mensagem || "Tens uma nova notificação.";
+                        titulo.style.cssText = "display:block;color:#f1f5fb;font-size:15px;line-height:1.45;margin-bottom:5px";
                         conteudo.appendChild(titulo);
                         if (n.origin_username) {
                             const username = document.createElement("small");
@@ -24061,6 +24079,7 @@ def aeron_mobile_home():
                         }
                         const detalhes = document.createElement("small");
                         detalhes.textContent = n.data || "";
+                        detalhes.style.cssText = "display:block;color:#8fa4bf;font-size:12px;margin-top:3px";
                         conteudo.appendChild(detalhes);
                         const acoesNotificacao=document.createElement("div"); acoesNotificacao.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:9px";
                         const estadoBtn=document.createElement("button"); estadoBtn.className="like-button"; estadoBtn.textContent=n.lida?"Marcar como não lida":"Marcar como vista";
@@ -24068,7 +24087,9 @@ def aeron_mobile_home():
                         const selecionarWrap=document.createElement("label"); selecionarWrap.style.cssText="display:flex;align-items:center;gap:7px;color:#aabbd2;font-size:12px;cursor:pointer";
                         const selecionar=document.createElement("input"); selecionar.type="checkbox"; selecionar.setAttribute("aria-label","Selecionar notificação para apagar"); selecionar.onchange=()=>{if(selecionar.checked)selectedNotificationIds.add(String(n.id));else selectedNotificationIds.delete(String(n.id));bulkDelete.disabled=selectedNotificationIds.size===0;bulkDelete.textContent=selectedNotificationIds.size?"Apagar selecionadas ("+selectedNotificationIds.size+")":"Apagar selecionadas";};
                         selecionarWrap.append(selecionar,document.createTextNode("Selecionar para apagar"));
-                        acoesNotificacao.append(estadoBtn,selecionarWrap); conteudo.appendChild(acoesNotificacao);
+                        const apagarBtn=document.createElement("button"); apagarBtn.className="like-button"; apagarBtn.textContent="Apagar"; apagarBtn.style.cssText="background:#713344;color:#fff;border:1px solid #a34a61;border-radius:10px;padding:9px 12px;font-weight:800";
+                        apagarBtn.onclick=async()=>{if(!confirm("Apagar esta notificação?"))return;try{const rr=await fetch("/notifications/"+encodeURIComponent(n.id)+"/delete",{method:"POST",credentials:"same-origin"});const dd=await rr.json();if(!rr.ok)throw new Error(dd.error||"Não foi possível apagar.");atualizarContadoresAeron();mostrarNotificacoes()}catch(e){alert(e.message)}};
+                        acoesNotificacao.append(estadoBtn,selecionarWrap,apagarBtn); conteudo.appendChild(acoesNotificacao);
                         if (String(n.tipo || "").toLowerCase() === "group_invite") {
                             const groupInviteBtn = document.createElement("button");
                             groupInviteBtn.className = "like-button";
@@ -24084,26 +24105,27 @@ def aeron_mobile_home():
                                 const seguirBtn = document.createElement("button");
                                 seguirBtn.className = "like-button";
                                 seguirBtn.style.cssText = "margin-left:auto;background:#1677d2;color:white;border:1px solid #258be8";
-                                seguirBtn.textContent = "Seguir";
+                                seguirBtn.textContent = n.already_following ? "Já segues" : "Seguir de volta";
+                                seguirBtn.disabled = !!n.already_following;
                                 seguirBtn.onclick = async () => {
                                     seguirBtn.disabled = true;
                                     try {
                                         const rr = await fetch("/users/" + encodeURIComponent(n.from) + "/follow", {method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({user_id:utilizador.id})});
                                         const dd = await rr.json();
                                         if (!rr.ok) throw new Error(dd.error || "Não foi possível seguir.");
-                                        seguirBtn.textContent = dd.following ? "A seguir" : (dd.pending ? "Pedido enviado" : "Seguir");
+                                        seguirBtn.textContent = dd.following ? "A seguir" : (dd.pending ? "Pedido enviado" : "Pedido enviado");
                                         seguirBtn.disabled = true;
+                                        seguirBtn.classList.add("is-done");
                                     } catch (e) { seguirBtn.disabled = false; alert(e.message); }
                                 };
                                 acoesNotificacao.appendChild(seguirBtn);
-                            } else if (tipoNotificacao.includes("like") || tipoNotificacao.includes("reaction") || tipoNotificacao.includes("react")) {
-                                const perfilBtn = document.createElement("button");
-                                perfilBtn.className = "like-button";
-                                perfilBtn.style.cssText = "margin-left:auto;background:#263d5b;color:white";
-                                perfilBtn.textContent = "Ver perfil";
-                                perfilBtn.onclick = () => { window.location.href = "/desktop/profile/" + encodeURIComponent(n.from_public_id||n.from); };
-                                acoesNotificacao.appendChild(perfilBtn);
                             }
+                            const perfilBtn = document.createElement("button");
+                            perfilBtn.className = "like-button";
+                            perfilBtn.style.cssText = "margin-left:auto;background:#263d5b;color:#f4f7fb;border:1px solid #405776;border-radius:10px;padding:9px 13px;font-weight:800";
+                            perfilBtn.textContent = "Ver perfil";
+                            perfilBtn.onclick = () => { window.location.href = n.origin_profile_url || ("/" + (location.pathname.startsWith("/mobile") ? "mobile" : location.pathname.startsWith("/tkinter") ? "tkinter" : "desktop") + "/profile/" + encodeURIComponent(n.from_public_id||n.from)); };
+                            acoesNotificacao.appendChild(perfilBtn);
                         }
                         if (n.post_id) {
                             const postBtn = document.createElement("button");
@@ -33016,6 +33038,86 @@ def aeron_admin_tools_page():
     if not _aeron_is_admin(admin): return "Acesso reservado à administração.", 403
     return render_template_string(r"""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Avisos e atualizações</title><style>body{background:#080d18;color:#eef4ff;font:15px Arial;padding:22px}.wrap{max-width:760px;margin:auto}.panel{background:#101d30;border:1px solid #344d70;border-radius:16px;padding:20px;margin:14px 0}input,textarea,select{width:100%;padding:12px;margin:7px 0 14px;background:#081322;color:white;border:1px solid #405776;border-radius:9px;box-sizing:border-box}button{background:#e4c46a;color:#111827;border:0;border-radius:9px;padding:12px 16px;font-weight:bold;cursor:pointer}.muted{color:#a9bad1}</style><main class="wrap"><a href="/admin" style="color:#e7c96d">← Administração</a><h1>Avisos e atualizações AERON</h1><section class="panel"><h2>Publicar atualização</h2><label>Plataforma</label><select id="platform"><option value="desktop">Computador / Web</option><option value="mobile">Telemóvel</option></select><label>Nova versão</label><input id="version" placeholder="Ex.: 1.2.0"><label>Alterações incluídas</label><textarea id="changes" rows="5" placeholder="Correções e novidades..."></textarea><label>Link de download opcional (HTTPS)</label><input id="download" placeholder="https://..."><button id="publish-release">Publicar atualização</button></section><section class="panel"><h2>Aviso afixado nas publicações</h2><input id="title" placeholder="Título do aviso"><textarea id="message" rows="5" placeholder="Mensagem para a comunidade"></textarea><button id="publish-notice">Publicar aviso afixado</button></section><p id="status" class="muted"></p></main><script>async function post(url,body){const r=await fetch(url,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Error(d.error||d.msg||'Erro');return d}document.getElementById('publish-release').onclick=async()=>{const s=document.getElementById('status');try{const d=await post('/api/aeron/app-version',{platform:document.getElementById('platform').value,version:document.getElementById('version').value,changes:document.getElementById('changes').value,download_url:document.getElementById('download').value,mandatory:false});s.textContent='Atualização '+d.version+' publicada.'}catch(e){s.textContent=e.message}};document.getElementById('publish-notice').onclick=async()=>{const s=document.getElementById('status');try{await post('/api/aeron/announcements',{title:document.getElementById('title').value,message:document.getElementById('message').value,pinned:true});s.textContent='Aviso afixado publicado.'}catch(e){s.textContent=e.message}};</script></html>""")
 
+
+# ============================================================
+# AERON — SUGESTÕES DE CONTAS (MOBILE / DESKTOP / TKINTER)
+# ============================================================
+def _aeron_suggestions_page(mode):
+    user = mobile_user_atual()
+    if not user:
+        return redirect("/login")
+    mode = mode if mode in ("mobile", "desktop", "tkinter") else "desktop"
+    profile_prefix = f"/{mode}/profile/"
+    home_url = f"/{mode}/home"
+    return make_response(render_template_string(r"""<!doctype html>
+<html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AERON · Sugestões</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at top,#172b47,#080d18 58%);color:#edf4ff;font:15px Arial,sans-serif;padding:24px}
+.wrap{width:min(1040px,100%);margin:auto}.top{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.brand{color:#e7c96d;font-weight:900;letter-spacing:3px}.back,.btn{border:0;border-radius:12px;padding:11px 16px;font-weight:800;text-decoration:none;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:7px}
+.back{background:#1b2b43;border:1px solid #405776;color:#edf4ff}.intro{margin:26px 0 18px}.intro h1{font-size:clamp(26px,4vw,36px);margin:0 0 8px}.intro p{color:#aebed2;margin:0;line-height:1.6}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(265px,1fr));gap:14px}
+.person{display:flex;align-items:center;gap:13px;min-width:0;padding:16px;background:linear-gradient(145deg,#14243a,#0e192a);border:1px solid #2b4261;border-radius:18px;box-shadow:0 12px 30px #0003}
+.avatar{width:62px;height:62px;flex:0 0 62px;border-radius:50%;object-fit:cover;border:2px solid #d6b65b;background:#081322}
+.info{min-width:0;flex:1}.name{font-weight:800;overflow-wrap:anywhere}.handle{color:#aabbd2;font-size:13px;margin-top:4px}.pid{color:#d9bd69;font-size:11px;margin-top:5px}
+.actions{display:flex;gap:7px;flex-wrap:wrap;margin-top:11px}.btn.follow{background:#dfbf61;color:#111827}.btn.profile{background:#263c59;color:#edf4ff;border:1px solid #405a7b}.btn:disabled{opacity:.65;cursor:default}
+.state{padding:25px;border:1px dashed #405776;border-radius:16px;color:#b8c7d9;text-align:center;background:#101d30}.hint{font-size:12px;color:#8fa4bf;margin-top:20px}
+@media(max-width:520px){body{padding:16px}.person{padding:13px}.actions .btn{flex:1}}
+</style></head>
+<body><main class="wrap">
+<header class="top"><div class="brand">AERON</div><a class="back" href="{{ home_url }}">← Voltar à AERON</a></header>
+<section class="intro"><h1>Descobre pessoas</h1><p>Encontra novas contas da comunidade AERON e segue os perfis que te interessam.</p></section>
+<div id="suggestions" class="grid"><div class="state">A carregar sugestões...</div></div>
+<p class="hint">As sugestões respeitam os bloqueios, os pedidos pendentes e as definições de privacidade das contas.</p>
+</main>
+<script>
+const USER_ID={{ user_id|tojson }}, PROFILE_PREFIX={{ profile_prefix|tojson }};
+const root=document.getElementById('suggestions');
+function makeButton(label,cls,fn){const b=document.createElement('button');b.className='btn '+cls;b.textContent=label;b.onclick=fn;return b}
+async function loadSuggestions(){try{
+ const r=await fetch('/users/'+encodeURIComponent(USER_ID)+'/suggestions',{credentials:'same-origin',cache:'no-store'});
+ const d=await r.json();if(!r.ok)throw Error(d.error||'Não foi possível carregar sugestões.');
+ root.replaceChildren();
+ const users=d.users||[];
+ if(!users.length){const empty=document.createElement('div');empty.className='state';empty.textContent='De momento não existem novas sugestões. Volta mais tarde!';root.append(empty);return}
+ users.forEach(u=>{
+  const card=document.createElement('article');card.className='person';
+  const img=document.createElement('img');img.className='avatar';img.alt='Avatar de '+(u.username||'utilizador');img.src=u.avatar||'/static/avatars/default.png';img.onerror=()=>{img.onerror=null;img.src='/static/avatars/default.png'};
+  const info=document.createElement('div');info.className='info';
+  const name=document.createElement('div');name.className='name';name.textContent=u.nome||u.username||'Utilizador';
+  const handle=document.createElement('div');handle.className='handle';handle.textContent='@'+(u.username||'utilizador');
+  const pid=document.createElement('div');pid.className='pid';pid.textContent=u.public_id?'ID AERON · '+u.public_id:'Membro AERON';
+  const actions=document.createElement('div');actions.className='actions';
+  const follow=makeButton(u.pending_request?'Pedido enviado':(u.seguindo_este_user?'A seguir':'Seguir'),'follow',async()=>{
+    follow.disabled=true;
+    try{const rr=await fetch('/users/'+encodeURIComponent(u.id)+'/follow',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:USER_ID})});const dd=await rr.json();if(!rr.ok)throw Error(dd.error||'Não foi possível seguir.');follow.textContent=dd.following?'A seguir':(dd.pending?'Pedido enviado':'Seguir');}
+    catch(e){alert(e.message);follow.disabled=false}
+  });
+  if(u.pending_request||u.seguindo_este_user)follow.disabled=true;
+  const profile=makeButton('Ver perfil','profile',()=>{location.href=PROFILE_PREFIX+encodeURIComponent(u.public_id||u.id)});
+  actions.append(follow,profile);info.append(name,handle,pid,actions);card.append(img,info);root.append(card);
+ });
+ }catch(e){root.replaceChildren();const err=document.createElement('div');err.className='state';err.textContent=e.message;root.append(err)}}
+loadSuggestions();
+</script></body></html>""", user_id=user.id, profile_prefix=profile_prefix, home_url=home_url))
+
+@app.route("/mobile/suggestions")
+def aeron_mobile_suggestions():
+    session["aeron_ui_mode"] = "mobile"
+    return _aeron_suggestions_page("mobile")
+
+@app.route("/desktop/suggestions")
+def aeron_desktop_suggestions():
+    session["aeron_ui_mode"] = "desktop"
+    return _aeron_suggestions_page("desktop")
+
+@app.route("/tkinter/suggestions")
+def aeron_tkinter_suggestions():
+    session["aeron_ui_mode"] = "tkinter"
+    return _aeron_suggestions_page("tkinter")
+
+
 @app.route("/api/aeron/update-check", methods=["GET"])
 
 # ============================================================================
@@ -33043,7 +33145,7 @@ def aeron_inject_global_notice_and_update(response):
             html = response.get_data(as_text=True)
             if "</body>" in html and "aeron-global-update-check" not in html:
                 current = str(os.environ.get("AERON_APP_VERSION", "1.0.0"))
-                script = r'''<style>#aeron-update-modal{position:fixed;inset:0;z-index:999999;background:#030712d9;display:none;place-items:center;padding:20px}#aeron-update-modal>div{max-width:520px;width:100%;background:#101d30;border:1px solid #c9a84f;border-radius:18px;padding:24px;color:#eef4ff;font:15px Arial}#aeron-update-modal button{padding:12px 16px;border:0;border-radius:9px;background:#e4c46a;font-weight:bold;cursor:pointer}</style><div id="aeron-update-modal"><div><h2>🚀 Nova atualização AERON</h2><p id="aeron-update-version"></p><pre id="aeron-update-changes" style="white-space:pre-wrap;color:#b9c8dc"></pre><button id="aeron-update-now">Atualizar e reiniciar</button><button id="aeron-update-later" style="background:#2b405e;color:white;margin-left:8px">Mais tarde</button></div></div><script id="aeron-global-update-check">(function(){const version=localStorage.getItem('aeron_client_version')||__AERON_VERSION__;fetch('/api/aeron/onboarding/status',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).then(d=>{if(d&&d.required&&location.pathname!='/onboarding/referral')location.replace('/onboarding/referral')}).catch(()=>{});if(location.pathname === '/mobile/home')fetch('/mobile/me',{credentials:'same-origin'}).then(r=>{if(!r.ok||document.getElementById('aeron-quick-menu'))return;return r.json()}).then(d=>{if(!d||document.getElementById('aeron-quick-menu'))return;const originalMenu=document.querySelector('.menu-button');if(originalMenu)originalMenu.style.display='none';const wrap=document.createElement('div');wrap.id='aeron-quick-menu';wrap.style.cssText='position:fixed;top:14px;right:14px;left:auto;z-index:99990;display:flex;flex-direction:row;align-items:center;justify-content:flex-end;gap:5px;font:14px Arial;flex-wrap:nowrap';const b=document.createElement('button');b.textContent='⋯';b.title='Mais opções';b.style.cssText='width:42px;height:42px;box-sizing:border-box;border-radius:12px;border:1px solid #b99a4e;background:#101d30;color:#e7c96d;font-size:27px;line-height:1;cursor:pointer;display:grid;place-items:center';const hamburger=document.createElement('button');hamburger.type='button';hamburger.title='Abrir navegação';hamburger.setAttribute('aria-label','Abrir navegação');hamburger.innerHTML='<span style="display:grid;gap:5px;width:19px"><i style="height:2px;background:#e7c96d;border-radius:2px"></i><i style="height:2px;background:#e7c96d;border-radius:2px"></i><i style="height:2px;background:#e7c96d;border-radius:2px"></i></span>';hamburger.style.cssText='width:42px;height:42px;box-sizing:border-box;border-radius:12px;border:1px solid #b99a4e;background:#101d30;color:#e7c96d;cursor:pointer;display:grid;place-items:center;padding:0';const m=document.createElement('div');m.style.cssText='display:none;position:absolute;right:0;top:49px;min-width:190px;background:#101d30;border:1px solid #405776;border-radius:12px;padding:8px;box-shadow:0 12px 30px #0008';[['↗ Partilhar AERON','/share-aeron'],['🎙️ Salas de voz','/voice-rooms'],['👥 Convites para grupos','/group-invites']].forEach(x=>{const a=document.createElement('a');a.href=x[1];a.textContent=x[0];a.style.cssText='display:block;padding:10px;color:#eef4ff;text-decoration:none;border-radius:8px';m.append(a)});const more=document.createElement('details');more.style.cssText='margin-top:5px;border-top:1px solid #405776;padding-top:5px';const moreSummary=document.createElement('summary');moreSummary.textContent='Mais informações';moreSummary.style.cssText='display:block;padding:10px;color:#e7c96d;font-weight:800;cursor:pointer;list-style:none';more.append(moreSummary);[['Site informativo AERON','/desktop/info'],['Termos e Condições','/desktop/terms'],['Regras da Comunidade','/desktop/community-rules'],['Regras e Termos AI','/desktop/ai-terms']].forEach(x=>{const a=document.createElement('a');a.href=x[1];a.textContent=x[0];a.style.cssText='display:block;padding:9px 10px 9px 24px;color:#eef4ff;text-decoration:none;border-radius:8px;font-size:13px';more.append(a)});m.append(more);b.onclick=()=>m.style.display=m.style.display==='block'?'none':'block';hamburger.onclick=()=>{if(typeof window.toggleMenu==='function'){window.toggleMenu();return}const menu=document.getElementById('menu')||document.querySelector('details.menu');if(menu){if(menu.tagName==='DETAILS')menu.open=!menu.open;else menu.style.display=menu.style.display==='block'?'none':'block'}};wrap.append(hamburger, b, m);document.body.append(wrap)}).catch(()=>{});async function check(){try{const u=await fetch('/api/aeron/update-check?platform=desktop&current='+encodeURIComponent(version),{credentials:'same-origin'});if(u.ok){const d=await u.json();if(d.has_update){document.getElementById('aeron-update-version').textContent='Versão '+d.version+' disponível.';document.getElementById('aeron-update-changes').textContent=d.changes||'Melhorias e correções.';document.getElementById('aeron-update-modal').style.display='grid';document.getElementById('aeron-update-now').onclick=()=>{localStorage.setItem('aeron_client_version',d.version);location.reload()};document.getElementById('aeron-update-later').onclick=()=>document.getElementById('aeron-update-modal').style.display='none'}}}catch(e){}}check();setInterval(check,120000)})();</script>'''.replace('__AERON_VERSION__', json.dumps(current))
+                script = r'''<style>#aeron-update-modal{position:fixed;inset:0;z-index:999999;background:#030712d9;display:none;place-items:center;padding:20px}#aeron-update-modal>div{max-width:520px;width:100%;background:#101d30;border:1px solid #c9a84f;border-radius:18px;padding:24px;color:#eef4ff;font:15px Arial}#aeron-update-modal button{padding:12px 16px;border:0;border-radius:9px;background:#e4c46a;font-weight:bold;cursor:pointer}</style><div id="aeron-update-modal"><div><h2>🚀 Nova atualização AERON</h2><p id="aeron-update-version"></p><pre id="aeron-update-changes" style="white-space:pre-wrap;color:#b9c8dc"></pre><button id="aeron-update-now">Atualizar e reiniciar</button><button id="aeron-update-later" style="background:#2b405e;color:white;margin-left:8px">Mais tarde</button></div></div><script id="aeron-global-update-check">(function(){const version=localStorage.getItem('aeron_client_version')||__AERON_VERSION__;fetch('/api/aeron/onboarding/status',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).then(d=>{if(d&&d.required&&location.pathname!='/onboarding/referral')location.replace('/onboarding/referral')}).catch(()=>{});if(location.pathname === '/mobile/home')fetch('/mobile/me',{credentials:'same-origin'}).then(r=>{if(!r.ok||document.getElementById('aeron-quick-menu'))return;return r.json()}).then(d=>{if(!d||document.getElementById('aeron-quick-menu'))return;const originalMenu=document.querySelector('.menu-button');if(originalMenu)originalMenu.style.display='none';const wrap=document.createElement('div');wrap.id='aeron-quick-menu';wrap.style.cssText='position:fixed;top:14px;right:14px;left:auto;z-index:99990;display:flex;flex-direction:row;align-items:center;justify-content:flex-end;gap:5px;font:14px Arial;flex-wrap:nowrap';const b=document.createElement('button');b.textContent='⋯';b.title='Mais opções';b.style.cssText='width:42px;height:42px;box-sizing:border-box;border-radius:12px;border:1px solid #b99a4e;background:#101d30;color:#e7c96d;font-size:27px;line-height:1;cursor:pointer;display:grid;place-items:center';const hamburger=document.createElement('button');hamburger.type='button';hamburger.title='Abrir navegação';hamburger.setAttribute('aria-label','Abrir navegação');hamburger.innerHTML='<span style="display:grid;gap:5px;width:19px"><i style="height:2px;background:#e7c96d;border-radius:2px"></i><i style="height:2px;background:#e7c96d;border-radius:2px"></i><i style="height:2px;background:#e7c96d;border-radius:2px"></i></span>';hamburger.style.cssText='width:42px;height:42px;box-sizing:border-box;border-radius:12px;border:1px solid #b99a4e;background:#101d30;color:#e7c96d;cursor:pointer;display:grid;place-items:center;padding:0';const m=document.createElement('div');m.style.cssText='display:none;position:absolute;right:0;top:49px;min-width:190px;background:#101d30;border:1px solid #405776;border-radius:12px;padding:8px;box-shadow:0 12px 30px #0008';[['↗ Partilhar AERON','/share-aeron'],['🎙️ Salas de voz','/voice-rooms'],['👥 Convites para grupos','/group-invites']].forEach(x=>{const a=document.createElement('a');a.href=x[1];a.textContent=x[0];a.style.cssText='display:block;padding:10px;color:#eef4ff;text-decoration:none;border-radius:8px';m.append(a)});const more=document.createElement('details');more.style.cssText='margin-top:5px;border-top:1px solid #405776;padding-top:5px';const moreSummary=document.createElement('summary');moreSummary.textContent='Mais informações';moreSummary.style.cssText='display:block;padding:10px;color:#e7c96d;font-weight:800;cursor:pointer;list-style:none';more.append(moreSummary);[['Site informativo AERON','/desktop/info'],['Termos e Condições','/desktop/terms'],['Regras da Comunidade','/desktop/community-rules'],['Regras e Termos AI','/desktop/ai-terms']].forEach(x=>{const a=document.createElement('a');a.href=x[1];a.textContent=x[0];a.style.cssText='display:block;padding:9px 10px 9px 24px;color:#eef4ff;text-decoration:none;border-radius:8px;font-size:13px';more.append(a)});m.append(more);b.onclick=()=>m.style.display=m.style.display==='block'?'none':'block';hamburger.onclick=()=>{if(typeof window.toggleMenu==='function'){window.toggleMenu();return}const menu=document.getElementById('menu')||document.querySelector('details.menu');if(menu){if(menu.tagName==='DETAILS')menu.open=!menu.open;else menu.style.display=menu.style.display==='block'?'none':'block'}};wrap.append(hamburger, b, m);document.body.append(wrap)}).catch(()=>{});function addSuggestionsToMenu(){const menu=document.getElementById('menu');if(!menu||menu.querySelector('[data-aeron-suggestions]'))return;const mode=location.pathname.startsWith('/mobile')?'mobile':location.pathname.startsWith('/tkinter')?'tkinter':'desktop';const a=document.createElement('a');a.href='/'+mode+'/suggestions';a.dataset.aeronSuggestions='1';a.textContent='✨ Sugestões';a.style.cssText='display:flex;align-items:center;gap:10px;padding:13px 15px;margin:5px 8px;border:1px solid #405776;border-radius:11px;background:#172941;color:#f0d477;text-decoration:none;font-weight:800';menu.prepend(a)}addSuggestionsToMenu();document.addEventListener('click',()=>setTimeout(addSuggestionsToMenu,80));;async function check(){try{const u=await fetch('/api/aeron/update-check?platform=desktop&current='+encodeURIComponent(version),{credentials:'same-origin'});if(u.ok){const d=await u.json();if(d.has_update){document.getElementById('aeron-update-version').textContent='Versão '+d.version+' disponível.';document.getElementById('aeron-update-changes').textContent=d.changes||'Melhorias e correções.';document.getElementById('aeron-update-modal').style.display='grid';document.getElementById('aeron-update-now').onclick=()=>{localStorage.setItem('aeron_client_version',d.version);location.reload()};document.getElementById('aeron-update-later').onclick=()=>document.getElementById('aeron-update-modal').style.display='none'}}}catch(e){}}check();setInterval(check,120000)})();</script>'''.replace('__AERON_VERSION__', json.dumps(current))
                 html = html.replace("</body>", script + "</body>")
                 response.set_data(html)
                 response.headers["Content-Length"] = str(len(response.get_data()))
