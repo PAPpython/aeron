@@ -7694,82 +7694,83 @@ def verificar_ban_ia(user):
 
 @app.route("/admin/posts/<post_id>", methods=["DELETE"])
 def admin_delete_post(post_id):
-
-    data = request.get_json(force=True)
-
-    admin_id = data.get("admin_id")
-
-    if not is_admin(admin_id):
+    # A autorização vem sempre da sessão autenticada, nunca de um ID enviado pelo browser.
+    admin = _aeron_current_user()
+    if not admin or not _aeron_is_admin(admin):
         return jsonify(error="Sem permissão"), 403
 
-    post = Post.query.get(post_id)
-
+    post = db.session.get(Post, post_id)
     if not post:
         return jsonify(error="Post não encontrado"), 404
 
-    # apagar likes
-    Like.query.filter_by(
-        post_id=post.id
-    ).delete()
+    try:
+        post_id_registo = post.id
+        comment_ids = [row.id for row in Comment.query.filter_by(post_id=post.id).all()]
+        if comment_ids:
+            CommentLike.query.filter(CommentLike.comment_id.in_(comment_ids)).delete(synchronize_session=False)
+            if "CommentReaction" in globals():
+                CommentReaction.query.filter(CommentReaction.comment_id.in_(comment_ids)).delete(synchronize_session=False)
+            Comment.query.filter(Comment.id.in_(comment_ids)).update({Comment.parent_id: None}, synchronize_session=False)
+            Comment.query.filter(Comment.id.in_(comment_ids)).delete(synchronize_session=False)
+        Like.query.filter_by(post_id=post.id).delete(synchronize_session=False)
+        Notification.query.filter_by(post_id=post.id).delete(synchronize_session=False)
+        db.session.delete(post)
+        db.session.commit()
+        registar_acao_admin(
+            admin_id=admin.id,
+            action="post_removed",
+            target_type="post",
+            target_id=post_id_registo,
+            description=f"Post {post_id_registo} removido pelo administrador"
+        )
+        return jsonify(status="ok", deleted=True)
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Erro ao apagar publicação %s pelo painel de administração", post_id)
+        return jsonify(error="Não foi possível apagar a publicação."), 500
 
-    # apagar comentários
-    Comment.query.filter_by(
-        post_id=post.id
-    ).delete()
-
-    # apagar notificações
-    Notification.query.filter_by(
-        post_id=post.id
-    ).delete()
-
-    post_id_registo = post.id
-    db.session.delete(post)
-    db.session.commit()
-
-    registar_acao_admin(
-        admin_id=admin_id,
-        action="post_removed",
-        target_type="post",
-        target_id=post_id_registo,
-        description=f"Post {post_id_registo} removido pelo administrador"
-    )
-
-    return jsonify(status="ok")
-    
 # =========================================================
 # ADMIN APAGAR COMENTÁRIO
 # =========================================================
 
 @app.route("/admin/comments/<comment_id>", methods=["DELETE"])
 def admin_delete_comment(comment_id):
-
-    data = request.get_json(force=True)
-
-    admin_id = data.get("admin_id")
-
-    if not is_admin(admin_id):
+    admin = _aeron_current_user()
+    if not admin or not _aeron_is_admin(admin):
         return jsonify(error="Sem permissão"), 403
 
-    comment = Comment.query.get(comment_id)
-
+    comment = db.session.get(Comment, comment_id)
     if not comment:
         return jsonify(error="Comentário não encontrado"), 404
 
-    comment_id_registo = comment.id
-    CommentLike.query.filter_by(comment_id=comment.id).delete()
-
-    db.session.delete(comment)
-    db.session.commit()
-    
-    registar_acao_admin(
-        admin_id=admin_id,
-        action="comment_removed",
-        target_type="comment",
-        target_id=comment_id_registo,
-        description=f"Comentário {comment_id_registo} removido pelo administrador"
-    )
-    
-    return jsonify(status="ok")
+    try:
+        comment_id_registo = comment.id
+        ids = {comment.id}
+        changed = True
+        while changed:
+            children = [row.id for row in Comment.query.filter(Comment.parent_id.in_(ids)).all()] if ids else []
+            novos = set(children) - ids
+            changed = bool(novos)
+            ids.update(novos)
+        CommentLike.query.filter(CommentLike.comment_id.in_(ids)).delete(synchronize_session=False)
+        if "CommentReaction" in globals():
+            CommentReaction.query.filter(CommentReaction.comment_id.in_(ids)).delete(synchronize_session=False)
+        Notification.query.filter(Notification.comment_id.in_(ids)).delete(synchronize_session=False)
+        Comment.query.filter(Comment.id.in_(ids)).update({Comment.parent_id: None}, synchronize_session=False)
+        Comment.query.filter(Comment.id.in_(ids)).delete(synchronize_session=False)
+        db.session.commit()
+        registar_acao_admin(
+            admin_id=admin.id,
+            action="comment_removed",
+            target_type="comment",
+            target_id=comment_id_registo,
+            description=f"Comentário {comment_id_registo} removido pelo administrador"
+        )
+        return jsonify(status="ok", deleted=True)
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Erro ao apagar comentário %s pelo painel de administração", comment_id)
+        return jsonify(error="Não foi possível apagar o comentário."), 500
     
 # =========================================================
 # BANIR USER
@@ -18825,6 +18826,7 @@ def mobile_me():
         "moedas": getattr(user, "moedas", 0) or 0,
         "verified": _aeron_atualizar_selo_verificado(user),
         "role": getattr(user, "role", "user") or "user",
+        "is_admin": bool(_aeron_is_admin(user)),
         "public_role": ((getattr(UserProfileExtra.query.filter_by(user_id=user.id).first(), "public_role", None)) if UserProfileExtra.query.filter_by(user_id=user.id).first() else None),
         "professional_account": bool(getattr(UserProfileExtra.query.filter_by(user_id=user.id).first(), "professional_account", False)) if UserProfileExtra.query.filter_by(user_id=user.id).first() else False,
         "professional_category": getattr(UserProfileExtra.query.filter_by(user_id=user.id).first(), "professional_category", None) if UserProfileExtra.query.filter_by(user_id=user.id).first() else None,
@@ -23208,6 +23210,27 @@ def aeron_mobile_home():
                 ).length;
             }
 
+            function aeronCopiarIdAdmin(valor, tipo) {
+                const texto = String(valor ?? "");
+                if (!texto) return;
+                const confirmar = () => alert("ID de " + tipo + " copiado.");
+                if (navigator.clipboard && window.isSecureContext) {
+                    navigator.clipboard.writeText(texto).then(confirmar).catch(() => aeronCopiarIdAdminFallback(texto, tipo));
+                } else {
+                    aeronCopiarIdAdminFallback(texto, tipo);
+                }
+            }
+
+            function aeronCopiarIdAdminFallback(texto, tipo) {
+                const campo = document.createElement("textarea");
+                campo.value = texto; campo.setAttribute("readonly", "");
+                campo.style.position = "fixed"; campo.style.opacity = "0";
+                document.body.appendChild(campo); campo.select();
+                let copiado = false;
+                try { copiado = document.execCommand("copy"); } catch (_) {}
+                campo.remove();
+                alert(copiado ? "ID de " + tipo + " copiado." : "Não foi possível copiar automaticamente. ID: " + texto);
+            }
 
             // =============================================
             // CARTÃO DE PUBLICAÇÃO
@@ -23271,6 +23294,18 @@ def aeron_mobile_home():
 
                 card.className = "post";
                 card.dataset.postId = String(post.id || "");
+                if (utilizador && utilizador.is_admin && post.id) {
+                    const adminIdBox = document.createElement("div");
+                    adminIdBox.style.cssText = "display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 9px;padding:7px 9px;border:1px dashed #b58b3b;border-radius:8px;background:#241d0d;color:#f5d98b;font-size:11px";
+                    const adminIdText = document.createElement("span");
+                    adminIdText.textContent = "ID do post: " + String(post.id);
+                    const adminIdCopy = document.createElement("button");
+                    adminIdCopy.type = "button"; adminIdCopy.textContent = "📋 Copiar ID";
+                    adminIdCopy.style.cssText = "border:1px solid #806b35;border-radius:6px;padding:4px 8px;background:#3a2d12;color:#ffe7a3;cursor:pointer";
+                    adminIdCopy.addEventListener("click", event => { event.stopPropagation(); aeronCopiarIdAdmin(post.id, "post"); });
+                    adminIdBox.append(adminIdText, adminIdCopy);
+                    card.appendChild(adminIdBox);
+                }
                 if (post.sponsored) {
                     card.style.border = "1px solid #d6ad42";
                     card.style.background = "linear-gradient(145deg,#241d0d,#101d30 58%)";
@@ -23513,19 +23548,22 @@ def aeron_mobile_home():
                 stats.appendChild(reactionButton);
                 stats.appendChild(comentarios);
 
-                const verGostos = document.createElement("button");
-                verGostos.className = "like-button";
-                verGostos.textContent = "Ver quem gostou";
-                verGostos.onclick = async () => {
-                    try {
-                        const r = await fetch("/posts/" + encodeURIComponent(post.id) + "/likes", {credentials:"same-origin"});
-                        const d = await r.json();
-                        if (!r.ok) { alert(d.msg || "Não foi possível carregar os gostos."); return; }
-                        const pessoas = (d.users || []).map(x => (x.nome || x.username) + " (@" + x.username + ")");
-                        alert(pessoas.length ? "Gostaram desta publicação:\\n\\n" + pessoas.join("\\n") : "Ainda ninguém gostou desta publicação.");
-                    } catch (e) { alert("Erro de ligação."); }
-                };
-                stats.appendChild(verGostos);
+                if (utilizador && utilizador.id && String(autorIdPost(post)) === String(utilizador.id)) {
+                    const verGostos = document.createElement("button");
+                    verGostos.className = "like-button";
+                    verGostos.type = "button";
+                    verGostos.textContent = "Ver quem gostou";
+                    verGostos.onclick = async () => {
+                        try {
+                            const r = await fetch("/posts/" + encodeURIComponent(post.id) + "/likes", {credentials:"same-origin"});
+                            const d = await r.json();
+                            if (!r.ok) { alert(d.msg || "Não foi possível carregar os gostos."); return; }
+                            const pessoas = (d.users || []).map(x => (x.nome || x.username) + " (@" + x.username + ")");
+                            alert(pessoas.length ? "Gostaram desta publicação:\n\n" + pessoas.join("\n") : "Ainda ninguém gostou desta publicação.");
+                        } catch (e) { alert("Erro de ligação."); }
+                    };
+                    stats.appendChild(verGostos);
+                }
 
                 if (
                     permitirApagar &&
@@ -23589,6 +23627,18 @@ def aeron_mobile_home():
                             const author=document.createElement("strong"); author.textContent=(c.autor?.nome||c.autor?.username||"Utilizador")+" · @"+(c.autor?.username||"");
                             const body=document.createElement("p"); body.textContent=c.texto||""; body.style.cssText="white-space:pre-wrap;margin:7px 0;color:#dbe5f2";
                             const date=document.createElement("small"); date.textContent=c.data||""; date.style.color="#93a6c0"; item.append(author,body,date);
+                            if (utilizador && utilizador.is_admin && c.id) {
+                                const adminCommentId = document.createElement("div");
+                                adminCommentId.style.cssText = "display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-top:6px;color:#f5d98b;font-size:11px";
+                                const adminCommentIdText = document.createElement("span");
+                                adminCommentIdText.textContent = "ID do comentário: " + String(c.id);
+                                const adminCommentCopy = document.createElement("button");
+                                adminCommentCopy.type = "button"; adminCommentCopy.textContent = "📋 Copiar ID";
+                                adminCommentCopy.style.cssText = buttonStyle + "margin:0;padding:3px 7px;color:#ffe7a3;border-color:#806b35";
+                                adminCommentCopy.addEventListener("click", event => { event.stopPropagation(); aeronCopiarIdAdmin(c.id, "comentário"); });
+                                adminCommentId.append(adminCommentIdText, adminCommentCopy);
+                                item.appendChild(adminCommentId);
+                            }
                             const actions=document.createElement("div"); actions.style.cssText="display:flex;gap:3px;flex-wrap:wrap";
                             const like=document.createElement("button"); like.type="button"; like.style.cssText=buttonStyle; like.textContent=(c.liked_by_me?"♥":"♡")+" Gostar · "+(Number(c.likes)||0); like.onclick=async()=>{try{const rr=await fetch("/comments/"+encodeURIComponent(c.id)+"/like",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({})});const dd=await rr.json();if(!rr.ok)throw Error(dd.error||"Não foi possível curtir.");await load()}catch(e){alert(e.message)}}; actions.appendChild(like);
                             const react=document.createElement("button"); react.type="button"; react.style.cssText=buttonStyle; react.textContent=c.my_reaction?"☺ "+c.my_reaction:"☺ Reagir"; react.onclick=()=>{const old=item.querySelector(".aeron-comment-reaction-picker");if(old){old.remove();return;}const picker=document.createElement("div");picker.className="aeron-comment-reaction-picker";picker.style.cssText="display:flex;gap:5px;flex-wrap:wrap;margin-top:6px";["👍","❤️","😂","😮","😢","🙏","🔥","👏","😍","🎉"].forEach(emoji=>{const b=document.createElement("button");b.type="button";b.textContent=emoji;b.style.cssText=buttonStyle+"font-size:18px";b.onclick=async()=>{try{const rr=await fetch("/comments/"+encodeURIComponent(c.id)+"/reaction",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({emoji})});const dd=await rr.json();if(!rr.ok)throw Error(dd.error||"Não foi possível reagir.");await load()}catch(e){alert(e.message)}};picker.appendChild(b)});const remove=document.createElement("button");remove.type="button";remove.textContent="× Remover";remove.style.cssText=buttonStyle;remove.onclick=async()=>{try{const rr=await fetch("/comments/"+encodeURIComponent(c.id)+"/reaction",{method:"DELETE",credentials:"same-origin"});if(!rr.ok)throw Error("Não foi possível remover a reação.");await load()}catch(e){alert(e.message)}};picker.appendChild(remove);item.appendChild(picker)}; actions.appendChild(react);
