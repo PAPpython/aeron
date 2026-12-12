@@ -1980,6 +1980,17 @@ class CommentLike(db.Model):
     user_id = db.Column(db.Integer, db.ForeignKey("users.id"))
 
 
+class CommentReaction(db.Model):
+    """Uma reação emoji por utilizador e comentário, separada do gosto simples."""
+    __tablename__ = "comment_reactions"
+    id = db.Column(db.Integer, primary_key=True)
+    comment_id = db.Column(db.String, db.ForeignKey("comments.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    emoji = db.Column(db.String(16), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    __table_args__ = (db.UniqueConstraint("comment_id", "user_id", name="uq_comment_reaction_user"),)
+
+
 class Follow(db.Model):
     __tablename__ = "follows"
 
@@ -5343,20 +5354,12 @@ def inbox(user_id):
 def like_comment(comment_id):
 
     data = request.get_json(silent=True) or {}
-    user_id = data.get("user_id")
-
-    if user_id is None:
-        return jsonify(error="user_id obrigatório"), 400
-
-    try:
-        user_id = int(user_id)
-    except (TypeError, ValueError):
-        return jsonify(error="user_id inválido"), 400
-
-    user = db.session.get(User, user_id)
-
+    user = mobile_user_atual()
     if not user:
-        return jsonify(error="Utilizador não encontrado"), 404
+        return jsonify(error="Inicia sessão para curtir comentários."), 401
+    user_id = int(user.id)
+    if data.get("user_id") is not None and str(data.get("user_id")) != str(user_id):
+        return jsonify(error="Sem permissão."), 403
 
     comment = db.session.get(Comment, comment_id)
 
@@ -5432,6 +5435,83 @@ def like_comment(comment_id):
         )
 
         return jsonify(error="Não foi possível atualizar o gosto"), 500
+
+
+# ================= APAGAR / REAGIR A COMENTÁRIOS =================
+@app.route("/comments/<comment_id>", methods=["DELETE"])
+def apagar_comentario(comment_id):
+    user = mobile_user_atual()
+    if not user:
+        return jsonify(error="Inicia sessão para apagar comentários."), 401
+    comment = db.session.get(Comment, comment_id)
+    if not comment:
+        return jsonify(error="Comentário não encontrado."), 404
+    post = db.session.get(Post, comment.post_id)
+    if not post:
+        return jsonify(error="Publicação não encontrada."), 404
+    if user.id not in (comment.autor_id, post.autor_id) and not _aeron_is_admin(user):
+        return jsonify(error="Só o autor do comentário ou o autor da publicação pode apagá-lo."), 403
+    # Apagar também as respostas descendentes e respetivas interações.
+    ids = {comment.id}
+    changed = True
+    while changed:
+        children = [x.id for x in Comment.query.filter(Comment.parent_id.in_(ids)).all()] if ids else []
+        new_ids = set(children) - ids
+        changed = bool(new_ids)
+        ids.update(new_ids)
+    try:
+        CommentLike.query.filter(CommentLike.comment_id.in_(ids)).delete(synchronize_session=False)
+        if "CommentReaction" in globals():
+            CommentReaction.query.filter(CommentReaction.comment_id.in_(ids)).delete(synchronize_session=False)
+        Notification.query.filter(Notification.comment_id.in_(ids)).delete(synchronize_session=False)
+        # Quebrar a autorreferência antes da remoção em bases com FK restritiva.
+        Comment.query.filter(Comment.id.in_(ids)).update({Comment.parent_id: None}, synchronize_session=False)
+        Comment.query.filter(Comment.id.in_(ids)).delete(synchronize_session=False)
+        db.session.commit()
+        return jsonify(status="ok", deleted=True)
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Erro ao apagar comentário %s", comment_id)
+        return jsonify(error="Não foi possível apagar o comentário."), 500
+
+@app.route("/comments/<comment_id>/reaction", methods=["POST", "DELETE"])
+def reagir_a_comentario(comment_id):
+    user = mobile_user_atual()
+    if not user:
+        return jsonify(error="Inicia sessão para reagir a comentários."), 401
+    comment = db.session.get(Comment, comment_id)
+    if not comment:
+        return jsonify(error="Comentário não encontrado."), 404
+    post = db.session.get(Post, comment.post_id)
+    author = db.session.get(User, comment.autor_id)
+    post_author = db.session.get(User, post.autor_id) if post else None
+    if _aeron_is_bot_account(author) or _aeron_is_bot_account(post_author):
+        return jsonify(error="A conta AERON BOT não permite interações."), 403
+    if existe_bloqueio(user.id, comment.autor_id) or (post and existe_bloqueio(user.id, post.autor_id)):
+        return jsonify(error="Não podes reagir a este comentário."), 403
+    try:
+        current = CommentReaction.query.filter_by(comment_id=comment.id, user_id=user.id).first()
+        if request.method == "DELETE" or bool((request.get_json(silent=True) or {}).get("remove")):
+            if current:
+                db.session.delete(current)
+            db.session.commit()
+            return jsonify(status="ok", removed=True)
+        data = request.get_json(silent=True) or {}
+        emoji = str(data.get("emoji") or "").strip()
+        allowed = {"👍", "❤️", "😂", "😮", "😢", "🙏", "🔥", "👏", "😍", "🎉"}
+        if emoji not in allowed:
+            return jsonify(error="Reação não permitida."), 400
+        if current:
+            current.emoji = emoji
+            current.created_at = datetime.utcnow()
+        else:
+            db.session.add(CommentReaction(comment_id=comment.id, user_id=user.id, emoji=emoji))
+        db.session.commit()
+        return jsonify(status="ok", emoji=emoji)
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Erro ao reagir ao comentário %s", comment_id)
+        return jsonify(error="Não foi possível guardar a reação."), 500
 
 
 # ================= DENUNCIAR PUBLICAÇÃO =================
@@ -5952,7 +6032,8 @@ def listar_comentarios(post_id):
             app.logger.exception("Erro ao criar comentário")
             return jsonify(error="Não foi possível publicar o comentário."), 500
 
-    viewer_id = request.args.get("viewer_id", type=int)
+    viewer = mobile_user_atual()
+    viewer_id = int(viewer.id) if viewer else None
 
     comments = Comment.query.filter_by(
         post_id=post_id
@@ -5987,9 +6068,11 @@ def listar_comentarios(post_id):
 
             "data": c.data.strftime("%d/%m/%Y %H:%M"),
 
-            "likes": CommentLike.query.filter_by(
-                comment_id=c.id
-            ).count(),
+            "likes": CommentLike.query.filter_by(comment_id=c.id).count(),
+            "parent_id": c.parent_id,
+            "liked_by_me": bool(viewer_id and CommentLike.query.filter_by(comment_id=c.id, user_id=viewer_id).first()),
+            "my_reaction": (lambda x: x.emoji if x else None)(CommentReaction.query.filter_by(comment_id=c.id, user_id=viewer_id).first()) if viewer_id else None,
+            "can_delete": bool(viewer_id and (viewer_id == c.autor_id or (db.session.get(Post, c.post_id) and viewer_id == db.session.get(Post, c.post_id).autor_id) or _aeron_is_admin(db.session.get(User, viewer_id)))),
 
             "autor": {
                 "id": autor.id,
@@ -22345,6 +22428,7 @@ def aeron_mobile_home():
                         </div>
                     </div>
                     <div id="chat-history" style="max-height:52vh;min-height:180px;overflow-y:auto;margin:15px 0;overscroll-behavior:contain"></div>
+                    <div id="chat-reply-preview" hidden style="margin:8px 0;padding:9px 12px;border-left:3px solid #d7b85f;background:#0b1728;border-radius:8px;color:#dbe5f2"><span id="chat-reply-text"></span><button type="button" onclick="cancelarRespostaMensagemAeron()" style="float:right;background:#263d5b;color:white;border:0;border-radius:6px;padding:3px 8px;cursor:pointer">✕</button></div>
                     <form id="chat-form" class="aeron-chat-composer" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:9px;border:1px solid #334155;border-radius:18px;background:#101b2c">
                         <div class="aeron-clip-wrap">
                             <button class="aeron-clip-button" type="button" title="Anexar ficheiro" aria-label="Anexar ficheiro" onclick="alternarMenuAnexos()">＋</button>
@@ -23418,7 +23502,7 @@ def aeron_mobile_home():
             }
 
 
-            // Comentários: janela dedicada com lista e formulário de publicação.
+            // Comentários: gostos, reações, respostas e remoção com permissões verificadas no servidor.
             async function abrirComentariosPublicacao(post) {
                 const existing = document.getElementById("aeron-comments-modal");
                 if (existing) existing.remove();
@@ -23426,17 +23510,18 @@ def aeron_mobile_home():
                 overlay.id = "aeron-comments-modal";
                 overlay.style.cssText = "position:fixed;inset:0;z-index:2147482000;background:#020617dd;display:flex;align-items:center;justify-content:center;padding:16px";
                 const panel = document.createElement("section");
-                panel.style.cssText = "width:min(650px,100%);max-height:88vh;display:flex;flex-direction:column;background:#101d30;border:1px solid #526b8d;border-radius:16px;padding:18px;color:#eef4ff;box-shadow:0 20px 70px #000a";
-                const title = document.createElement("h2"); title.textContent = "Comentários"; title.style.cssText = "margin:0 0 12px;color:#e7c96d";
+                panel.style.cssText = "width:min(700px,100%);max-height:88vh;display:flex;flex-direction:column;background:#101d30;border:1px solid #526b8d;border-radius:16px;padding:18px;color:#eef4ff;box-shadow:0 20px 70px #000a";
                 const close = document.createElement("button"); close.type="button"; close.textContent="✕"; close.style.cssText="align-self:flex-end;background:#263d5b;color:white;border:0;border-radius:8px;padding:8px 12px;cursor:pointer"; close.onclick=()=>overlay.remove();
+                const title = document.createElement("h2"); title.textContent = "Comentários"; title.style.cssText = "margin:0 0 12px;color:#e7c96d";
                 const list = document.createElement("div"); list.style.cssText="overflow:auto;min-height:120px;flex:1;padding:8px 2px";
-                const form = document.createElement("form"); form.style.cssText="display:flex;gap:8px;margin-top:12px";
+                const replyNotice = document.createElement("div"); replyNotice.style.cssText="display:none;margin-top:10px;padding:8px 10px;border-left:3px solid #d7b85f;background:#0b1728;color:#dbe5f2;border-radius:8px";
+                const form = document.createElement("form"); form.style.cssText="display:flex;gap:8px;margin-top:10px";
                 const input = document.createElement("textarea"); input.required=true; input.maxLength=4000; input.placeholder="Escreve um comentário..."; input.style.cssText="flex:1;min-height:62px;resize:vertical;padding:10px;border-radius:9px;background:#081322;color:white;border:1px solid #405776";
                 const send = document.createElement("button"); send.type="submit"; send.textContent="Comentar"; send.style.cssText="padding:10px 14px;border:0;border-radius:9px;background:#d7b85f;color:#101827;font-weight:900;cursor:pointer";
-                form.append(input,send);
-                panel.append(close,title,list,form); overlay.appendChild(panel);
-                overlay.addEventListener("click",e=>{if(e.target===overlay)overlay.remove()});
-                document.body.appendChild(overlay);
+                form.append(input,send); panel.append(close,title,list,replyNotice,form); overlay.appendChild(panel);
+                overlay.addEventListener("click",e=>{if(e.target===overlay)overlay.remove()}); document.body.appendChild(overlay);
+                let replyParentId = null;
+                const buttonStyle = "border:1px solid #38516f;border-radius:8px;padding:6px 9px;background:#172a42;color:#dbeafe;cursor:pointer;font-size:12px;margin:5px 5px 0 0";
                 const load = async () => {
                     list.textContent="A carregar comentários...";
                     try {
@@ -23444,23 +23529,32 @@ def aeron_mobile_home():
                         const data=await r.json(); if(!r.ok) throw new Error(data.error||"Não foi possível carregar comentários.");
                         list.innerHTML="";
                         if(!data.length){list.textContent="Ainda não existem comentários. Sê o primeiro a comentar.";return;}
-                        data.forEach(c=>{
-                            const item=document.createElement("article"); item.style.cssText="padding:11px 9px;border-bottom:1px solid #2b405e";
+                        const byId = new Map(data.map(c=>[String(c.id),c]));
+                        const children = new Map();
+                        data.forEach(c=>{const key=c.parent_id?String(c.parent_id):"root";if(!children.has(key))children.set(key,[]);children.get(key).push(c)});
+                        const render = (c,depth=0) => {
+                            const item=document.createElement("article"); item.style.cssText="padding:11px 9px;border-bottom:1px solid #2b405e;margin-left:"+Math.min(depth,4)*22+"px;background:"+(depth?"#0d192a":"transparent")+";border-radius:9px";
                             const author=document.createElement("strong"); author.textContent=(c.autor?.nome||c.autor?.username||"Utilizador")+" · @"+(c.autor?.username||"");
                             const body=document.createElement("p"); body.textContent=c.texto||""; body.style.cssText="white-space:pre-wrap;margin:7px 0;color:#dbe5f2";
-                            const date=document.createElement("small"); date.textContent=c.data||""; date.style.color="#93a6c0";
-                            item.append(author,body,date);list.appendChild(item);
-                        });
+                            const date=document.createElement("small"); date.textContent=c.data||""; date.style.color="#93a6c0"; item.append(author,body,date);
+                            const actions=document.createElement("div"); actions.style.cssText="display:flex;gap:3px;flex-wrap:wrap";
+                            const like=document.createElement("button"); like.type="button"; like.style.cssText=buttonStyle; like.textContent=(c.liked_by_me?"♥":"♡")+" Gostar · "+(Number(c.likes)||0); like.onclick=async()=>{try{const rr=await fetch("/comments/"+encodeURIComponent(c.id)+"/like",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({})});const dd=await rr.json();if(!rr.ok)throw Error(dd.error||"Não foi possível curtir.");await load()}catch(e){alert(e.message)}}; actions.appendChild(like);
+                            const react=document.createElement("button"); react.type="button"; react.style.cssText=buttonStyle; react.textContent=c.my_reaction?"☺ "+c.my_reaction:"☺ Reagir"; react.onclick=()=>{const old=item.querySelector(".aeron-comment-reaction-picker");if(old){old.remove();return;}const picker=document.createElement("div");picker.className="aeron-comment-reaction-picker";picker.style.cssText="display:flex;gap:5px;flex-wrap:wrap;margin-top:6px";["👍","❤️","😂","😮","😢","🙏","🔥","👏","😍","🎉"].forEach(emoji=>{const b=document.createElement("button");b.type="button";b.textContent=emoji;b.style.cssText=buttonStyle+"font-size:18px";b.onclick=async()=>{try{const rr=await fetch("/comments/"+encodeURIComponent(c.id)+"/reaction",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({emoji})});const dd=await rr.json();if(!rr.ok)throw Error(dd.error||"Não foi possível reagir.");await load()}catch(e){alert(e.message)}};picker.appendChild(b)});const remove=document.createElement("button");remove.type="button";remove.textContent="× Remover";remove.style.cssText=buttonStyle;remove.onclick=async()=>{try{const rr=await fetch("/comments/"+encodeURIComponent(c.id)+"/reaction",{method:"DELETE",credentials:"same-origin"});if(!rr.ok)throw Error("Não foi possível remover a reação.");await load()}catch(e){alert(e.message)}};picker.appendChild(remove);item.appendChild(picker)}; actions.appendChild(react);
+                            const reply=document.createElement("button"); reply.type="button"; reply.style.cssText=buttonStyle; reply.textContent="↩ Responder"; reply.onclick=()=>{replyParentId=c.id;replyNotice.style.display="block";replyNotice.textContent="A responder a @"+(c.autor?.username||"utilizador")+" · ";const cancel=document.createElement("button");cancel.type="button";cancel.textContent="Cancelar";cancel.style.cssText=buttonStyle;cancel.onclick=()=>{replyParentId=null;replyNotice.style.display="none"};replyNotice.appendChild(cancel);input.focus()}; actions.appendChild(reply);
+                            if(c.can_delete){const del=document.createElement("button");del.type="button";del.style.cssText=buttonStyle+"color:#ffb4b4;border-color:#78434a";del.textContent="🗑 Apagar";del.onclick=async()=>{if(!confirm("Queres apagar este comentário? As respostas associadas também serão apagadas."))return;try{const rr=await fetch("/comments/"+encodeURIComponent(c.id),{method:"DELETE",credentials:"same-origin"});const dd=await rr.json();if(!rr.ok)throw Error(dd.error||"Não foi possível apagar.");if(String(replyParentId)===String(c.id)){replyParentId=null;replyNotice.style.display="none"}await load();await carregarFeed()}catch(e){alert(e.message)}};actions.appendChild(del)}
+                            item.appendChild(actions); list.appendChild(item);
+                            (children.get(String(c.id))||[]).forEach(child=>render(child,depth+1));
+                        };
+                        (children.get("root")||[]).forEach(c=>render(c,0));
                     } catch(e){list.textContent=e.message||"Erro ao carregar comentários."}
                 };
                 form.addEventListener("submit",async e=>{
-                    e.preventDefault(); const text=input.value.trim(); if(!text)return;
-                    send.disabled=true;
+                    e.preventDefault(); const text=input.value.trim(); if(!text)return; send.disabled=true;
                     try{
-                        const r=await fetch("/posts/"+encodeURIComponent(post.id)+"/comments",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({texto:text})});
+                        const payload={texto:text}; if(replyParentId)payload.parent_id=replyParentId;
+                        const r=await fetch("/posts/"+encodeURIComponent(post.id)+"/comments",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
                         const d=await r.json();if(!r.ok)throw new Error(d.error||"Não foi possível comentar.");
-                        input.value="";await load();const count=overlay.closest(".post")?.querySelector(".post-stats button");
-                        await carregarFeed();
+                        input.value="";replyParentId=null;replyNotice.style.display="none";await load();await carregarFeed();
                     }catch(err){alert(err.message||"Erro ao comentar.")}finally{send.disabled=false}
                 });
                 await load();
@@ -24682,6 +24776,16 @@ def aeron_mobile_home():
                 document.getElementById("message-chat").style.display = "none";
             }
 
+            let aeronReplyTarget = null;
+            function responderMensagemAeron(m){
+                if(!m || m.deleted_for_everyone){return;}
+                aeronReplyTarget={id:m.id,text:String(m.texto||"Mensagem")};
+                const preview=document.getElementById("chat-reply-preview"),label=document.getElementById("chat-reply-text");
+                if(label)label.textContent="A responder a: "+aeronReplyTarget.text.slice(0,180);
+                if(preview)preview.hidden=false;
+                const input=document.getElementById("chat-input");if(input)input.focus();
+            }
+            function cancelarRespostaMensagemAeron(){aeronReplyTarget=null;const preview=document.getElementById("chat-reply-preview");if(preview)preview.hidden=true;}
             async function carregarHistoricoConversa() {
                 if (!conversaAtual || !conversaAtual.id || !(await garantirUtilizadorAtual())) return;
                 const box = document.getElementById("chat-history");
@@ -24697,6 +24801,7 @@ def aeron_mobile_home():
                         if (m.deleted_for_everyone) {
                             const removed=document.createElement("div");removed.textContent="🚫 Mensagem apagada";removed.style.cssText="color:#aab6c7;font-style:italic;font-size:13px";bubble.appendChild(removed);
                         } else {
+                            if(m.reply_to){const quote=document.createElement("div");quote.textContent="↩ "+(m.reply_to.texto||"Mensagem original");quote.style.cssText="padding:7px 9px;margin-bottom:8px;border-left:3px solid #d7b85f;background:#0b1728;border-radius:7px;color:#b9c9dc;font-size:12px;white-space:pre-wrap";bubble.appendChild(quote);}
                             if (m.tipo === "call_invite" && m.private_call_id) {const callId=m.private_call_id;const card=document.createElement("div");card.style.cssText="border:2px solid #4b83d0;border-radius:13px;padding:13px;background:#10233b";const heading=document.createElement("strong");heading.textContent=m.texto||"📞 Convite para chamada";card.appendChild(heading);const accept=document.createElement("button");accept.textContent="Atender";accept.style.cssText="background:#2875d2;color:white;border:0;border-radius:8px;padding:9px 13px;margin:8px 8px 0 0;cursor:pointer";accept.onclick=async()=>{if(accept.disabled)return;accept.disabled=true;reject.disabled=true;accept.textContent="A ligar…";const callWindow=window.open('about:blank','_blank');try{const rr=await fetch("/api/aeron/private-calls/"+encodeURIComponent(callId)+"/respond",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"accept"})});const dd=await rr.json().catch(()=>({}));if(!rr.ok)throw Error(dd.error||"Não foi possível atender.");const destination="/private-call/"+encodeURIComponent(callId);if(callWindow){callWindow.opener=null;callWindow.location.href=destination;}else{window.location.href=destination;}}catch(e){if(callWindow)callWindow.close();accept.disabled=false;reject.disabled=false;accept.textContent="Atender";alert(e.message)}};card.appendChild(accept);const reject=document.createElement("button");reject.textContent="Recusar";reject.style.cssText="background:#34445c;color:white;border:0;border-radius:8px;padding:9px 13px;cursor:pointer";reject.onclick=async()=>{if(reject.disabled)return;accept.disabled=true;reject.disabled=true;reject.textContent="A recusar…";try{const rr=await fetch("/api/aeron/private-calls/"+encodeURIComponent(callId)+"/respond",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"decline"})});const dd=await rr.json().catch(()=>({}));if(!rr.ok)throw Error(dd.error||"Não foi possível recusar.");reject.textContent="Recusada";accept.textContent="Indisponível";}catch(e){accept.disabled=false;reject.disabled=false;reject.textContent="Recusar";alert(e.message)}};card.appendChild(reject);bubble.appendChild(card);}
                             else if (m.tipo === "group_invite" && m.group_invite_id) {const card=document.createElement("div");card.style.cssText="border:2px solid #4b83d0;border-radius:13px;padding:13px;background:#10233b";const heading=document.createElement("strong");heading.textContent="👥 Convite para grupo";card.appendChild(heading);const detail=document.createElement("p");detail.textContent=m.texto||"Foste convidado para um grupo AERON.";card.appendChild(detail);const accept=document.createElement("button");accept.textContent="Aceitar";accept.style.cssText="background:#2875d2;color:white;border:0;border-radius:8px;padding:9px 13px;margin-right:8px;cursor:pointer";accept.onclick=async()=>{const rr=await fetch("/api/aeron/group-invites/"+m.group_invite_id+"/respond",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"accept"})});const dd=await rr.json();if(!rr.ok)alert(dd.error||"Não foi possível aceitar.");else{accept.disabled=true;ignore.disabled=true;accept.textContent="Aceite";await carregarHistoricoConversa()}};const ignore=document.createElement("button");ignore.textContent="Ignorar";ignore.style.cssText="background:#34445c;color:white;border:0;border-radius:8px;padding:9px 13px;cursor:pointer";ignore.onclick=async()=>{const rr=await fetch("/api/aeron/group-invites/"+m.group_invite_id+"/respond",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"reject"})});const dd=await rr.json();if(!rr.ok)alert(dd.error||"Não foi possível ignorar.");else{accept.disabled=true;ignore.disabled=true;ignore.textContent="Ignorado"}};card.append(accept,ignore);bubble.appendChild(card);}
                             else if (m.tipo === "image" && m.media_url) {const img=document.createElement("img");img.src="/messages/media/"+encodeURIComponent(m.id);img.alt="Fotografia recebida";img.loading="lazy";img.style.cssText="display:block;max-width:100%;max-height:360px;border-radius:10px";bubble.appendChild(img);}
@@ -24727,6 +24832,7 @@ def aeron_mobile_home():
                             const small=document.createElement("small");small.style.cssText="display:block;color:#94a3b8;margin-top:6px;font-size:10px";small.textContent=(m.data||"")+(minha?(m.lida?" · Visto"+(m.read_at?" às "+new Date(m.read_at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):""):m.delivered_at?" · Entregue":" · Enviada"):"");bubble.appendChild(small);
                             if(m.reactions&&m.reactions.length){const rr=document.createElement("div");rr.style.cssText="display:flex;gap:5px;margin-top:5px;flex-wrap:wrap";m.reactions.forEach(x=>{const b=document.createElement("span");b.textContent=x.emoji+" "+x.count;b.style.cssText="background:#0b1220;border-radius:12px;padding:3px 7px;font-size:12px";rr.appendChild(b)});bubble.appendChild(rr);}
                             const actions=document.createElement("div");actions.className="aeron-message-actions";
+                            if(m.texto && !m.deleted_for_everyone){const reply=document.createElement("button");reply.type="button";reply.className="aeron-message-action";reply.textContent="↩";reply.title="Responder à mensagem";reply.setAttribute("aria-label","Responder à mensagem");reply.onclick=()=>responderMensagemAeron(m);actions.appendChild(reply);}
                             if(m.texto){const copy=document.createElement("button");copy.type="button";copy.className="aeron-message-action";copy.textContent="📋";copy.title="Copiar mensagem";copy.setAttribute("aria-label","Copiar mensagem");copy.onclick=()=>navigator.clipboard?.writeText(m.texto).catch(()=>{});actions.appendChild(copy);}
                             const react=document.createElement("button");react.type="button";react.className="aeron-message-action";react.textContent="☺+";react.title="Adicionar ou retirar reação";react.setAttribute("aria-label","Reagir à mensagem");react.onclick=()=>alternarSeletorReacao(m.id,actions,m.my_reaction||"");actions.appendChild(react);
                             const del=document.createElement("button");del.type="button";del.className="aeron-message-action";del.textContent="🗑️";del.title="Apagar mensagem";del.setAttribute("aria-label","Apagar mensagem");del.onclick=()=>alternarOpcoesApagar(m.id,minha,actions);actions.appendChild(del);
@@ -24762,10 +24868,10 @@ def aeron_mobile_home():
                 const input = document.getElementById("chat-input");
                 const texto = input.value.trim(); if (!texto) return;
                 try {
-                    const r = await fetch("/messages/send", {method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({from_user_id:utilizador.id,to_user_id:conversaAtual.id,texto})});
+                    const r = await fetch("/messages/send", {method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({from_user_id:utilizador.id,to_user_id:conversaAtual.id,texto,reply_to_id:aeronReplyTarget?aeronReplyTarget.id:null})});
                     const d = await r.json();
                     if (!r.ok) { alert(d.error || "Não foi possível enviar a mensagem."); return; }
-                    input.value = ""; await carregarHistoricoConversa();
+                    input.value = ""; cancelarRespostaMensagemAeron(); await carregarHistoricoConversa();
                 } catch (e) { alert("Erro de ligação ao servidor."); }
             });
 
@@ -29211,7 +29317,7 @@ def aeron_desktop_public_profile(identifier):
     role_badges = _aeron_public_badges(target)
     badge_palette = {"bot": ("AERON BOT", "background:#123d68;color:#d8ecff;border:1px solid #4d9ce0"), "admin": ("ADMIN", "background:#6b4b12;color:#ffe08a;border:1px solid #d6a83f"), "creator": ("CRIADOR", "background:#482a72;color:#ead7ff;border:1px solid #a77be8"), "moderator": ("MOD", "background:#153e68;color:#c7e5ff;border:1px solid #4d9ce0"), "verified": ("✓", "background:#123d68;color:#79c5ff;border:1px solid #2995ef"), "sponsor": ("PATROCINADOR", "background:#60430b;color:#ffe08a;border:1px solid #e8b83f"), "birthday": ("ANIVERSARIANTE", "background:#663b75;color:#f5d8ff;border:1px solid #c084fc")}
     badge_html = "".join(
-        (f'<span title="Conta verificada" aria-label="Conta verificada" style="display:inline-grid;place-items:center;vertical-align:middle;margin-left:5px;width:22px;height:22px;border-radius:50%;background:#123d68;color:#79c5ff;font-weight:900">✓</span>' if item["kind"] == "verified" else f'<span title="{escape(item["label"])}" style="display:inline-flex;align-items:center;vertical-align:middle;margin-left:5px;padding:3px 7px;border-radius:6px;font-size:10px;font-weight:900;letter-spacing:.35px;{badge_palette.get(item["kind"], ("", "background:#263449;color:#fff"))[1]}">{escape(item["label"])}</span>')
+        (f'<img src="https://img.magnific.com/vetores-premium/marca-de-verificacao-azul-simbolo-de-icone-de-verificacao-confirmar-a-qualidade-de-aprovacao-da-etiqueta-de-marca-de-verificacao_798572-607.jpg?semt=ais_hybrid&amp;w=740&amp;q=80" title="Conta verificada" aria-label="Conta verificada" alt="✓" style="display:inline-block;vertical-align:middle;margin-left:5px;width:22px;height:22px;object-fit:contain;border-radius:50%">' if item["kind"] == "verified" else f'<span title="{escape(item["label"])}" style="display:inline-flex;align-items:center;vertical-align:middle;margin-left:5px;padding:3px 7px;border-radius:6px;font-size:10px;font-weight:900;letter-spacing:.35px;{badge_palette.get(item["kind"], ("", "background:#263449;color:#fff"))[1]}">{escape(item["label"])}</span>')
         for item in role_badges
     )
     profession_html=f'<p style="color:#e7c96d;margin:5px 0">{escape(extra.professional_category or "Conta profissional")}</p><p style="margin:4px 0">{escape(extra.profession or "")}</p>' if extra and extra.professional_account else ''
@@ -29301,7 +29407,7 @@ def aeron_desktop_public_profile(identifier):
 
     template = r"""<!doctype html><html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Perfil AERON</title><style>
     *{box-sizing:border-box}body{margin:0;background:#080d18;color:#edf4ff;font-family:Arial;padding:22px}.wrap{max-width:900px;margin:auto}.topbar{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px}.back{display:inline-flex;padding:10px 14px;background:#d7b85f;color:#101827;border-radius:10px;text-decoration:none;font-weight:800}.profile{background:#101d30;padding:20px;border-radius:16px;margin-top:14px;border:1px solid #263d5b}.profile-head{display:flex;align-items:flex-start;gap:15px;position:relative;padding-right:52px}.identity{min-width:0}.avatar{width:82px;height:82px;border-radius:50%;object-fit:cover;flex-shrink:0}.menu{position:absolute;right:0;top:0}.menu summary{cursor:pointer;list-style:none;padding:9px 13px;border:1px solid #36547a;border-radius:10px;color:#e7c96d;font-size:22px;line-height:20px}.menu summary::-webkit-details-marker{display:none}.menu-pop{position:absolute;right:0;top:44px;z-index:30;width:220px;background:#0b1728;border:1px solid #36547a;border-radius:12px;padding:8px;box-shadow:0 12px 30px #0008}.menu-pop button,.menu-pop a{display:block;width:100%;text-align:left;background:none;border:0;color:#edf4ff;padding:10px;border-radius:8px;text-decoration:none;cursor:pointer;font-size:14px}.menu-pop button:hover,.menu-pop a:hover{background:#172a43}.more-info{padding:9px 10px;color:#e7c96d}.more-info summary{font-size:14px;border:0;padding:8px 0}.more-info p{color:#aabbd2;font-size:13px;margin:7px 0}.more-info a{display:block;color:#edf4ff;text-decoration:none;padding:8px 0;font-size:13px;border-top:1px solid #263d5b}.more-info a:hover{color:#e7c96d}.section{margin-top:22px}.section h2{font-size:20px}.vehicle-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}.muted{color:#9eafc7}.social-stats{display:flex;gap:18px;flex-wrap:wrap;margin-top:16px;padding:12px 0;border-top:1px solid #263d5b;border-bottom:1px solid #263d5b}.social-stats span{color:#aabbd2}.social-stats strong{color:#f3d77e;font-size:19px;margin-right:5px}.social-lists{display:flex;gap:12px;flex-wrap:wrap;margin-top:12px}.social-lists details,.blocked-menu{flex:1;min-width:190px;background:#0b1728;border:1px solid #29415f;border-radius:10px;padding:10px}.social-lists summary,.blocked-menu summary{cursor:pointer;color:#e7c96d;font-weight:700}.social-lists details div{margin-top:8px}.profile-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}.action-btn{display:inline-flex;align-items:center;justify-content:center;padding:11px 16px;border-radius:10px;text-decoration:none;font-weight:700;border:0;cursor:pointer}.action-btn.primary{background:#d7b85f;color:#101827}.action-btn.secondary{background:#263d5b;color:#edf4ff}.blocked-users-list{margin-top:10px}.blocked-person{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;border-top:1px solid #263d5b}.blocked-person a{color:#e7c96d;text-decoration:none}.blocked-person button{background:#263d5b;color:white;border:0;border-radius:8px;padding:7px 10px;cursor:pointer}.menu-pop{max-height:70vh;overflow:auto}@media(max-width:600px){body{padding:12px}.profile{padding:14px}.avatar{width:64px;height:64px}.profile-head{gap:10px;padding-right:46px}}
-    </style></head><body><main class="wrap"><div class="topbar"><a class="back" href="{{ profile_home_url }}">← Voltar para AERON</a><span class="muted">AERON · Perfil</span></div>{{ banner_html|safe }}<section class="profile"><div class="profile-head"><img class="avatar" src="{{ avatar }}" alt="Avatar"><div class="identity"><h1 style="margin:0 0 6px">{{ name }} {{ badge_html|safe }}</h1><p class="muted" style="margin:0 0 6px">@{{ username }} · ID: {{ public_id }}</p><div style="display:inline-flex;gap:6px;align-items:center;margin:3px 0 8px;padding:6px 10px;border:1px solid #344b69;border-radius:8px;background:#0b1728;color:#e7c96d;font-size:12px"><span>Identificador</span><strong>{{ public_id }}</strong></div><small style="display:block;color:#e7c96d">{{ role_label }}</small>{{ profession_html|safe }}</div><details class="menu"><summary aria-label="Mais opções">⋯</summary><div class="menu-pop">{{ menu_actions_html|safe }}<details class="more-info"><summary>Mais informações</summary><p>Grupos: {{ group_count }}</p><p>Conta criada em: {{ created_label }}</p><a href="/desktop/info">Site informativo AERON</a><a href="/desktop/terms">Termos e Condições</a><a href="/desktop/community-rules">Regras da Comunidade</a><a href="/desktop/ai-terms">Regras e Termos AI</a></details></div></details></div>{{ bio_html|safe }}{{ about_html|safe }}{{ social_stats_html|safe }}{{ profile_actions_html|safe }}<div style="margin-top:12px">{{ links_html|safe }}</div></section>{% if not viewer_is_admin %}<section class="section" style="background:linear-gradient(135deg,#101d30,#172943);border:1px solid #d6ad42;border-radius:15px;padding:16px;margin-top:18px"><h2 style="margin:0 0 7px;color:#e7c96d">🏅 Faz parte da identidade AERON</h2><p style="color:#cbd5e1;margin:0 0 12px">Podes candidatar-te ao selo de verificado ou ao cargo de criador de conteúdo. As candidaturas são analisadas pela administração.</p><div style="display:flex;gap:10px;flex-wrap:wrap"><a class="action-btn primary" href="/candidatura/verificado">Candidatar para verificado</a><a class="action-btn secondary" href="/candidatura/criador">Candidatar para criador de conteúdo</a></div></section>{% endif %}<section class="section"><h2>Publicações</h2>{{ cards|safe }}</section><section class="section"><h2>🚘 A minha garagem</h2><p class="muted">Os automóveis que {{ owner_word }} mostrar no perfil.</p><div class="vehicle-grid">{{ garage_html|safe }}</div></section><section class="section"><h2>☆ Lista de desejos</h2><p class="muted">Os automóveis que {{ owner_word }} gostaria de ter.</p><div class="vehicle-grid">{{ wishlist_html|safe }}</div></section></main><script>
+    </style></head><body><main class="wrap"><div class="topbar"><a class="back" href="{{ profile_home_url }}">← Voltar para AERON</a><span class="muted">AERON · Perfil</span></div>{{ banner_html|safe }}<section class="profile"><div class="profile-head"><img class="avatar" src="{{ avatar }}" alt="Avatar"><div class="identity"><h1 style="margin:0 0 6px">{{ name }} {{ badge_html|safe }}</h1><p class="muted" style="margin:0 0 6px">@{{ username }} · ID: {{ public_id }}</p><div style="display:inline-flex;gap:6px;align-items:center;margin:3px 0 8px;padding:6px 10px;border:1px solid #344b69;border-radius:8px;background:#0b1728;color:#e7c96d;font-size:12px"><span>Identificador</span><strong>{{ public_id }}</strong></div><small style="display:block;color:#e7c96d">{{ role_label }}</small>{{ profession_html|safe }}</div><details class="menu"><summary aria-label="Mais opções">⋯</summary><div class="menu-pop">{{ menu_actions_html|safe }}<details class="more-info"><summary>Mais informações</summary><p>Grupos: {{ group_count }}</p><p>Conta criada em: {{ created_label }}</p><a href="/desktop/info">Site informativo AERON</a><a href="/desktop/terms">Termos e Condições</a><a href="/desktop/community-rules">Regras da Comunidade</a><a href="/desktop/ai-terms">Regras e Termos AI</a></details></div></details></div>{{ bio_html|safe }}{{ about_html|safe }}{{ social_stats_html|safe }}{{ profile_actions_html|safe }}<div style="margin-top:12px">{{ links_html|safe }}</div></section><section class="section"><h2>Publicações</h2>{{ cards|safe }}</section><section class="section"><h2>🚘 A minha garagem</h2><p class="muted">Os automóveis que {{ owner_word }} mostrar no perfil.</p><div class="vehicle-grid">{{ garage_html|safe }}</div></section><section class="section"><h2>☆ Lista de desejos</h2><p class="muted">Os automóveis que {{ owner_word }} gostaria de ter.</p><div class="vehicle-grid">{{ wishlist_html|safe }}</div></section></main><script>
 const AERON_VIEWER_ID={{ viewer_id|tojson }};
 const AERON_TARGET_ID={{ target_id|tojson }};
 const AERON_OWN_PROFILE={{ own_profile|tojson }};
