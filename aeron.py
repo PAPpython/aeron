@@ -22463,6 +22463,147 @@ def aeron_mobile_home():
                 #message-chat .aeron-clip-button, #message-chat .aeron-send-button { flex:0 0 44px; width:44px; height:44px; border-radius:13px; }
                 @media(max-width:600px) { #message-chat.aeron-chat { padding:13px !important; border-radius:16px !important; } #message-chat #chat-history { min-height:220px !important; max-height:55vh !important; padding:11px !important; } #message-chat .aeron-chat-composer { gap:6px !important; padding:7px !important; } #message-chat .aeron-clip-button, #message-chat .aeron-send-button { flex-basis:38px; width:38px; height:38px; } #message-chat #chat-input { min-height:42px; padding:10px 11px !important; font-size:14px; } }
             </style>
+            <style id="aeron-messages-mobile-fit">
+                /* Layout compacto para ecrãs de telemóvel: nada deve exigir deslocação horizontal. */
+                @media (max-width: 700px) {
+                    #messages-section {
+                        display:block;
+                        width:100% !important;
+                        max-width:100% !important;
+                        min-width:0 !important;
+                        margin:0 !important;
+                        padding:12px !important;
+                        overflow-x:hidden !important;
+                        box-sizing:border-box !important;
+                    }
+                    #messages-section *,
+                    #message-chat * {
+                        box-sizing:border-box;
+                    }
+                    #messages-section .section-heading {
+                        margin-bottom:12px !important;
+                    }
+                    #messages-section #messages-list {
+                        display:grid !important;
+                        grid-template-columns:minmax(0,1fr) !important;
+                        width:100% !important;
+                        min-width:0 !important;
+                        gap:9px !important;
+                    }
+                    #messages-section .aeron-inbox-card {
+                        width:100% !important;
+                        min-width:0 !important;
+                        min-height:72px !important;
+                        margin:0 !important;
+                        padding:11px 49px 11px 11px !important;
+                        gap:10px !important;
+                        border-radius:14px !important;
+                        overflow:hidden !important;
+                    }
+                    #messages-section .aeron-inbox-avatar {
+                        width:43px !important;
+                        height:43px !important;
+                        flex:0 0 43px !important;
+                    }
+                    #messages-section .aeron-inbox-main {
+                        width:0 !important;
+                        min-width:0 !important;
+                        flex:1 1 0% !important;
+                        overflow:hidden !important;
+                    }
+                    #messages-section .aeron-inbox-name {
+                        min-width:0 !important;
+                        font-size:14px !important;
+                        line-height:1.25 !important;
+                        overflow-wrap:anywhere !important;
+                    }
+                    #messages-section .aeron-inbox-last {
+                        max-width:100% !important;
+                        font-size:12px !important;
+                    }
+                    #messages-section .aeron-inbox-meta {
+                        min-width:0 !important;
+                        gap:6px !important;
+                        font-size:10px !important;
+                    }
+                    #messages-section .aeron-inbox-dots {
+                        position:absolute !important;
+                        top:50% !important;
+                        right:6px !important;
+                        transform:translateY(-50%) !important;
+                        width:40px !important;
+                        height:40px !important;
+                        min-width:40px !important;
+                        padding:0 !important;
+                        display:grid !important;
+                        place-items:center !important;
+                        font-size:25px !important;
+                        line-height:1 !important;
+                        z-index:3 !important;
+                        touch-action:manipulation !important;
+                        -webkit-tap-highlight-color:transparent;
+                    }
+                    #message-chat.aeron-chat {
+                        width:100% !important;
+                        max-width:100% !important;
+                        min-width:0 !important;
+                        margin:12px 0 0 !important;
+                        padding:10px !important;
+                        border-radius:14px !important;
+                        overflow:hidden !important;
+                    }
+                    #message-chat > div:first-child {
+                        display:flex !important;
+                        align-items:center !important;
+                        flex-wrap:wrap !important;
+                        min-width:0 !important;
+                        gap:8px !important;
+                        padding-bottom:10px !important;
+                    }
+                    #message-chat #chat-profile-link {
+                        flex:1 1 145px !important;
+                        min-width:0 !important;
+                    }
+                    #message-chat #aeron-private-call-buttons {
+                        flex:1 1 100% !important;
+                        min-width:0 !important;
+                        justify-content:flex-start !important;
+                    }
+                    #message-chat #chat-history {
+                        width:100% !important;
+                        min-width:0 !important;
+                        min-height:200px !important;
+                        max-height:54vh !important;
+                        margin:12px 0 !important;
+                        padding:9px !important;
+                        overflow-x:hidden !important;
+                    }
+                    #message-chat .aeron-chat-composer {
+                        width:100% !important;
+                        min-width:0 !important;
+                        gap:5px !important;
+                        flex-wrap:nowrap !important;
+                        padding:6px !important;
+                    }
+                    #message-chat #chat-input {
+                        width:0 !important;
+                        min-width:0 !important;
+                        flex:1 1 0% !important;
+                        padding:9px !important;
+                        font-size:14px !important;
+                    }
+                    #message-chat .aeron-clip-button,
+                    #message-chat .aeron-send-button {
+                        flex:0 0 36px !important;
+                        width:36px !important;
+                        height:36px !important;
+                    }
+                    #message-chat .aeron-message-actions {
+                        flex-wrap:wrap !important;
+                        gap:6px !important;
+                    }
+                }
+            </style>
             <!-- MENSAGENS -->
             <section id="messages-section" class="panel">
                 <div class="section-heading">
