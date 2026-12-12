@@ -17858,9 +17858,9 @@ def mobile_privacidade(user):
 def _aeron_gmail_refresh_access_token():
     """Obtém um access token temporário usando o refresh token do Gmail."""
 
-    client_id = (os.environ.get("GMAIL_OAUTH_CLIENT_ID") or "").strip()
-    client_secret = (os.environ.get("GMAIL_OAUTH_CLIENT_SECRET") or "").strip()
-    refresh_token = (os.environ.get("GMAIL_REFRESH_TOKEN") or "").strip()
+    client_id = (os.environ.get("GMAIL_OAUTH_CLIENT_ID") or os.environ.get("GOOGLE_CLIENT_ID") or "").strip()
+    client_secret = (os.environ.get("GMAIL_OAUTH_CLIENT_SECRET") or os.environ.get("GOOGLE_CLIENT_SECRET") or "").strip()
+    refresh_token = (os.environ.get("GMAIL_REFRESH_TOKEN") or os.environ.get("GOOGLE_REFRESH_TOKEN") or "").strip()
 
     if not all((client_id, client_secret, refresh_token)):
         raise RuntimeError(
@@ -17893,9 +17893,24 @@ def _aeron_gmail_refresh_access_token():
             exc.code,
             details[:700]
         )
+        # invalid_grant significa normalmente refresh token revogado/expirado,
+        # ou emitido para outro Client ID. Não existe correção segura por código:
+        # o remetente deve voltar a autorizar a Gmail API.
+        try:
+            oauth_error = json.loads(details).get("error", "")
+            oauth_description = json.loads(details).get("error_description", "")
+        except Exception:
+            oauth_error, oauth_description = "", ""
+        if oauth_error == "invalid_grant":
+            raise RuntimeError(
+                "O refresh token Gmail foi recusado (invalid_grant). "
+                "É necessário voltar a autorizar /admin/gmail/oauth/start e "
+                "guardar o novo GMAIL_REFRESH_TOKEN no Render. Confirma que "
+                "o Client ID e Client Secret pertencem à mesma aplicação OAuth."
+            ) from exc
         raise RuntimeError(
-            "O Google não aceitou a renovação OAuth. "
-            "Verifica o refresh token e as credenciais Gmail."
+            "O Google recusou a renovação OAuth (HTTP " + str(exc.code) + "). "
+            + (oauth_description[:250] if oauth_description else "Verifica as credenciais Gmail.")
         ) from exc
 
     except urllib.error.URLError as exc:
@@ -17983,8 +17998,8 @@ def mobile_email_envio(destino, assunto, corpo_html):
 # serve exclusivamente para autorizar o envio transacional de emails.
 gmail_mailer_oauth = oauth.register(
     name="gmail_mailer",
-    client_id=(os.environ.get("GMAIL_OAUTH_CLIENT_ID") or "").strip(),
-    client_secret=(os.environ.get("GMAIL_OAUTH_CLIENT_SECRET") or "").strip(),
+    client_id=(os.environ.get("GMAIL_OAUTH_CLIENT_ID") or os.environ.get("GOOGLE_CLIENT_ID") or "").strip(),
+    client_secret=(os.environ.get("GMAIL_OAUTH_CLIENT_SECRET") or os.environ.get("GOOGLE_CLIENT_SECRET") or "").strip(),
     server_metadata_url="https://accounts.google.com/.well-known/openid-configuration",
     client_kwargs={
         "scope": "https://www.googleapis.com/auth/gmail.send"
@@ -18006,8 +18021,8 @@ def aeron_gmail_oauth_start():
     if not sender or (getattr(user, "email", "") or "").strip().lower() != sender:
         return "Sem autorização para configurar o remetente Gmail.", 403
 
-    gmail_client_id = (os.environ.get("GMAIL_OAUTH_CLIENT_ID") or "").strip()
-    gmail_client_secret = (os.environ.get("GMAIL_OAUTH_CLIENT_SECRET") or "").strip()
+    gmail_client_id = (os.environ.get("GMAIL_OAUTH_CLIENT_ID") or os.environ.get("GOOGLE_CLIENT_ID") or "").strip()
+    gmail_client_secret = (os.environ.get("GMAIL_OAUTH_CLIENT_SECRET") or os.environ.get("GOOGLE_CLIENT_SECRET") or "").strip()
 
     if not gmail_client_id or not gmail_client_secret:
         return "Faltam GMAIL_OAUTH_CLIENT_ID e GMAIL_OAUTH_CLIENT_SECRET no Render.", 503
@@ -26834,10 +26849,11 @@ def create_user_ticket():
                     db.session.add(TicketMessage(ticket_id=ticket.id, sender="ai", message=ai_initial["reply"]))
                 db.session.commit()
                 private_url = request.url_root.rstrip("/") + "/suporte/guest/" + guest_token
+                logo_url = request.url_root.rstrip("/") + "/static/LOGO/AERON.png"
                 email_html = f"""
                 <div style="font-family:Arial,sans-serif;background:#08111f;color:#e5edf8;padding:30px">
-                  <div style="max-width:620px;margin:auto;background:#111c2e;border:1px solid #263b59;border-radius:18px;padding:28px">
-                    <div style="color:#facc15;letter-spacing:3px;font-weight:bold">AERON SUPPORT</div>
+                  <div style="max-width:620px;margin:auto;background:#111c2e;border:1px solid #263b59;border-radius:18px;padding:28px;text-align:left">
+                    <div style="text-align:center;margin-bottom:20px"><img src="{escape(logo_url)}" width="78" alt="AERON" style="display:inline-block"><div style="color:#facc15;letter-spacing:3px;font-weight:bold;margin-top:8px">AERON SUPPORT</div></div>
                     <h2>O teu pedido foi recebido</h2>
                     <p>Olá {escape(guest_name)},</p>
                     <p>O teu ticket <b>#{ticket.id}</b> foi criado com sucesso. Guarda esta ligação privada para acompanhares o pedido e responderes à equipa AERON sem criares uma conta.</p>
@@ -26845,21 +26861,16 @@ def create_user_ticket():
                     <p style="color:#94a3b8;font-size:12px">Esta ligação é pessoal. Não a partilhes. É válida durante 30 dias e poderá ser renovada quando a equipa responder.</p>
                   </div>
                 </div>"""
-                mobile_email_envio(guest_email, f"AERON · Ticket #{ticket.id} recebido", email_html)
+                try:
+                    mobile_email_envio(guest_email, f"AERON · Ticket #{ticket.id} recebido", email_html)
+                except Exception:
+                    # Não perder o pedido nem as mensagens quando o Gmail está indisponível.
+                    # O visitante segue para o portal privado e pode guardar a ligação.
+                    app.logger.exception("Ticket de visitante #%s criado, mas o email de acesso falhou.", ticket.id)
             except Exception:
                 db.session.rollback()
-                try:
-                    if getattr(ticket, "id", None):
-                        TicketMessage.query.filter_by(ticket_id=ticket.id).delete(synchronize_session=False)
-                        existing_guest_ticket = db.session.get(Ticket, ticket.id)
-                        if existing_guest_ticket:
-                            db.session.delete(existing_guest_ticket)
-                        db.session.commit()
-                except Exception:
-                    db.session.rollback()
-                    app.logger.exception("Não foi possível limpar o ticket de visitante após falha de email.")
-                app.logger.exception("Falha ao criar/enviar ticket de visitante.")
-                return "Não foi possível enviar o email de acesso. Confirma o endereço e tenta novamente.", 503
+                app.logger.exception("Falha ao criar ticket de visitante.")
+                return "Não foi possível criar o ticket. Tenta novamente mais tarde.", 503
 
             return redirect("/suporte/guest/" + guest_token)
 
@@ -27063,8 +27074,7 @@ def aeron_guest_ticket_portal(token):
             "</small></div></div>"
         )
     closed = str(ticket.status or "").lower() in ("closed", "fechado", "fechada", "resolvido", "resolvida")
-    identity_link = f"<p><a style='color:#f5d46d;font-weight:bold' href='/suporte/guest/{escape(token)}/verificacao'>🔐 Responder às perguntas de verificação da conta</a></p>"
-    reply = "" if closed else identity_link + f"""
+    reply = "" if closed else f"""
       <form method="POST" action="/suporte/guest/{escape(token)}/reply">
         <label style="display:block;margin:14px 0 7px;color:#b8c9df">A tua resposta</label>
         <textarea name="message" maxlength="5000" required style="width:100%;min-height:120px;padding:13px;border-radius:10px;background:#091322;color:white;border:1px solid #344a68"></textarea>
@@ -27540,8 +27550,14 @@ def open_ticket(ticket_id):
                   + "<div class='info'><span>BANIDO</span><strong>" + str(user_value("banido", "Não disponível")) + "</strong></div>"
                   + "<div class='info'><span>BLOQUEADO</span><strong>" + str(user_value("bloqueado", "Não disponível")) + "</strong></div>"
                   + "<div class='info'><span>CONTA ATIVA</span><strong>" + str(user_value("ativo", "Não disponível")) + "</strong></div>"
-                  + "<a class='button blue' href='/admin/user/" + str(_aeron_profile_identifier(user)) + "/edit'>⚙ Editar utilizador</a>") if user else ("<div class='info'><span>TIPO DE PEDIDO</span><strong>Visitante sem conta</strong></div>" + "<div class='info'><span>EMAIL DE CONTACTO</span><strong>" + escape(str(ticket.guest_email or "-")) + "</strong></div>")}
+                  + "<a class='button blue' href='/admin/user/" + str(_aeron_profile_identifier(user)) + "/edit'>⚙ Editar utilizador</a>") if user else ""}
                 {"<a class='button green' href='/admin/ticket/" + str(ticket.id) + "/identidade'>🛡️ Verificar titularidade e recuperar conta</a>" if not user and ticket.guest_email else ""}
+
+                {("<hr style='border-color:#26354d;margin:22px 0;'><h3>🛡️ Verificação de titularidade</h3>" + "".join(
+                    "<div class='info'><span>PEDIDO #" + str(v.id) + " · " + escape(str(v.status)) + "</span><strong>" +
+                    "<br>".join(escape(q) + " — " + escape(a) for q, a in zip(json.loads(v.questions_json or "[]"), json.loads(v.answers_json or "[]"))) +
+                    "</strong></div>" for v in AccountSupportVerification.query.filter_by(ticket_id=ticket.id).order_by(AccountSupportVerification.id.desc()).all()
+                )) if ticket.user_id is None else ""}
 
                 <hr style="border-color:#26354d;margin:22px 0;">
 
