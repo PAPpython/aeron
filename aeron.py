@@ -23559,7 +23559,7 @@ def aeron_mobile_home():
                             const d = await r.json();
                             if (!r.ok) { alert(d.msg || "Não foi possível carregar os gostos."); return; }
                             const pessoas = (d.users || []).map(x => (x.nome || x.username) + " (@" + x.username + ")");
-                            alert(pessoas.length ? "Gostaram desta publicação:\n\n" + pessoas.join("\n") : "Ainda ninguém gostou desta publicação.");
+                            alert(pessoas.length ? "Gostaram desta publicação:\\n\\n" + pessoas.join("\\n") : "Ainda ninguém gostou desta publicação.");
                         } catch (e) { alert("Erro de ligação."); }
                     };
                     stats.appendChild(verGostos);
