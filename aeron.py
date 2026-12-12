@@ -26857,6 +26857,63 @@ def aeron_tkinter_home():
  body.aeron-tkinter #aeron-admin-shortcut{right:25px!important}
  body.aeron-tkinter .section,body.aeron-tkinter .panel,body.aeron-tkinter .profile-card{max-width:100%}
 }
+/* AERON TKINTER: mensagens adaptadas à largura útil da janela, sem scroll horizontal. */
+body.aeron-tkinter #messages-section{
+ width:100%!important;max-width:100%!important;min-width:0!important;margin:0!important;
+ padding:clamp(10px,1.5vw,22px)!important;box-sizing:border-box!important;overflow-x:hidden!important
+}
+body.aeron-tkinter #messages-section *,body.aeron-tkinter #message-chat *{box-sizing:border-box}
+body.aeron-tkinter #messages-section #messages-list{
+ display:grid!important;grid-template-columns:minmax(0,1fr)!important;gap:10px!important;
+ width:100%!important;max-width:100%!important;min-width:0!important
+}
+body.aeron-tkinter #messages-section .aeron-inbox-card{
+ position:relative!important;display:flex!important;align-items:center!important;
+ width:100%!important;max-width:100%!important;min-width:0!important;min-height:76px!important;
+ margin:0!important;padding:12px 58px 12px 13px!important;gap:11px!important;overflow:hidden!important
+}
+body.aeron-tkinter #messages-section .aeron-inbox-avatar{
+ width:46px!important;height:46px!important;flex:0 0 46px!important
+}
+body.aeron-tkinter #messages-section .aeron-inbox-main{
+ flex:1 1 0%!important;width:0!important;min-width:0!important;overflow:hidden!important
+}
+body.aeron-tkinter #messages-section .aeron-inbox-name{
+ min-width:0!important;max-width:100%!important;flex-wrap:wrap!important;overflow-wrap:anywhere!important
+}
+body.aeron-tkinter #messages-section .aeron-inbox-last{
+ display:block!important;max-width:100%!important;white-space:nowrap!important;overflow:hidden!important;text-overflow:ellipsis!important
+}
+body.aeron-tkinter #messages-section .aeron-inbox-meta{min-width:0!important;gap:7px!important;flex-wrap:wrap!important}
+body.aeron-tkinter #messages-section .aeron-inbox-dots{
+ position:absolute!important;right:9px!important;top:50%!important;transform:translateY(-50%)!important;
+ width:40px!important;height:40px!important;min-width:40px!important;z-index:3!important;
+ display:flex!important;align-items:center!important;justify-content:center!important;touch-action:manipulation!important
+}
+body.aeron-tkinter #message-chat{
+ width:100%!important;max-width:100%!important;min-width:0!important;margin:0!important;padding:clamp(10px,1.5vw,20px)!important;
+ overflow-x:hidden!important;box-sizing:border-box!important
+}
+body.aeron-tkinter #message-chat #chat-history{
+ width:100%!important;min-width:0!important;max-width:100%!important;overflow-x:hidden!important;
+ overflow-y:auto!important;overflow-wrap:anywhere!important
+}
+body.aeron-tkinter #message-chat .aeron-chat-composer{
+ width:100%!important;max-width:100%!important;min-width:0!important;display:flex!important;
+ flex-wrap:nowrap!important;gap:8px!important;box-sizing:border-box!important
+}
+body.aeron-tkinter #message-chat #chat-input{flex:1 1 0%!important;width:0!important;min-width:0!important}
+body.aeron-tkinter #message-chat .aeron-clip-button,body.aeron-tkinter #message-chat .aeron-send-button{flex:0 0 42px!important;width:42px!important;min-width:42px!important}
+@media(max-width:1100px){
+ body.aeron-tkinter{overflow-x:hidden!important}
+ body.aeron-tkinter main{min-width:0!important}
+ body.aeron-tkinter #messages-section{padding:10px!important}
+ body.aeron-tkinter #messages-section .aeron-inbox-card{padding:10px 51px 10px 10px!important;gap:9px!important}
+ body.aeron-tkinter #messages-section .aeron-inbox-avatar{width:42px!important;height:42px!important;flex-basis:42px!important}
+ body.aeron-tkinter #messages-section .aeron-inbox-dots{right:5px!important;width:38px!important;height:38px!important}
+ body.aeron-tkinter #message-chat{padding:10px!important}
+}
+
 @media(max-width:850px){
  body.aeron-tkinter{padding-bottom:100px!important}
  body.aeron-tkinter .bottom-nav{left:10px!important;right:10px!important;width:auto!important;max-width:none!important}
