@@ -18101,16 +18101,24 @@ def _aeron_gmail_refresh_access_token():
 
 
 def _aeron_support_plain_text(value):
-    """Converte HTML acidentalmente guardado como texto em texto legível."""
+    """Converte HTML, incluindo entidades duplamente codificadas, em texto limpo."""
     raw = str(value or "")
     raw = raw.replace(r"\<", "<").replace(r"\>", ">")
-    raw = html.unescape(raw)
+    # Alguns campos antigos guardaram HTML como &amp;lt;li&amp;gt;.
+    # Descodifica antes de remover as tags para nunca as mostrar ao utilizador.
+    for _ in range(3):
+        decoded = html.unescape(raw)
+        if decoded == raw:
+            break
+        raw = decoded
     # Preserva separações de parágrafos e itens de lista antes de remover tags.
     raw = re.sub(r"(?i)<\s*br\s*/?\s*>", "\n", raw)
     raw = re.sub(r"(?i)<\s*/\s*(p|div|li|h[1-6]|tr|section)\s*>", "\n", raw)
     raw = re.sub(r"(?i)<\s*li\b[^>]*>", "• ", raw)
     raw = re.sub(r"(?is)<[^>]*>", "", raw)
-    raw = html.unescape(raw)
+    # Remove entidades que possam ter ficado depois da limpeza das tags.
+    for _ in range(2):
+        raw = html.unescape(raw)
     raw = re.sub(r"[ \t]+", " ", raw)
     raw = re.sub(r"\n[ \t]+", "\n", raw)
     raw = re.sub(r"\n{3,}", "\n\n", raw)
@@ -33716,13 +33724,29 @@ def aeron_admin_ticket_identity(ticket_id):
     if request.method=="POST":
         raw=(request.form.get("target_user_id") or "").strip()
         raw_questions = request.form.get("questions") or ""
-        raw_questions = html.unescape(raw_questions).replace(r"\<", "<").replace(r"\>", ">")
-        raw_questions = re.sub(r"(?i)</li>\s*<li\b[^>]*>", "\n", raw_questions)
-        questions = [
-            re.sub(r"^•\s*", "", _aeron_support_plain_text(x))[:300]
-            for x in raw_questions.splitlines()
-        ]
-        questions = [x for x in questions if x]
+        raw_questions = raw_questions.replace(r"\<", "<").replace(r"\>", ">")
+        # Descodifica entidades antes de procurar itens <li> (inclui HTML duplamente codificado).
+        for _ in range(3):
+            decoded_questions = html.unescape(raw_questions)
+            if decoded_questions == raw_questions:
+                break
+            raw_questions = decoded_questions
+        # Aceita perguntas escritas normalmente ou HTML colado no campo (ul/ol/li).
+        # Se houver itens <li>, extrai cada pergunta individualmente para não
+        # guardar nem enviar as próprias tags HTML como parte do texto.
+        li_questions = re.findall(r"(?is)<li\b[^>]*>(.*?)</li\s*>", raw_questions)
+        if li_questions:
+            question_parts = li_questions
+        else:
+            raw_questions = re.sub(r"(?i)<\s*br\s*/?\s*>", "\n", raw_questions)
+            raw_questions = re.sub(r"(?i)</\s*(p|div)\s*>", "\n", raw_questions)
+            question_parts = raw_questions.splitlines()
+        questions = []
+        for part in question_parts:
+            clean_question = _aeron_support_plain_text(part)
+            clean_question = re.sub(r"^\s*(?:[•*\-]|\d+[.)])\s*", "", clean_question).strip()
+            if clean_question:
+                questions.append(clean_question[:300])
         target=db.session.get(User,int(raw)) if raw.isdigit() else None
         if not target or not target.email or not 2<=len(questions)<=5: notice="Indica um ID de conta válido e entre 2 e 5 perguntas."
         else:
@@ -33733,11 +33757,12 @@ def aeron_admin_ticket_identity(ticket_id):
             db.session.commit()
             verify_url=request.url_root.rstrip("/")+f"/suporte/verificar-titularidade/{challenge_raw}"
             qhtml = "".join(
-                "<li style='margin:10px 0'>" + escape(_aeron_support_plain_text(q)) + "</li>"
+                "<li style='margin:12px 0;color:#e5e7eb;line-height:1.6'>" +
+                str(escape(_aeron_support_plain_text(q))) + "</li>"
                 for q in questions
             )
-            logo=request.url_root.rstrip("/")+"/static/LOGO/AERON.png"
-            mail=f"<div style='font-family:Arial,sans-serif;background:#080d18;color:#eef4ff;padding:30px 14px'><div style='max-width:620px;margin:auto;background:#111c2e;border:1px solid #293b56;border-radius:18px;padding:30px'><div style='text-align:center'><img src='{escape(logo)}' alt='AERON' width='76' style='display:inline-block;margin-bottom:12px'><div style='color:#e6c45f;font-weight:bold;letter-spacing:3px'>AERON SUPPORT</div></div><h2 style='color:#fff'>Verificação de titularidade</h2><p style='color:#cbd5e1;line-height:1.7'>Olá, {escape(ticket.guest_name or 'utilizador')}! Para proteger a conta que pretendes recuperar, a equipa AERON precisa de confirmar algumas informações.</p><ol style='color:#e5e7eb;line-height:1.7'>{qhtml}</ol><p style='text-align:center;margin:28px 0'><a href='{escape(verify_url)}' style='display:inline-block;background:#dfbd5c;color:#101827;padding:14px 22px;border-radius:10px;text-decoration:none;font-weight:bold'>RESPONDER ÀS PERGUNTAS</a></p><p style='color:#94a3b8;font-size:13px;line-height:1.6'>A ligação expira em 3 dias e só pode ser usada para este pedido. Nunca introduzas palavras-passe, códigos de autenticação ou respostas secretas existentes. A aprovação final é sempre feita por um administrador.</p><hr style='border:0;border-top:1px solid #293b56'><p style='color:#64748b;font-size:12px;text-align:center'>AERON · Mastering Performance</p></div></div>"
+            # Email deliberadamente simples: apenas as perguntas e o botão para responder.
+            mail=f"<!doctype html><html lang='pt'><head><meta charset='utf-8'></head><body style='margin:0;padding:24px 12px;background:#080d18;color:#eef4ff;font-family:Arial,sans-serif'><main style='max-width:560px;margin:0 auto;padding:26px;background:#111c2e;border:1px solid #293b56;border-radius:16px'><h2 style='margin:0 0 18px;color:#e6c45f'>AERON · Verificação de titularidade</h2><ol style='padding-left:24px;margin:0 0 24px'>{qhtml}</ol><p style='text-align:center;margin:22px 0 0'><a href='{escape(verify_url)}' style='display:inline-block;background:#dfbd5c;color:#101827;padding:13px 22px;border-radius:9px;text-decoration:none;font-weight:bold'>RESPONDER ÀS PERGUNTAS</a></p></main></body></html>"
             try:
                 mobile_email_envio(ticket.guest_email,f"AERON · Verificação de titularidade · Ticket #{ticket.id}",mail); notice="Perguntas enviadas por email. As respostas também ficarão registadas neste ticket."
             except Exception:
