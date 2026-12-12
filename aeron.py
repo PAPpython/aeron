@@ -27501,6 +27501,23 @@ def open_ticket(ticket_id):
     # 8. CONSTRUIR PÁGINA
     # -----------------------------------------------------
 
+    # Preparar os formulários fora do f-string principal.
+    # Isto evita o SyntaxError causado por barras invertidas
+    # dentro de expressões de f-strings no Python 3.11+.
+    resolve_button_html = (
+        f"<form method='POST' action='/admin/ticket/{ticket.id}/resolve' "
+        """onsubmit="return confirm('Marcar este ticket como resolvido e enviar email para avaliação?');">"""
+        "<button class='button green' type='submit'>✅ Marcar como resolvido</button></form>"
+        if not is_closed else ""
+    )
+
+    close_button_html = (
+        f"<form method='POST' action='/admin/ticket/{ticket.id}/close' "
+        """onsubmit="return confirm('Fechar definitivamente este ticket?');">"""
+        "<button class='button danger' type='submit'>🔒 Fechar ticket</button></form>"
+        if ticket_status not in ("closed", "fechado", "fechada") else ""
+    )
+
     html = f"""
     <!DOCTYPE html>
     <html lang="pt">
@@ -27769,8 +27786,8 @@ def open_ticket(ticket_id):
                 </div>
 
                 {("<div class='info'><span>AVALIAÇÃO</span><strong>" + (str(ticket.rating) + "/5 ⭐" if ticket.rating is not None else "Ainda sem avaliação") + "</strong></div>")}
-                {("<form method='POST' action='/admin/ticket/" + str(ticket.id) + "/resolve' onsubmit=\"return confirm('Marcar este ticket como resolvido e enviar email para avaliação?');\"><button class='button green' type='submit'>✅ Marcar como resolvido</button></form>") if not is_closed else ""}
-                {("<form method='POST' action='/admin/ticket/" + str(ticket.id) + "/close' onsubmit=\"return confirm('Fechar definitivamente este ticket?');\"><button class='button danger' type='submit'>🔒 Fechar ticket</button></form>") if not (ticket_status in ("closed", "fechado", "fechada")) else ""}
+                {resolve_button_html}
+                {close_button_html}
                 <form method="POST" action="/admin/ticket/{ticket.id}/delete" onsubmit="return confirm('Apagar definitivamente este ticket, mensagens e verificações associadas? Esta ação não pode ser anulada.');">
                     <button class="button danger" type="submit">🗑 Apagar ticket</button>
                 </form>
