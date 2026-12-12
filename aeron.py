@@ -33514,12 +33514,46 @@ def aeron_admin_ticket_identity(ticket_id):
             except Exception:
                 db.session.rollback(); app.logger.exception("Falha ao enviar perguntas de titularidade"); notice="Falha no envio do email. Verifica a configuração e tenta novamente."
     records=AccountSupportVerification.query.filter_by(ticket_id=ticket.id).order_by(AccountSupportVerification.id.desc()).all(); rows=[]
+    latest_target = db.session.get(User, records[0].target_user_id) if records else None
+    recovery_form = (f"<section class='card'><h2>🔐 Enviar link de recuperação</h2><p class='muted'>Envia uma ligação de redefinição para o email principal da conta associada à verificação. A ligação expira em 15 minutos e só pode ser usada uma vez.</p><form method='post' action='/admin/user/{latest_target.id}/recovery-link'><label>Confirma a tua palavra-passe de administrador</label><input type='password' name='admin_password' required autocomplete='current-password'><button>Enviar link de recuperação por email</button></form></section>" if latest_target and latest_target.email else "")
     for v in records:
         target=db.session.get(User,v.target_user_id); qs=json.loads(v.questions_json or "[]"); ans=json.loads(v.answers_json or "[]") if v.answers_json else []
         detail="<ol>"+"".join("<li><b>"+str(escape(q))+"</b><br>"+str(escape(ans[i] if i<len(ans) else "A aguardar"))+"</li>" for i,q in enumerate(qs))+"</ol>"
         form=(f"<form method='post' action='/admin/ticket/{ticket.id}/identidade/{v.id}/aprovar'><label>Confirma a tua palavra-passe de administrador</label><input type='password' name='admin_password' required autocomplete='current-password'><button>Confirmar manualmente e enviar link seguro</button></form>" if v.status=="answered" else "")
         rows.append(f"<section class='item'><b>Pedido #{v.id}</b> · {escape(v.status)} · Conta alvo: {escape(getattr(target,'username','indisponível'))} (ID {v.target_user_id}){detail}{form}</section>")
-    return render_template_string("""<!doctype html><html lang='pt'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>AERON · Titularidade</title><style>*{box-sizing:border-box}body{margin:0;padding:24px;background:#080d18;color:#eef4ff;font:15px Arial}.wrap{max-width:900px;margin:auto}.card,.item{background:#111c2e;border:1px solid #2b4264;border-radius:16px;padding:22px;margin:16px 0}.muted{color:#9eafc7;line-height:1.6}input,textarea{width:100%;padding:12px;margin:7px 0 14px;background:#081322;color:white;border:1px solid #405776;border-radius:9px}button{padding:13px 18px;background:#d7b85f;color:#111827;border:0;border-radius:9px;font-weight:bold;cursor:pointer}.notice{color:#facc15}</style><main class='wrap'><a style='color:#e7c96d' href='/admin/ticket/{{ticket.id}}'>← Voltar ao ticket</a><h1>Verificação de titularidade · Ticket #{{ticket.id}}</h1><p class='muted'>A IA faz triagem, mas nunca decide quem é titular. Revê manualmente as respostas e reautentica-te antes de emitir uma ligação. O link será enviado apenas para o email principal já guardado na conta.</p><p class='notice'>{{notice}}</p><section class='card'><h2>Criar perguntas</h2><form method='post'><label>ID interno da conta pretendida</label><input name='target_user_id' required inputmode='numeric' placeholder='Ex.: 4'><label>2 a 5 perguntas, uma por linha. Não peças passwords nem códigos.</label><textarea name='questions' rows='5' required placeholder='Qual foi o primeiro carro adicionado à garagem?&#10;Em que mês criaste a conta?'></textarea><button>Enviar perguntas por email</button></form></section><section class='card'><h2>Respostas e revisão</h2>{{rows|safe}}</section></main></html>""",ticket=ticket,notice=notice,rows="".join(rows))
+    return render_template_string("""<!doctype html><html lang='pt'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>AERON · Titularidade</title><style>*{box-sizing:border-box}body{margin:0;padding:24px;background:#080d18;color:#eef4ff;font:15px Arial}.wrap{max-width:900px;margin:auto}.card,.item{background:#111c2e;border:1px solid #2b4264;border-radius:16px;padding:22px;margin:16px 0}.muted{color:#9eafc7;line-height:1.6}input,textarea{width:100%;padding:12px;margin:7px 0 14px;background:#081322;color:white;border:1px solid #405776;border-radius:9px}button{padding:13px 18px;background:#d7b85f;color:#111827;border:0;border-radius:9px;font-weight:bold;cursor:pointer}.notice{color:#facc15}</style><main class='wrap'><a style='color:#e7c96d' href='/admin/ticket/{{ticket.id}}'>← Voltar ao ticket</a><h1>Verificação de titularidade · Ticket #{{ticket.id}}</h1><p class='muted'>A IA faz triagem, mas nunca decide quem é titular. Revê manualmente as respostas e reautentica-te antes de emitir uma ligação. O link será enviado apenas para o email principal já guardado na conta.</p><p class='notice'>{{notice}}</p><section class='card'><h2>🛡️ Criar perguntas de titularidade</h2><form method='post'><label>ID interno da conta pretendida</label><input name='target_user_id' required inputmode='numeric' placeholder='Ex.: 4'><label>2 a 5 perguntas, uma por linha. Não peças passwords nem códigos.</label><textarea name='questions' rows='5' required placeholder='Qual foi o primeiro carro adicionado à garagem?&#10;Em que mês criaste a conta?'></textarea><button>Enviar perguntas por email</button></form></section><section class='card'><h2>✉️ Escrever email ao utilizador</h2><p class='muted'>O email será enviado para o endereço indicado no pedido de suporte: {{ticket.guest_email}}. A mensagem também ficará registada na conversa do ticket.</p><form method='post' action='/admin/ticket/{{ticket.id}}/email'><label>Assunto</label><input name='subject' maxlength='180' required placeholder='Assunto do email'><label>Mensagem</label><textarea name='message' rows='7' maxlength='5000' required placeholder='Escreve aqui a mensagem para o utilizador...'></textarea><button>Enviar email ao utilizador</button></form></section>{{recovery_form|safe}}<section class='card'><h2>📋 Respostas e revisão</h2>{{rows|safe}}</section></main></html>""",ticket=ticket,notice=notice,rows="".join(rows),recovery_form=recovery_form)
+
+@app.route("/admin/ticket/<int:ticket_id>/email", methods=["POST"])
+def aeron_admin_ticket_custom_email(ticket_id):
+    """Permite ao administrador escrever um email dirigido ao requerente do ticket."""
+    from markupsafe import escape
+    admin, denied = _aeron_admin_identity_guard()
+    if denied:
+        return denied
+    ticket = db.session.get(Ticket, ticket_id)
+    if not ticket or not ticket.guest_email:
+        return "Ticket sem email de contacto válido.", 404
+    subject = (request.form.get("subject") or "").strip()[:180]
+    message = (request.form.get("message") or "").strip()[:5000]
+    if not subject or not message:
+        return "Preenche o assunto e a mensagem.", 400
+    paragraphs = "".join("<p style='line-height:1.7;color:#dbe4f0'>" + escape(line) + "</p>" for line in message.splitlines() if line.strip())
+    logo = request.url_root.rstrip("/") + "/static/LOGO/AERON.png"
+    html = f"<div style='font-family:Arial,sans-serif;background:#080d18;color:#eef4ff;padding:30px 14px'><div style='max-width:620px;margin:auto;background:#111c2e;border:1px solid #293b56;border-radius:18px;padding:30px'><div style='text-align:center'><img src='{escape(logo)}' width='76' alt='AERON'><div style='color:#e6c45f;font-weight:bold;letter-spacing:3px'>AERON SUPPORT</div></div><h2>{escape(subject)}</h2><p>Olá, {escape(ticket.guest_name or 'utilizador')}!</p>{paragraphs}<hr style='border:0;border-top:1px solid #293b56'><p style='color:#94a3b8;font-size:12px'>Ticket #{ticket.id} · AERON Support</p></div></div>"
+    try:
+        mobile_email_envio(ticket.guest_email, subject, html)
+    except Exception:
+        app.logger.exception("Falha ao enviar email personalizado do ticket %s", ticket.id)
+        return "Não foi possível enviar o email. O pedido continua guardado; verifica a autorização Gmail no Render.", 502
+    try:
+        db.session.add(TicketMessage(ticket_id=ticket.id, sender="admin", message=f"Email enviado para {ticket.guest_email} · Assunto: {subject}\n\n{message}", created_at=datetime.utcnow()))
+        ticket.updated_at = datetime.utcnow()
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Email enviado, mas não foi possível registar a mensagem no ticket %s", ticket.id)
+    return redirect(f"/admin/ticket/{ticket.id}/identidade")
+
 
 @app.route("/suporte/verificar-titularidade/<token>", methods=["GET", "POST"])
 def aeron_guest_identity_answer(token):
