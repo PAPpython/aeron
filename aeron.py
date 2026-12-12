@@ -1780,6 +1780,23 @@ class AccountRecoveryChallenge(db.Model):
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
 
 
+
+
+class AccountSupportVerification(db.Model):
+    """Verificação manual de titularidade iniciada a partir de ticket sem conta."""
+    __tablename__ = "account_support_verifications"
+    id = db.Column(db.Integer, primary_key=True)
+    ticket_id = db.Column(db.Integer, db.ForeignKey("tickets.id"), nullable=False, index=True)
+    target_user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    questions_json = db.Column(db.Text, nullable=False)
+    answers_json = db.Column(db.Text, nullable=True)
+    status = db.Column(db.String(24), nullable=False, default="pending", index=True)
+    expires_at = db.Column(db.DateTime, nullable=False, index=True)
+    reviewed_by = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
+    reviewed_at = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+
 class AccountRestrictionEvent(db.Model):
     """Histórico persistente das punições e respetivas libertações."""
     __tablename__ = "account_restriction_events"
@@ -9238,8 +9255,18 @@ def aeron_admin_user_search():
     if q:
         like="%"+q+"%"
         users=User.query.filter(db.or_(User.username.ilike(like),User.email.ilike(like),User.email_recuperacao.ilike(like),db.cast(User.id,db.String)==q)).order_by(User.id.desc()).limit(50).all()
-    rows="".join(f"<tr><td>{u.id}</td><td>{escape(u.username or '')}</td><td>{escape(u.email or '')}</td><td>{escape(u.email_recuperacao or '—')}</td><td>{u.last_login.strftime('%d/%m/%Y %H:%M') if u.last_login else '—'}</td><td><a href='/admin/user/{u.id}/edit'>Abrir ficha / editar</a></td></tr>" for u in users)
-    return render_template_string("""<!doctype html><html lang='pt'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>AERON · Pesquisa de contas</title><body style='margin:0;background:#080d18;color:#eef4ff;font:14px Arial;padding:24px'><main style='max-width:1100px;margin:auto'><a href='/admin/tickets' style='color:#e7c96d'>← Tickets</a><h1>Pesquisa e gestão de contas</h1><p style='color:#9eafc7'>Pesquisa por ID, nome de utilizador, email principal ou email de recuperação. Palavras-passe e respostas secretas nunca são apresentadas.</p><form><input name='q' value='{{q}}' placeholder='Pesquisar utilizador...' style='width:min(600px,70%);padding:13px;background:#111c2e;color:white;border:1px solid #405776;border-radius:8px'><button style='padding:13px;background:#d7b85f;border:0;border-radius:8px'>Pesquisar</button></form><div style='overflow:auto;margin-top:20px'><table style='width:100%;border-collapse:collapse;background:#111c2e'><tr><th>ID</th><th>Username</th><th>Email principal</th><th>Email recuperação</th><th>Último acesso</th><th>Ações</th></tr>{{rows|safe}}</table></div></main></body></html>""",q=q,rows=rows)
+    rows="".join(
+        f"<tr><td><span class='id-pill'>#{u.id}</span></td><td><strong>@{escape(u.username or '')}</strong></td>"
+        f"<td>{escape(u.email or '—')}</td><td>{escape(u.email_recuperacao or '—')}</td>"
+        f"<td>{u.last_login.strftime('%d/%m/%Y · %H:%M') if u.last_login else '—'}</td>"
+        f"<td><a class='row-action' href='/admin/user/{u.id}/edit'>Abrir ficha <span>→</span></a></td></tr>"
+        for u in users
+    )
+    if not rows:
+        rows = "<tr><td colspan='6' class='empty'>" + ("Não foram encontradas contas com esses dados." if q else "Introduz um ID, username ou email para começar a pesquisa.") + "</td></tr>"
+    return render_template_string(r"""<!doctype html><html lang='pt'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>AERON · Gestão de contas</title><style>
+    *{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 15% 0%,#17243d 0,transparent 42%),#080d18;color:#eef4ff;font:14px Inter,Arial,sans-serif;padding:30px 20px}.wrap{max-width:1250px;margin:0 auto}.back{color:#e7c96d;text-decoration:none;font-weight:700}.hero{margin:22px 0 24px;padding:26px 28px;border:1px solid #293951;border-radius:20px;background:linear-gradient(135deg,#131f33,#0d1626);box-shadow:0 18px 50px #0005}.eyebrow{color:#e7c96d;font-size:11px;font-weight:800;letter-spacing:2px}.hero h1{font-size:clamp(25px,4vw,34px);margin:9px 0}.muted{color:#a8b8ce;line-height:1.65}.search{display:flex;gap:10px;margin-top:22px;max-width:850px}.search input{flex:1;min-width:0;padding:15px 17px;border-radius:11px;border:1px solid #3a4d68;background:#091322;color:#fff;font-size:15px;outline:none}.search input:focus{border-color:#d7b85f;box-shadow:0 0 0 3px #d7b85f22}.search button{padding:0 24px;border:0;border-radius:11px;background:linear-gradient(135deg,#f0d47d,#c6a64c);color:#171b24;font-weight:800;cursor:pointer}.table-card{overflow:hidden;border:1px solid #293951;border-radius:17px;background:#101a2a;box-shadow:0 16px 40px #0003}.table-head{padding:17px 20px;border-bottom:1px solid #293951;display:flex;justify-content:space-between;align-items:center;gap:12px}.table-head strong{font-size:15px}.table-wrap{overflow-x:auto}table{width:100%;border-collapse:collapse;min-width:850px}th{text-align:left;padding:14px 16px;background:#17253a;color:#aebfd5;font-size:11px;letter-spacing:.7px;text-transform:uppercase}td{padding:15px 16px;border-top:1px solid #26354b;color:#e5edf8}tr:hover td{background:#ffffff06}.id-pill{display:inline-block;padding:5px 9px;border-radius:7px;background:#263750;color:#e7c96d;font-weight:800}.row-action{color:#e7c96d;text-decoration:none;font-weight:800}.row-action span{font-size:18px;margin-left:5px}.empty{text-align:center!important;padding:34px!important;color:#9eafc7}.privacy{margin-top:16px;font-size:12px;color:#8fa2bb}@media(max-width:600px){body{padding:18px 12px}.hero{padding:21px 17px}.search{flex-direction:column}.search button{padding:14px}}
+    </style></head><body><main class='wrap'><a class='back' href='/admin/tickets'>← Voltar à administração de tickets</a><section class='hero'><span class='eyebrow'>AERON · ADMINISTRAÇÃO</span><h1>Pesquisa e gestão de contas</h1><p class='muted'>Encontra uma conta por ID, nome de utilizador, email principal ou email de recuperação. Consulta a ficha e gere os dados com segurança.</p><form class='search' method='get'><input name='q' value='{{q}}' placeholder='Ex.: 4, marilu ou email@exemplo.com' autocomplete='off'><button type='submit'>Pesquisar contas</button></form></section><section class='table-card'><div class='table-head'><strong>Resultados da pesquisa</strong><span class='muted'>{{count}} conta(s)</span></div><div class='table-wrap'><table><thead><tr><th>ID</th><th>Nome de utilizador</th><th>Email principal</th><th>Email recuperação</th><th>Último acesso</th><th>Ações</th></tr></thead><tbody>{{rows|safe}}</tbody></table></div></section><p class='privacy'>🔒 Palavras-passe e respostas secretas nunca são apresentadas nesta área.</p></main></body></html>""",q=q,rows=rows,count=len(users))
 
 @app.route("/admin/user/<path:user_identifier>/edit", methods=["GET", "POST"])
 
@@ -9249,11 +9276,21 @@ def aeron_admin_user_search():
 
 def edit_user(user_identifier):
 
-    user = _aeron_resolve_public_user(user_identifier)
-    if not user:
-        return "User not found", 404
-
     admin_id = session.get("admin_ticket_id")
+    if not admin_id or not is_admin(admin_id):
+        return redirect("/admin/tickets/login")
+
+    # Esta rota administrativa recebe o ID interno diretamente da tabela de pesquisa.
+    # Mantém também a compatibilidade com IDs públicos e usernames antigos.
+    user = None
+    raw_identifier = str(user_identifier or "").strip()
+    if raw_identifier.isdigit():
+        user = db.session.get(User, int(raw_identifier))
+    if user is None:
+        user = _aeron_resolve_public_user(raw_identifier)
+    if not user:
+        return "Conta não encontrada. Confirma o ID e tenta novamente.", 404
+
     username_antigo = user.username
     email_antigo = user.email
     email_rec_antigo = user.email_recuperacao
@@ -9417,6 +9454,13 @@ def edit_user(user_identifier):
 
 <h3>🔐 Recuperação</h3>
 <textarea name="perguntas" style="width:100%;height:100px;">{user.perguntas_recuperacao or ''}</textarea>
+<div style="margin:14px 0;padding:14px;background:#0b1424;border:1px solid #334155;border-radius:10px;">
+<strong>Ligação própria de recuperação</strong>
+<p style="color:#94a3b8;font-size:13px;line-height:1.5;">Envia uma ligação temporária para o email principal já associado a esta conta. A ação exige confirmação da tua palavra-passe de administrador.</p>
+<form method="POST" action="/admin/user/{user.id}/recovery-link">
+<input type="password" name="admin_password" required autocomplete="current-password" placeholder="A tua palavra-passe de administrador" style="width:100%;padding:10px;margin:6px 0;">
+<button type="submit" style="padding:11px 15px;background:#d7b85f;border:0;border-radius:8px;font-weight:bold;">Enviar ligação de recuperação</button>
+</form></div>
 
 <hr>
 
@@ -9829,14 +9873,14 @@ def admin_tickets():
 
     if filter_type == "open":
 
-        tickets = Ticket.query.filter_by(
-            status="open"
+        tickets = Ticket.query.filter(
+            Ticket.status == "open", Ticket.user_id.isnot(None)
         ).order_by(Ticket.id.desc()).all()
 
     elif filter_type == "closed":
 
-        tickets = Ticket.query.filter_by(
-            status="closed"
+        tickets = Ticket.query.filter(
+            Ticket.status == "closed", Ticket.user_id.isnot(None)
         ).order_by(Ticket.id.desc()).all()
 
     elif filter_type == "guest":
@@ -9847,9 +9891,9 @@ def admin_tickets():
 
     else:
 
-        tickets = Ticket.query.order_by(
-            Ticket.id.desc()
-        ).all()
+        tickets = Ticket.query.filter(
+            Ticket.user_id.isnot(None)
+        ).order_by(Ticket.id.desc()).all()
 
     html_cards = ""
 
@@ -10293,9 +10337,10 @@ def admin_tickets():
     # NAVEGAÇÃO E FILTROS
     # ==================================================
 
-    tickets_ativo = "active" if section != "reports" else ""
-
+    tickets_ativo = "active" if section != "reports" and filter_type != "guest" else ""
     denuncias_ativo = "active" if section == "reports" else ""
+    contas_ativo = "active" if section == "users" else ""
+    convidados_ativo = "active" if filter_type == "guest" else ""
 
     if section == "reports":
 
@@ -10371,17 +10416,13 @@ def admin_tickets():
         conteudo = f"""
         <header class="page-heading">
 
-            <span class="eyebrow">CENTRO DE APOIO</span>
+            <span class="eyebrow">CENTRO DE APOIO · {"VISITANTES" if filter_type == "guest" else "CONTAS REGISTADAS"}</span>
 
-            <h2>🎫 Tickets de suporte</h2>
+            <h2>{"✉️ Tickets sem conta" if filter_type == "guest" else "🎫 Tickets de suporte"}</h2>
 
             <p>
-                Consulta e acompanha os pedidos de assistência.
+                {"Pedidos enviados por visitantes sem conta AERON. Estes tickets ficam separados dos pedidos dos utilizadores registados." if filter_type == "guest" else "Consulta e acompanha os pedidos de assistência das contas registadas."}
             </p>
-            <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px">
-                <a class="button primary" href="/admin/users/search">Pesquisar utilizadores e gerir contas →</a>
-                <a class="button" href="/admin/tickets?filter=guest">Tickets sem conta</a>
-            </div>
 
         </header>
 
@@ -10401,7 +10442,6 @@ def admin_tickets():
                href="/admin/tickets?filter=closed">
                 Fechados
             </a>
-            <a class="button warning" href="/admin/tickets?filter=guest">Sem conta</a>
 
         </nav>
 
@@ -10493,6 +10533,7 @@ def admin_tickets():
 
             .tabs {{
                 display: flex;
+                flex-wrap: wrap;
                 gap: 8px;
                 margin: 22px 0 30px;
                 padding: 6px;
@@ -10502,7 +10543,7 @@ def admin_tickets():
             }}
 
             .tabs a {{
-                flex: 1;
+                flex: 1 1 190px;
                 text-align: center;
                 padding: 12px 10px;
                 border-radius: 9px;
@@ -10886,6 +10927,16 @@ def admin_tickets():
                 <a class="{denuncias_ativo}"
                    href="/admin/tickets?section=reports">
                     🛡️ Denúncias
+                </a>
+
+                <a class="{convidados_ativo}"
+                   href="/admin/tickets?filter=guest">
+                    ✉️ Tickets sem conta
+                </a>
+
+                <a class="{contas_ativo}"
+                   href="/admin/users/search">
+                    👥 Pesquisar utilizadores e gerir contas
                 </a>
 
             </nav>
@@ -26762,6 +26813,12 @@ def create_user_ticket():
                 db.session.add(TicketMessage(
                     ticket_id=ticket.id, sender="user", message=message
                 ))
+                ai_initial = _aeron_guest_ai_process(message, initial=True)
+                if not ai_initial.get("allowed", True):
+                    db.session.rollback()
+                    return "O pedido não foi enviado: " + str(ai_initial.get("message") or "a mensagem precisa de revisão."), 422
+                if ai_initial.get("reply"):
+                    db.session.add(TicketMessage(ticket_id=ticket.id, sender="ai", message=ai_initial["reply"]))
                 db.session.commit()
                 private_url = request.url_root.rstrip("/") + "/suporte/guest/" + guest_token
                 email_html = f"""
@@ -26980,20 +27037,21 @@ def aeron_guest_ticket_portal(token):
     messages = TicketMessage.query.filter_by(ticket_id=ticket.id).order_by(TicketMessage.id.asc()).all()
     bubbles = []
     for msg in messages:
-        admin_msg = str(msg.sender).lower() == "admin"
+        admin_msg = str(msg.sender).lower() in ("admin", "ai")
         bubbles.append(
             "<div style='display:flex;justify-content:" + ("flex-end" if admin_msg else "flex-start") + ";margin:14px 0'>"
             "<div style='max-width:88%;padding:14px 16px;border-radius:14px;background:" +
             ("#172b4d;border:1px solid #315c99" if admin_msg else "#172536;border:1px solid #31513f") +
             ";white-space:pre-wrap;overflow-wrap:anywhere'><small style='color:" +
             ("#93c5fd" if admin_msg else "#86efac") + ";font-weight:bold'>" +
-            ("EQUIPA AERON" if admin_msg else "TU") + "</small><div style='margin-top:7px;line-height:1.6'>" +
+            ("AERON AI · ASSISTENTE" if str(msg.sender).lower() == "ai" else ("EQUIPA AERON" if admin_msg else "TU")) + "</small><div style='margin-top:7px;line-height:1.6'>" +
             str(escape(msg.message or "")) + "</div><small style='color:#8296b2'>" +
             (msg.created_at.strftime("%d/%m/%Y %H:%M UTC") if msg.created_at else "") +
             "</small></div></div>"
         )
     closed = str(ticket.status or "").lower() in ("closed", "fechado", "fechada", "resolvido", "resolvida")
-    reply = "" if closed else f"""
+    identity_link = f"<p><a style='color:#f5d46d;font-weight:bold' href='/suporte/guest/{escape(token)}/verificacao'>🔐 Responder às perguntas de verificação da conta</a></p>"
+    reply = "" if closed else identity_link + f"""
       <form method="POST" action="/suporte/guest/{escape(token)}/reply">
         <label style="display:block;margin:14px 0 7px;color:#b8c9df">A tua resposta</label>
         <textarea name="message" maxlength="5000" required style="width:100%;min-height:120px;padding:13px;border-radius:10px;background:#091322;color:white;border:1px solid #344a68"></textarea>
@@ -27020,7 +27078,12 @@ def aeron_guest_ticket_reply(token):
     message = (request.form.get("message") or "").strip()[:5000]
     if not message:
         return "Escreve uma mensagem antes de enviar.", 400
+    ai_result = _aeron_guest_ai_process(message, initial=False)
+    if not ai_result.get("allowed", True):
+        return "Mensagem bloqueada pela moderação AERON AI: " + ai_result.get("message", "Conteúdo não permitido."), 422
     db.session.add(TicketMessage(ticket_id=ticket.id, sender="user", message=message))
+    if ai_result.get("reply"):
+        db.session.add(TicketMessage(ticket_id=ticket.id, sender="ai", message=ai_result["reply"]))
     ticket.updated_at = datetime.utcnow()
     db.session.commit()
     return redirect("/suporte/guest/" + token)
@@ -27146,10 +27209,10 @@ def open_ticket(ticket_id):
 
     for m in messages:
 
-        is_admin_message = str(m.sender).lower() == "admin"
+        is_admin_message = str(m.sender).lower() in ("admin", "ai")
 
         sender_name = (
-            admin_username if is_admin_message else username
+            ("AERON AI · Assistente inicial" if str(m.sender).lower() == "ai" else admin_username) if is_admin_message else username
         )
 
         bubble = "#172554" if is_admin_message else "#1e293b"
@@ -27501,6 +27564,7 @@ def open_ticket(ticket_id):
                 </div>
 
                 {"<a class='button blue' href='/admin/user/" + str(_aeron_profile_identifier(user)) + "/edit'>⚙ Editar utilizador</a>" if user else "<div class='info'><span>TIPO DE PEDIDO</span><strong>Visitante sem conta · " + escape(str(ticket.guest_email or "")) + "</strong></div>"}
+                {"<a class='button green' href='/admin/ticket/" + str(ticket.id) + "/identidade'>🛡️ Verificar titularidade e recuperar conta</a>" if not user and ticket.guest_email else ""}
 
                 <hr style="border-color:#26354d;margin:22px 0;">
 
@@ -33393,3 +33457,136 @@ except Exception:
 @app.after_request
 def aeron_add_back_to_app(response):
     return response
+
+# ============================================================================
+# AERON · IA DE TRIAGEM + VERIFICAÇÃO DE TITULARIDADE
+# A IA não confirma identidade nem concede acesso. A aprovação é sempre humana.
+# ============================================================================
+def _aeron_guest_ai_process(message, initial=False):
+    text_value = str(message or "").strip()[:5000]
+    key = (os.environ.get("GROQ_API_KEY") or os.environ.get("GROP_API_KEY") or "").strip()
+    fallback = ("Olá! Sou o assistente AERON AI. Recebi o teu pedido e vou encaminhá-lo. "
+                "Nunca partilhes palavras-passe, códigos de acesso ou respostas secretas nesta conversa. "
+                "A equipa humana poderá pedir informações não sensíveis para verificar a titularidade.") if initial else None
+    if not key:
+        return {"allowed": True, "reply": fallback}
+    try:
+        from openai import OpenAI
+        client = OpenAI(api_key=key, base_url=os.environ.get("GROQ_API_URL", "https://api.groq.com/openai/v1").rstrip("/"), timeout=12.0, max_retries=0)
+        model_name = os.environ.get("GROQ_MODERATION_MODEL", os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b"))
+        system = ("És o assistente de triagem e segurança do suporte AERON. Permite pedidos legítimos de recuperação, relatos e frustração. "
+          "Bloqueia apenas ameaças credíveis, assédio grave direcionado, discurso de ódio, phishing e spam repetitivo. "
+          "Nunca peças passwords, códigos OTP, respostas secretas ou documentos completos. Nunca confirmes a identidade nem decidas titularidade. "
+          "Para recuperação, explica que a equipa humana fará a verificação. Responde APENAS JSON com action allow|block, reason e reply curto em português.")
+        response = client.chat.completions.create(model=model_name, temperature=0, max_tokens=260, messages=[{"role":"system","content":system},{"role":"user","content":text_value}])
+        raw=(response.choices[0].message.content or "").strip(); raw=raw[raw.find("{"):raw.rfind("}")+1]
+        data=json.loads(raw); allowed=str(data.get("action","allow")).lower()!="block"
+        reply=str(data.get("reply") or "").strip()[:1200] if initial else None
+        return {"allowed":allowed,"message":str(data.get("reason") or "Mensagem encaminhada para revisão.")[:300],"reply":reply or fallback}
+    except Exception as exc:
+        app.logger.warning("AERON AI guest support unavailable: %s",str(exc)[:250])
+        return {"allowed":True,"reply":fallback}
+
+def _aeron_admin_identity_guard():
+    aid=session.get("admin_ticket_id")
+    if not aid or not is_admin(aid): return None, redirect("/admin/tickets/login")
+    admin=db.session.get(User,int(aid))
+    return (admin,None) if admin else (None,("Sessão administrativa inválida.",403))
+
+@app.route("/admin/ticket/<int:ticket_id>/identidade",methods=["GET","POST"])
+def aeron_admin_ticket_identity(ticket_id):
+    from markupsafe import escape
+    admin,denied=_aeron_admin_identity_guard()
+    if denied: return denied
+    ticket=db.session.get(Ticket,ticket_id)
+    if not ticket or ticket.user_id is not None or not ticket.guest_email: return "Este fluxo destina-se apenas a tickets sem conta.",404
+    notice=""
+    if request.method=="POST":
+        raw=(request.form.get("target_user_id") or "").strip()
+        questions=[x.strip()[:300] for x in (request.form.get("questions") or "").splitlines() if x.strip()]
+        target=db.session.get(User,int(raw)) if raw.isdigit() else None
+        if not target or not target.email or not 2<=len(questions)<=5: notice="Indica um ID de conta válido e entre 2 e 5 perguntas."
+        else:
+            AccountSupportVerification.query.filter_by(ticket_id=ticket.id,status="pending").update({"status":"superseded"})
+            v=AccountSupportVerification(ticket_id=ticket.id,target_user_id=target.id,questions_json=json.dumps(questions,ensure_ascii=False),status="pending",expires_at=datetime.utcnow()+timedelta(days=3))
+            db.session.add(v); db.session.flush()
+            guest_token=secrets.token_urlsafe(36); ticket.guest_token_hash=hashlib.sha256(guest_token.encode()).hexdigest(); ticket.guest_token_expires_at=datetime.utcnow()+timedelta(days=30); db.session.commit()
+            verify_url=request.url_root.rstrip("/")+f"/suporte/guest/{guest_token}/verificacao?challenge={v.id}"
+            qhtml="".join("<li>"+escape(q)+"</li>" for q in questions)
+            mail=f"<div style='font-family:Arial;background:#08111f;color:#eef4ff;padding:28px'><div style='max-width:620px;margin:auto;background:#111c2e;padding:26px;border-radius:16px'><h2>AERON · Verificação de titularidade</h2><p>Responde às perguntas abaixo para que a equipa possa analisar o pedido. Não envies palavras-passe nem códigos.</p><ol>{qhtml}</ol><p><a href='{escape(verify_url)}' style='background:#d7b85f;color:#111827;padding:13px 18px;border-radius:9px;text-decoration:none;font-weight:bold'>RESPONDER ÀS PERGUNTAS</a></p><p>Expira em 3 dias. A IA não aprova titularidade; a revisão é humana.</p></div></div>"
+            try:
+                mobile_email_envio(ticket.guest_email,f"AERON · Verificação de titularidade · Ticket #{ticket.id}",mail); notice="Perguntas enviadas para o email do ticket. Aguarda as respostas."
+            except Exception:
+                db.session.rollback(); app.logger.exception("Falha ao enviar perguntas de titularidade"); notice="Falha no envio do email. Verifica a configuração e tenta novamente."
+    records=AccountSupportVerification.query.filter_by(ticket_id=ticket.id).order_by(AccountSupportVerification.id.desc()).all(); rows=[]
+    for v in records:
+        target=db.session.get(User,v.target_user_id); qs=json.loads(v.questions_json or "[]"); ans=json.loads(v.answers_json or "[]") if v.answers_json else []
+        detail="<ol>"+"".join("<li><b>"+str(escape(q))+"</b><br>"+str(escape(ans[i] if i<len(ans) else "A aguardar"))+"</li>" for i,q in enumerate(qs))+"</ol>"
+        form=(f"<form method='post' action='/admin/ticket/{ticket.id}/identidade/{v.id}/aprovar'><label>Confirma a tua palavra-passe de administrador</label><input type='password' name='admin_password' required autocomplete='current-password'><button>Confirmar manualmente e enviar link seguro</button></form>" if v.status=="answered" else "")
+        rows.append(f"<section class='item'><b>Pedido #{v.id}</b> · {escape(v.status)} · Conta alvo: {escape(getattr(target,'username','indisponível'))} (ID {v.target_user_id}){detail}{form}</section>")
+    return render_template_string("""<!doctype html><html lang='pt'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>AERON · Titularidade</title><style>*{box-sizing:border-box}body{margin:0;padding:24px;background:#080d18;color:#eef4ff;font:15px Arial}.wrap{max-width:900px;margin:auto}.card,.item{background:#111c2e;border:1px solid #2b4264;border-radius:16px;padding:22px;margin:16px 0}.muted{color:#9eafc7;line-height:1.6}input,textarea{width:100%;padding:12px;margin:7px 0 14px;background:#081322;color:white;border:1px solid #405776;border-radius:9px}button{padding:13px 18px;background:#d7b85f;color:#111827;border:0;border-radius:9px;font-weight:bold;cursor:pointer}.notice{color:#facc15}</style><main class='wrap'><a style='color:#e7c96d' href='/admin/ticket/{{ticket.id}}'>← Voltar ao ticket</a><h1>Verificação de titularidade · Ticket #{{ticket.id}}</h1><p class='muted'>A IA faz triagem, mas nunca decide quem é titular. Revê manualmente as respostas e reautentica-te antes de emitir uma ligação. O link será enviado apenas para o email principal já guardado na conta.</p><p class='notice'>{{notice}}</p><section class='card'><h2>Criar perguntas</h2><form method='post'><label>ID interno da conta pretendida</label><input name='target_user_id' required inputmode='numeric' placeholder='Ex.: 4'><label>2 a 5 perguntas, uma por linha. Não peças passwords nem códigos.</label><textarea name='questions' rows='5' required placeholder='Qual foi o primeiro carro adicionado à garagem?&#10;Em que mês criaste a conta?'></textarea><button>Enviar perguntas por email</button></form></section><section class='card'><h2>Respostas e revisão</h2>{{rows|safe}}</section></main></html>""",ticket=ticket,notice=notice,rows="".join(rows))
+
+@app.route("/suporte/guest/<token>/verificacao",methods=["GET","POST"])
+def aeron_guest_identity_answer(token):
+    ticket=_aeron_guest_ticket_from_token(token)
+    if not ticket: return "Ligação privada inválida ou expirada.",410
+    cid=request.args.get("challenge",type=int) or request.form.get("challenge",type=int)
+    v=AccountSupportVerification.query.filter_by(id=cid,ticket_id=ticket.id,status="pending").first() if cid else AccountSupportVerification.query.filter_by(ticket_id=ticket.id,status="pending").order_by(AccountSupportVerification.id.desc()).first()
+    if not v or v.expires_at<datetime.utcnow(): return "Não existe pedido ativo ou expirou.",410
+    questions=json.loads(v.questions_json or "[]"); notice=""
+    if request.method=="POST":
+        answers=[(request.form.get("answer_"+str(i)) or "").strip()[:500] for i in range(len(questions))]
+        if any(not x for x in answers): notice="Responde a todas as perguntas."
+        else:
+            v.answers_json=json.dumps(answers,ensure_ascii=False); v.status="answered"; ticket.updated_at=datetime.utcnow(); db.session.commit()
+            try: mobile_email_envio(ticket.guest_email,f"AERON · Respostas recebidas · Ticket #{ticket.id}","<p>Recebemos as tuas respostas. A equipa irá analisá-las. Ainda não foi concedido acesso à conta.</p>")
+            except Exception: app.logger.exception("Falha ao notificar receção de respostas")
+            return "Respostas enviadas. A equipa AERON irá revê-las; ainda não foi concedido acesso.",200
+    return render_template_string("""<!doctype html><html lang='pt'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>AERON · Verificação</title><body style='margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;background:#080d18;color:#eef4ff;font:15px Arial'><main style='width:min(100%,620px);background:#111c2e;border:1px solid #30415d;border-radius:18px;padding:26px'><img src='/static/LOGO/AERON.png' style='width:65px'><h1>Confirmar informações da conta</h1><p style='color:#9eafc7'>Nunca introduzas palavras-passe, códigos de autenticação ou respostas secretas já usadas na tua conta.</p><p style='color:#facc15'>{{notice}}</p><form method='post'><input type='hidden' name='challenge' value='{{v.id}}'>{% for q in questions %}<label style='display:block;margin-top:16px'>{{loop.index}}. {{q}}</label><input name='answer_{{loop.index0}}' required maxlength='500' style='box-sizing:border-box;width:100%;padding:12px;margin-top:7px;background:#081322;color:white;border:1px solid #405776;border-radius:9px'>{% endfor %}<button style='width:100%;padding:13px;margin-top:18px;background:#d7b85f;border:0;border-radius:9px;font-weight:bold'>Enviar respostas</button></form></main></body></html>""",v=v,questions=questions,notice=notice)
+
+@app.route("/admin/ticket/<int:ticket_id>/identidade/<int:verification_id>/aprovar",methods=["POST"])
+def aeron_admin_approve_identity(ticket_id,verification_id):
+    admin,denied=_aeron_admin_identity_guard()
+    if denied: return denied
+    ticket=db.session.get(Ticket,ticket_id); v=AccountSupportVerification.query.filter_by(id=verification_id,ticket_id=ticket_id,status="answered").first()
+    if not ticket or not v: return "Pedido não encontrado ou ainda sem respostas.",404
+    if not verificar_hash_password(request.form.get("admin_password") or "",admin.password): return "Palavra-passe administrativa incorreta. Nenhuma ligação foi enviada.",403
+    target=db.session.get(User,v.target_user_id)
+    if not target or not target.email: return "Conta sem email principal válido.",404
+    token=_aeron_recovery_issue(target,"reset",15); url=request.url_root.rstrip("/")+"/recuperacao/redefinir/"+token
+    mail=f"<div style='font-family:Arial;background:#08111f;color:#eef4ff;padding:28px'><h2>AERON · Recuperação autorizada</h2><p>Após revisão humana, foi autorizada uma ligação para redefinir a palavra-passe da tua conta.</p><p><a href='{escape(url)}' style='background:#d7b85f;color:#111827;padding:14px 20px;border-radius:9px;text-decoration:none;font-weight:bold'>DEFINIR NOVA PALAVRA-PASSE</a></p><p>Expira em 15 minutos e só pode ser usada uma vez. Se não pediste isto, contacta o suporte.</p></div>"
+    try: mobile_email_envio(target.email,"AERON · Link seguro para recuperar a conta",mail)
+    except Exception:
+        db.session.rollback(); app.logger.exception("Falha no email de recuperação aprovado"); return "Falha ao enviar email. Nenhuma aprovação foi registada.",502
+    v.status="approved"; v.reviewed_by=admin.id; v.reviewed_at=datetime.utcnow(); db.session.commit()
+    try: registar_acao_admin(admin_id=admin.id,action="account_recovery_approved",target_type="user",target_id=target.id,description=f"Recuperação aprovada após revisão manual no ticket #{ticket.id}")
+    except Exception: app.logger.exception("Falha ao registar auditoria de recuperação")
+    return redirect(f"/admin/ticket/{ticket.id}/identidade")
+
+
+@app.route("/admin/user/<int:user_id>/recovery-link", methods=["POST"])
+def aeron_admin_send_user_recovery_link(user_id):
+    admin, denied = _aeron_admin_identity_guard()
+    if denied: return denied
+    if not verificar_hash_password(request.form.get("admin_password") or "", admin.password):
+        return "Palavra-passe administrativa incorreta. Nenhuma ligação foi enviada.", 403
+    target = db.session.get(User, user_id)
+    if not target or not target.email:
+        return "Conta não encontrada ou sem email principal.", 404
+    AccountRecoveryChallenge.query.filter_by(user_id=target.id, purpose="reset", used_at=None).update({"used_at": datetime.utcnow()})
+    db.session.commit()
+    raw = _aeron_recovery_issue(target, "reset", 15)
+    link = request.url_root.rstrip("/") + "/recuperacao/redefinir/" + raw
+    from markupsafe import escape
+    html = f"<div style='font-family:Arial;background:#08111f;color:#eef4ff;padding:28px'><h2>AERON · Recuperação de conta</h2><p>Foi solicitada uma ligação de recuperação para a tua conta AERON.</p><p><a href='{escape(link)}' style='background:#d7b85f;color:#111827;padding:14px 20px;border-radius:9px;text-decoration:none;font-weight:bold'>DEFINIR NOVA PALAVRA-PASSE</a></p><p>Esta ligação expira em 15 minutos e só pode ser usada uma vez. Se não pediste esta alteração, ignora este email e contacta o suporte.</p></div>"
+    try:
+        mobile_email_envio(target.email, "AERON · Ligação de recuperação", html)
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Falha ao enviar link de recuperação direto user_id=%s", user_id)
+        return "Não foi possível enviar o email. Verifica o serviço de email.", 502
+    try:
+        registar_acao_admin(admin_id=admin.id, action="account_recovery_link_sent", target_type="user", target_id=target.id, description="Ligação de recuperação enviada pelo painel de gestão da conta")
+    except Exception:
+        app.logger.exception("Falha ao registar envio de recuperação")
+    return redirect(f"/admin/user/{user_id}/edit")
