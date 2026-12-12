@@ -19793,9 +19793,12 @@ def mobile_notifications():
             "id": n.id,
             "tipo": n.tipo,
             "from": n.origem_id,
+            "from_public_id": _aeron_public_id(origem) if origem else None,
             "origin_name": nome_origem,
             "origin_username": getattr(origem, "username", "") if origem else "",
             "origin_avatar": mobile_url_avatar(getattr(origem, "avatar", None)) if origem else "/static/avatars/default.png",
+            "is_following": bool(Follow.query.filter_by(follower_id=user.id, followed_id=origem.id).first()) if origem and origem.id != user.id else False,
+            "follow_pending": bool(FollowRequest.query.filter_by(sender_id=user.id, receiver_id=origem.id, status="pending").first()) if origem and origem.id != user.id and "FollowRequest" in globals() else False,
             "post_id": n.post_id,
             "post_author_id": getattr(post, "autor_id", None) if post else None,
             "comment_id": n.comment_id,
@@ -21729,6 +21732,29 @@ def aeron_mobile_home():
                 display: block;
                 margin-top: 5px;
             }
+            /* Centro de notificações AERON — cartões profissionais */
+            #notifications-list { background:transparent; border:0; box-shadow:none; padding:0; }
+            #notifications-list .notification {
+                position:relative; align-items:flex-start; gap:14px; margin:10px 0; padding:16px;
+                border:1px solid #263b56; border-radius:16px;
+                background:linear-gradient(135deg,#111e31 0%,#0d1727 100%);
+                box-shadow:0 8px 22px #0002; transition:border-color .18s,transform .18s,background .18s;
+            }
+            #notifications-list .notification:hover { border-color:#b99a4e; transform:translateY(-1px); }
+            #notifications-list .notification.unread { border-color:#b99a4e; background:linear-gradient(135deg,#192941,#101b2c); }
+            #notifications-list .notification-icon { width:48px;height:48px;min-width:48px;border:2px solid #344b68;box-shadow:0 0 0 3px #ffffff08; }
+            #notifications-list .notification-content { font-size:14px; color:#e7edf7; }
+            #notifications-list .notification-content strong { display:block;font-size:14px;font-weight:750;line-height:1.5;color:#f1f5fb; }
+            #notifications-list .notification-meta { display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px;color:#91a4bd;font-size:12px; }
+            #notifications-list .notification-actions { display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:12px; }
+            #notifications-list .notification-actions button { min-height:34px;padding:7px 12px;border-radius:9px;border:1px solid #385575;background:#172b43;color:#dce9f8;font-size:12px;font-weight:750;cursor:pointer; }
+            #notifications-list .notification-actions button.primary { background:linear-gradient(110deg,#c8a84e,#e5ca78);border-color:#e5ca78;color:#101827; }
+            #notifications-list .notification-actions button.following { background:#172d27;border-color:#39775c;color:#a9e3c2; }
+            #notifications-list .notification-actions button:disabled { opacity:.6;cursor:wait; }
+            #notifications-list .notification-management { display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px;padding-top:10px;border-top:1px solid #ffffff12; }
+            #notifications-list .notification-management button { padding:0;border:0;background:transparent;color:#9eb2cc;font-size:11px;cursor:pointer; }
+            #notifications-list .notification-management label { display:flex;align-items:center;gap:6px;color:#8195ae;font-size:11px; }
+            #notifications-list .notification-type { display:inline-flex;align-items:center;gap:5px;padding:3px 8px;border-radius:99px;background:#1a304a;color:#a9c5e5;font-size:10px;font-weight:800;letter-spacing:.4px;text-transform:uppercase; }
 
             .empty {
                 text-align: center;
@@ -22152,7 +22178,7 @@ def aeron_mobile_home():
                         </div>
 
                         <div class="profile-username" id="profile-username">
-                            @username <span id="profile-verified-badge" style="display:none;vertical-align:middle" title="Conta verificada AERON"><span aria-hidden="true" style="display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;background:#123d68;color:#79c5ff;font-weight:900">✓</span></span>
+                            @username <span id="profile-verified-badge" style="display:none;vertical-align:middle" title="Conta verificada AERON"><img src="https://img.magnific.com/vetores-premium/marca-de-verificacao-azul-simbolo-de-icone-de-verificacao-confirmar-a-qualidade-de-aprovacao-da-etiqueta-de-marca-de-verificacao_798572-607.jpg?semt=ais_hybrid&amp;w=740&amp;q=80" alt="Conta verificada AERON" style="width:22px;height:22px;object-fit:contain;vertical-align:middle;border-radius:50%"></span>
                         </div>
 
                         <div class="profile-id">
@@ -23244,9 +23270,15 @@ def aeron_mobile_home():
                     pill.title = badge.kind === "verified" ? "Conta verificada" : badge.label;
                     pill.style.cssText = "display:inline-flex;align-items:center;vertical-align:middle;margin-left:6px;padding:2px 4px;border-radius:6px;font-size:10px;font-weight:900;letter-spacing:.35px;" + (badgeStyles[badge.kind] || "background:#263449;color:#fff");
                     if (badge.kind === "verified") {
-                        pill.textContent = "✓";
+                        pill.style.cssText = "display:inline-flex;align-items:center;vertical-align:middle;margin-left:6px;padding:0;border:0;background:transparent";
                         pill.setAttribute("aria-label", "Conta verificada");
-                        pill.style.cssText += "min-width:19px;min-height:19px;justify-content:center;color:#79c5ff";
+                        const verifiedImg = document.createElement("img");
+                        verifiedImg.src = "https://img.magnific.com/vetores-premium/marca-de-verificacao-azul-simbolo-de-icone-de-verificacao-confirmar-a-qualidade-de-aprovacao-da-etiqueta-de-marca-de-verificacao_798572-607.jpg?semt=ais_hybrid&amp;w=740&amp;q=80";
+                        verifiedImg.alt = "Conta verificada";
+                        verifiedImg.width = 21;
+                        verifiedImg.height = 21;
+                        verifiedImg.style.cssText = "width:21px;height:21px;object-fit:contain;border-radius:50%;display:block";
+                        pill.appendChild(verifiedImg);
                     } else {
                         pill.textContent = badge.label || "";
                     }
@@ -24220,84 +24252,134 @@ def aeron_mobile_home():
                     }
 
                     notificacoes.forEach(n => {
-                        const item = document.createElement("div");
-                        item.className = "notification";
-                        if (!n.lida) item.style.background = "#172033";
+                        const item = document.createElement("article");
+                        item.className = "notification" + (!n.lida ? " unread" : "");
 
                         const icon = document.createElement("img");
                         icon.className = "notification-icon";
                         icon.alt = n.origin_username ? "@" + n.origin_username : "AERON";
                         aplicarAvatar(icon, n.origin_avatar);
                         icon.style.objectFit = "cover";
-                        const tipo = String(n.tipo || "").toLowerCase();
 
+                        const tipo = String(n.tipo || "notification").toLowerCase();
                         const conteudo = document.createElement("div");
                         conteudo.className = "notification-content";
                         const titulo = document.createElement("strong");
                         titulo.textContent = n.mensagem || "Tens uma nova notificação.";
                         conteudo.appendChild(titulo);
-                        if (n.origin_username) {
-                            const username = document.createElement("small");
-                            username.textContent = "@" + n.origin_username;
-                            conteudo.appendChild(username);
-                        }
-                        const detalhes = document.createElement("small");
-                        detalhes.textContent = n.data || "";
-                        conteudo.appendChild(detalhes);
-                        const acoesNotificacao=document.createElement("div"); acoesNotificacao.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:9px";
-                        const estadoBtn=document.createElement("button"); estadoBtn.className="like-button"; estadoBtn.textContent=n.lida?"Marcar como não lida":"Marcar como vista";
-                        estadoBtn.onclick=async()=>{const url=n.lida?"/notifications/"+encodeURIComponent(n.id)+"/unread":"/notifications/"+encodeURIComponent(n.id)+"/read";const r=await fetch(url,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({user_id:utilizador.id})});if(!r.ok){const d=await r.json();alert(d.error||"Não foi possível atualizar.");return;}atualizarContadoresAeron();mostrarNotificacoes();};
-                        const selecionarWrap=document.createElement("label"); selecionarWrap.style.cssText="display:flex;align-items:center;gap:7px;color:#aabbd2;font-size:12px;cursor:pointer";
-                        const selecionar=document.createElement("input"); selecionar.type="checkbox"; selecionar.setAttribute("aria-label","Selecionar notificação para apagar"); selecionar.onchange=()=>{if(selecionar.checked)selectedNotificationIds.add(String(n.id));else selectedNotificationIds.delete(String(n.id));bulkDelete.disabled=selectedNotificationIds.size===0;bulkDelete.textContent=selectedNotificationIds.size?"Apagar selecionadas ("+selectedNotificationIds.size+")":"Apagar selecionadas";};
-                        selecionarWrap.append(selecionar,document.createTextNode("Selecionar para apagar"));
-                        acoesNotificacao.append(estadoBtn,selecionarWrap); conteudo.appendChild(acoesNotificacao);
-                        if (String(n.tipo || "").toLowerCase() === "group_invite") {
-                            const groupInviteBtn = document.createElement("button");
-                            groupInviteBtn.className = "like-button";
-                            groupInviteBtn.style.cssText = "display:block;margin-top:7px;background:#2875d2;color:white";
-                            groupInviteBtn.textContent = "Ver convites para grupos";
-                            groupInviteBtn.onclick = () => { window.location.href = "/group-invites"; };
-                            conteudo.appendChild(groupInviteBtn);
-                        }
 
-                        if (n.from) {
-                            const tipoNotificacao = String(n.tipo || "").toLowerCase();
-                            if (tipoNotificacao === "follow") {
+                        const meta = document.createElement("div");
+                        meta.className = "notification-meta";
+                        if (n.origin_username) {
+                            const username = document.createElement("span");
+                            username.textContent = "@" + n.origin_username;
+                            meta.appendChild(username);
+                        }
+                        const dataLabel = document.createElement("span");
+                        dataLabel.textContent = n.data || "";
+                        meta.appendChild(dataLabel);
+                        const tipoLabel = document.createElement("span");
+                        tipoLabel.className = "notification-type";
+                        tipoLabel.textContent = tipo.includes("follow") ? "Novo seguidor" : (tipo.includes("like") || tipo.includes("reaction") || tipo.includes("react")) ? "Gosto / reação" : tipo.includes("comment") ? "Comentário" : tipo.replaceAll("_", " ");
+                        meta.appendChild(tipoLabel);
+                        conteudo.appendChild(meta);
+
+                        const acoes = document.createElement("div");
+                        acoes.className = "notification-actions";
+                        const isLike = tipo.includes("like") || tipo.includes("reaction") || tipo.includes("react");
+                        const isFollow = tipo === "follow";
+
+                        // Gostos e reações são informativos: não mostram ações de perfil/seguimento.
+                        if (n.from && !isLike && n.from !== utilizador.id) {
+                            const perfilBtn = document.createElement("button");
+                            perfilBtn.className = "primary";
+                            perfilBtn.textContent = "Ver perfil";
+                            perfilBtn.onclick = () => {
+                                const parts = String(window.location.pathname || "").split("/").filter(Boolean);
+                                const mode = ["mobile", "desktop", "tkinter"].includes(parts[0]) ? parts[0] : "desktop";
+                                window.location.href = "/" + mode + "/profile/" + encodeURIComponent(n.from_public_id || n.from);
+                            };
+                            acoes.appendChild(perfilBtn);
+
+                            if (isFollow) {
                                 const seguirBtn = document.createElement("button");
-                                seguirBtn.className = "like-button";
-                                seguirBtn.style.cssText = "margin-left:auto;background:#1677d2;color:white;border:1px solid #258be8";
-                                seguirBtn.textContent = "Seguir";
+                                const atualizarEstadoBotao = () => {
+                                    if (n.follow_pending && !n.is_following) {
+                                        seguirBtn.textContent = "Pedido enviado";
+                                        seguirBtn.className = "following";
+                                        seguirBtn.disabled = true;
+                                    } else if (n.is_following) {
+                                        seguirBtn.textContent = "Deixar de seguir";
+                                        seguirBtn.className = "following";
+                                        seguirBtn.disabled = false;
+                                    } else {
+                                        seguirBtn.textContent = "Seguir";
+                                        seguirBtn.className = "";
+                                        seguirBtn.disabled = false;
+                                    }
+                                };
+                                atualizarEstadoBotao();
                                 seguirBtn.onclick = async () => {
                                     seguirBtn.disabled = true;
                                     try {
-                                        const rr = await fetch("/users/" + encodeURIComponent(n.from) + "/follow", {method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({user_id:utilizador.id})});
+                                        const rr = await fetch("/users/" + encodeURIComponent(n.from) + "/follow", {
+                                            method:"POST", credentials:"same-origin",
+                                            headers:{"Content-Type":"application/json"},
+                                            body:JSON.stringify({user_id:utilizador.id})
+                                        });
                                         const dd = await rr.json();
-                                        if (!rr.ok) throw new Error(dd.error || "Não foi possível seguir.");
-                                        seguirBtn.textContent = dd.following ? "A seguir" : (dd.pending ? "Pedido enviado" : "Seguir");
-                                        seguirBtn.disabled = true;
-                                    } catch (e) { seguirBtn.disabled = false; alert(e.message); }
+                                        if (!rr.ok) throw new Error(dd.error || "Não foi possível atualizar o seguimento.");
+                                        n.is_following = !!dd.following;
+                                        n.follow_pending = !!dd.pending;
+                                        atualizarEstadoBotao();
+                                    } catch (e) {
+                                        seguirBtn.disabled = false;
+                                        alert(e.message || "Não foi possível atualizar o seguimento.");
+                                    }
                                 };
-                                acoesNotificacao.appendChild(seguirBtn);
-                            } else if (tipoNotificacao.includes("like") || tipoNotificacao.includes("reaction") || tipoNotificacao.includes("react")) {
-                                const perfilBtn = document.createElement("button");
-                                perfilBtn.className = "like-button";
-                                perfilBtn.style.cssText = "margin-left:auto;background:#263d5b;color:white";
-                                perfilBtn.textContent = "Ver perfil";
-                                perfilBtn.onclick = () => { const parts = String(window.location.pathname || "").split("/").filter(Boolean); const mode = ["mobile", "desktop", "tkinter"].includes(parts[0]) ? parts[0] : "desktop"; window.location.href = "/" + mode + "/profile/" + encodeURIComponent(n.from_public_id||n.from); };
-                                acoesNotificacao.appendChild(perfilBtn);
+                                acoes.appendChild(seguirBtn);
                             }
                         }
-                        if (n.post_id) {
+
+                        if (tipo === "group_invite") {
+                            const groupInviteBtn = document.createElement("button");
+                            groupInviteBtn.className = "primary";
+                            groupInviteBtn.textContent = "Ver convites para grupos";
+                            groupInviteBtn.onclick = () => { window.location.href = "/group-invites"; };
+                            acoes.appendChild(groupInviteBtn);
+                        }
+                        if (n.post_id && !isLike) {
                             const postBtn = document.createElement("button");
-                            postBtn.className = "like-button";
-                            postBtn.style.display = "block";
-                            postBtn.style.marginTop = "5px";
                             postBtn.textContent = "Ver publicação";
                             postBtn.onclick = () => { mostrarFeed(); carregarFeed().then(() => { const el = document.querySelector('[data-post-id=\"' + CSS.escape(String(n.post_id)) + '\"]'); if (el) el.scrollIntoView({behavior:'smooth'}); }); };
-                            conteudo.appendChild(postBtn);
+                            acoes.appendChild(postBtn);
                         }
-                        item.appendChild(icon);
-                        item.appendChild(conteudo);
+                        if (acoes.childElementCount) conteudo.appendChild(acoes);
+
+                        const gestao = document.createElement("div");
+                        gestao.className = "notification-management";
+                        const estadoBtn = document.createElement("button");
+                        estadoBtn.textContent = n.lida ? "Marcar como não lida" : "Marcar como vista";
+                        estadoBtn.onclick = async () => {
+                            const url = n.lida ? "/notifications/" + encodeURIComponent(n.id) + "/unread" : "/notifications/" + encodeURIComponent(n.id) + "/read";
+                            const r = await fetch(url,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({user_id:utilizador.id})});
+                            if (!r.ok) { const d = await r.json(); alert(d.error || "Não foi possível atualizar."); return; }
+                            atualizarContadoresAeron(); mostrarNotificacoes();
+                        };
+                        const selecionarWrap = document.createElement("label");
+                        const selecionar = document.createElement("input");
+                        selecionar.type = "checkbox";
+                        selecionar.setAttribute("aria-label", "Selecionar notificação para apagar");
+                        selecionar.onchange = () => {
+                            if (selecionar.checked) selectedNotificationIds.add(String(n.id));
+                            else selectedNotificationIds.delete(String(n.id));
+                            bulkDelete.disabled = selectedNotificationIds.size === 0;
+                            bulkDelete.textContent = selectedNotificationIds.size ? "Apagar selecionadas (" + selectedNotificationIds.size + ")" : "Apagar selecionadas";
+                        };
+                        selecionarWrap.append(selecionar, document.createTextNode("Selecionar para apagar"));
+                        gestao.append(estadoBtn, selecionarWrap);
+                        conteudo.appendChild(gestao);
+                        item.append(icon, conteudo);
                         lista.appendChild(item);
                     });
 
