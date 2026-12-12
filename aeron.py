@@ -8604,41 +8604,6 @@ def ia_status(user_id):
 
     return jsonify(status="ativo")
 
-@app.route("/comments/<comment_id>", methods=["DELETE"])
-def apagar_comentario(comment_id):
-
-    data = request.get_json(force=True)
-
-    user_id = data.get("user_id")
-
-    if not user_id:
-        return jsonify(error="User inválido"), 400
-
-    comment = Comment.query.get(comment_id)
-
-    if not comment:
-        return jsonify(error="Comentário não encontrado"), 404
-
-    # 🔒 Apenas autor ou admin
-    if comment.autor_id != user_id and not is_admin(user_id):
-        return jsonify(error="Sem permissão"), 403
-
-    # apagar likes
-    CommentLike.query.filter_by(
-        comment_id=comment.id
-    ).delete()
-
-    # apagar notificações
-    Notification.query.filter_by(
-        comment_id=comment.id
-    ).delete()
-
-    db.session.delete(comment)
-
-    db.session.commit()
-
-    return jsonify(status="ok")
-
 @app.route("/login/google")
 
 # ============================================================================
