@@ -868,10 +868,6 @@ def _aeron_resolve_public_user(identifier):
     if not raw:
         return None
 
-    internal_match = re.fullmatch(r"(?:uid-|id:)([0-9]+)", raw, re.I)
-    if internal_match:
-        return db.session.get(User, int(internal_match.group(1)))
-
     # Primeiro procurar o identificador exatamente como foi escrito: "3" pode
     # ser um ID público administrativo, enquanto "03" identifica uma conta normal.
     user = User.query.filter(db.func.lower(User.public_id) == raw.lower()).first()
@@ -901,8 +897,14 @@ def _aeron_resolve_public_user(identifier):
 
 
 def _aeron_profile_identifier(user):
-    """Usa a chave interna na URL para nunca confundir contas com IDs públicos parecidos."""
-    return "uid-" + str(int(user.id)) if user else ""
+    """Segmento seguro e estável para URLs públicas de perfil."""
+    public_id = str(_aeron_public_id(user) or "").strip()
+    if re.fullmatch(r"#[0-9]+", public_id):
+        return "sponsor-temp-" + public_id[1:]
+    permanent = re.fullmatch(r"Patrocinador #([0-9]+)", public_id, re.I)
+    if permanent:
+        return "sponsor-permanent-" + permanent.group(1)
+    return public_id
 
 
 def _aeron_current_ui_mode():
@@ -1730,8 +1732,15 @@ class Ticket(db.Model):
 
     id = db.Column(db.Integer, primary_key=True)
 
-    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
+    # user_id fica NULL apenas para tickets de visitantes sem conta.
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
     admin_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
+
+    # Campos aditivos para tickets de visitantes. O token é guardado apenas em hash.
+    guest_name = db.Column(db.String(120), nullable=True)
+    guest_email = db.Column(db.String(254), nullable=True, index=True)
+    guest_token_hash = db.Column(db.String(64), nullable=True, index=True)
+    guest_token_expires_at = db.Column(db.DateTime, nullable=True)
 
     title = db.Column(db.String(200), nullable=False)
     priority = db.Column(db.String(30), default="normal")
@@ -2296,18 +2305,6 @@ class UserProfileExtra(db.Model):
 
 
 
-class AeronFeedback(db.Model):
-    __tablename__ = "aeron_feedback"
-
-    id = db.Column(db.Integer, primary_key=True)
-    user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
-    nome = db.Column(db.String(80), nullable=False)
-    opiniao = db.Column(db.String(100), nullable=False)
-    mensagem = db.Column(db.Text, nullable=False)
-    estrelas = db.Column(db.Integer, nullable=False, default=5)
-    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, index=True)
-
-
 # ================= CRIAR TABELAS =================
 with app.app_context():
     db.create_all()
@@ -2333,6 +2330,92 @@ with app.app_context():
                 connection.execute(
                     text("ALTER TABLE tickets ADD COLUMN rating_at TIMESTAMP")
                 )
+
+
+
+# Migração aditiva dos tickets de visitantes sem conta.
+# Em SQLite é necessário reconstruir apenas a tabela tickets para remover
+# NOT NULL de user_id; os registos, IDs, mensagens e índices existentes são preservados.
+with app.app_context():
+    try:
+        inspector = inspect(db.engine)
+        if "tickets" in inspector.get_table_names():
+            cols = {c["name"] for c in inspector.get_columns("tickets")}
+            if db.engine.dialect.name == "sqlite" and "user_id" in cols:
+                user_col = next(c for c in inspector.get_columns("tickets") if c["name"] == "user_id")
+                if user_col.get("nullable") is False:
+                    with db.engine.connect() as conn:
+                        conn.exec_driver_sql("PRAGMA foreign_keys=OFF")
+                        conn.commit()
+                        indexes = conn.exec_driver_sql(
+                            "SELECT sql FROM sqlite_master WHERE type='index' "
+                            "AND tbl_name='tickets' AND sql IS NOT NULL"
+                        ).fetchall()
+                        conn.exec_driver_sql("""
+                            CREATE TABLE tickets_guest_migration (
+                                id INTEGER NOT NULL PRIMARY KEY,
+                                user_id INTEGER,
+                                admin_id INTEGER,
+                                title VARCHAR(200) NOT NULL,
+                                priority VARCHAR(30),
+                                status VARCHAR(20),
+                                rating INTEGER,
+                                rating_at TIMESTAMP,
+                                close_pending BOOLEAN,
+                                close_requested_by VARCHAR(20),
+                                created_at DATETIME,
+                                updated_at DATETIME,
+                                guest_name VARCHAR(120),
+                                guest_email VARCHAR(254),
+                                guest_token_hash VARCHAR(64),
+                                guest_token_expires_at DATETIME,
+                                FOREIGN KEY(user_id) REFERENCES users (id),
+                                FOREIGN KEY(admin_id) REFERENCES users (id)
+                            )
+                        """)
+                        old_cols = {r[1] for r in conn.exec_driver_sql("PRAGMA table_info(tickets)").fetchall()}
+                        target_cols = [
+                            "id", "user_id", "admin_id", "title", "priority", "status",
+                            "rating", "rating_at", "close_pending", "close_requested_by",
+                            "created_at", "updated_at"
+                        ]
+                        available = [c for c in target_cols if c in old_cols]
+                        names = ", ".join(available)
+                        conn.exec_driver_sql(
+                            f"INSERT INTO tickets_guest_migration ({names}) SELECT {names} FROM tickets"
+                        )
+                        conn.exec_driver_sql("DROP TABLE tickets")
+                        conn.exec_driver_sql("ALTER TABLE tickets_guest_migration RENAME TO tickets")
+                        for (index_sql,) in indexes:
+                            try:
+                                conn.exec_driver_sql(index_sql)
+                            except Exception:
+                                pass
+                        conn.commit()
+                        conn.exec_driver_sql("PRAGMA foreign_keys=ON")
+                        conn.commit()
+
+            # Adicionar colunas ausentes sem tocar nos dados existentes.
+            cols = {c["name"] for c in inspect(db.engine).get_columns("tickets")}
+            additions = {
+                "guest_name": "VARCHAR(120)",
+                "guest_email": "VARCHAR(254)",
+                "guest_token_hash": "VARCHAR(64)",
+                "guest_token_expires_at": "TIMESTAMP",
+            }
+            with db.engine.begin() as conn:
+                for column, sql_type in additions.items():
+                    if column not in cols:
+                        conn.execute(text(f"ALTER TABLE tickets ADD COLUMN {column} {sql_type}"))
+                conn.execute(text(
+                    "CREATE INDEX IF NOT EXISTS ix_tickets_guest_email ON tickets (guest_email)"
+                ))
+                conn.execute(text(
+                    "CREATE INDEX IF NOT EXISTS ix_tickets_guest_token_hash ON tickets (guest_token_hash)"
+                ))
+    except Exception:
+        app.logger.exception("Falha na migração aditiva dos tickets de visitantes.")
+        raise
 
 
 # Migração aditiva do identificador público (não altera users.id).
@@ -2801,7 +2884,7 @@ footer{padding:45px 25px;text-align:center;color:#9aa9bd;line-height:1.9}footer 
 {% if current_user %}
 <a class="account-chip" href="{{ account_profile_url }}" style="display:flex;align-items:center;gap:9px;padding:7px 10px;border:1px solid #435b7b;border-radius:12px;text-decoration:none;color:#f1d77e;font-weight:800;font-size:12px"><img src="{{ account_avatar }}" alt="Avatar" style="width:34px;height:34px;border-radius:50%;object-fit:cover">{{ current_user.username }}</a>
 <a class="login" href="{{ account_open_url }}" style="text-decoration:none">↗ {{ account_open_label }}</a>
-<details style="position:relative"><summary style="cursor:pointer;list-style:none;padding:10px 13px;border:1px solid #435b7b;border-radius:10px;color:#e7c96d;font-weight:900">⋮</summary><div style="position:absolute;right:0;top:44px;z-index:500;min-width:190px;padding:8px;background:#101d30;border:1px solid #435b7b;border-radius:12px;box-shadow:0 12px 30px #0009"><a href="/site/switch-account" style="display:block;padding:11px;color:#e7c96d;text-decoration:none">⇄ Trocar de conta</a><a href="/site/logout" style="display:block;padding:11px;color:#ff9b9b;text-decoration:none">↪ Terminar sessão</a></div></details>
+<details style="position:relative"><summary style="cursor:pointer;list-style:none;padding:10px 13px;border:1px solid #435b7b;border-radius:10px;color:#e7c96d;font-weight:900">⋮</summary><div style="position:absolute;right:0;top:44px;z-index:500;min-width:190px;padding:8px;background:#101d30;border:1px solid #435b7b;border-radius:12px;box-shadow:0 12px 30px #0009"><a href="/desktop/switch-account" style="display:block;padding:11px;color:#e7c96d;text-decoration:none">⇄ Trocar de conta</a><a href="/desktop/logout" style="display:block;padding:11px;color:#ff9b9b;text-decoration:none">↪ Terminar sessão</a></div></details>
 {% else %}
 <a class="login" href="/desktop">Iniciar sessão →</a><a class="register-top" href="/desktop?registar=1">Registar</a>
 {% endif %}
@@ -2828,11 +2911,11 @@ footer{padding:45px 25px;text-align:center;color:#9aa9bd;line-height:1.9}footer 
 <p>Enquanto outras marcas competem por atenção, a AERON procura afirmar-se através de uma identidade própria. Não segue tendências: procura antecipar o futuro que imagina.</p>
 <p><strong>Onde a estrada encontra o céu, e a velocidade ganha alma.</strong></p></section>
 <section class="content" id="feedback"><h3>A TUA OPINIÃO CONTA</h3><h2>O que achas do nosso projeto?</h2><p>O teu feedback ajuda a melhorar os próximos desenvolvimentos da marca.</p>
-<form class="feedback" id="aeron-feedback-form"><label for="feedback-name">Nome</label><input id="feedback-name" name="name" maxlength="80" required value="{{ current_user.username if current_user else '' }}" placeholder="O teu nome"><label for="feedback-choice">A tua opinião</label><select id="feedback-choice" name="choice" required><option value="">Seleciona uma opção</option><option>Amei a marca</option><option>Gostei dos carros</option><option>Mudava algumas coisas</option><option>Tenho outra sugestão</option></select><label>Avaliação</label><div id="feedback-stars" role="radiogroup" aria-label="Avaliação de 1 a 5 estrelas" style="display:flex;gap:8px;margin:8px 0 14px"><button type="button" data-star="1" aria-label="1 estrela">☆</button><button type="button" data-star="2" aria-label="2 estrelas">☆</button><button type="button" data-star="3" aria-label="3 estrelas">☆</button><button type="button" data-star="4" aria-label="4 estrelas">☆</button><button type="button" data-star="5" aria-label="5 estrelas">☆</button></div><input type="hidden" id="feedback-rating" value="5"><label for="feedback-message">Mensagem</label><textarea id="feedback-message" name="message" rows="5" maxlength="1500" required placeholder="Partilha a tua opinião sobre a AERON..."></textarea><button class="btn" type="submit">Enviar feedback</button><a class="btn alt" href="https://api.whatsapp.com/send/?phone=351930653530&text&type=phone_number&app_absent=0" target="_blank" rel="noopener">Contactar pelo WhatsApp</a><p id="feedback-status" class="muted" aria-live="polite">O teu feedback será publicado nesta página. O WhatsApp é uma opção separada.</p></form><div id="aeron-feedback-list" style="max-width:900px;margin-top:28px"><h3>OPINIÕES DA COMUNIDADE</h3><p class="muted">A carregar avaliações...</p></div></section>
+<form class="feedback" id="aeron-feedback-form"><label for="feedback-name">Nome</label><input id="feedback-name" name="name" maxlength="80" required placeholder="O teu nome"><label for="feedback-choice">A tua opinião</label><select id="feedback-choice" name="choice" required><option value="">Seleciona uma opção</option><option>Amei a marca</option><option>Gostei dos carros</option><option>Mudava algumas coisas</option><option>Tenho outra sugestão</option></select><label for="feedback-message">Mensagem</label><textarea id="feedback-message" name="message" rows="5" maxlength="1500" required placeholder="Partilha a tua opinião sobre a AERON..."></textarea><button class="btn" type="submit">Enviar feedback</button><a class="btn alt" href="https://api.whatsapp.com/send/?phone=351930653530&text&type=phone_number&app_absent=0" target="_blank" rel="noopener">Contactar pelo WhatsApp</a><p id="feedback-status" class="muted" aria-live="polite">Ao enviar, será aberta uma conversa WhatsApp com a tua mensagem pronta a enviar.</p></form></section>
 <footer><img src="/static/LOGO/AERON.png" alt="AERON"><p><strong>AERON — MASTERING PERFORMANCE</strong><br>Projeto conceptual criado por Rúben Cordeiro · 01/07/2024</p>
 <p><a href="/desktop/terms">Termos e Condições</a> · <a href="/desktop/community-rules">Regras da Comunidade</a> · <a href="/desktop/ai-terms">Regras e Termos AI</a></p>
 <p>“AERON é liberdade em estado puro.”</p></footer></main></div><script>
-(function(){const f=document.getElementById('aeron-feedback-form');if(!f)return;let rating=5;const status=document.getElementById('feedback-status'),list=document.getElementById('aeron-feedback-list');const stars=[...document.querySelectorAll('#feedback-stars button')];function paint(){stars.forEach(b=>{b.textContent=Number(b.dataset.star)<=rating?'★':'☆';b.style.cssText='font-size:30px;color:#e7c96d;background:transparent;border:0;padding:0 3px;cursor:pointer'});document.getElementById('feedback-rating').value=rating}stars.forEach(b=>b.addEventListener('click',()=>{rating=Number(b.dataset.star);paint()}));paint();function esc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}async function load(){try{const r=await fetch('/api/aeron/feedback',{credentials:'same-origin'}),d=await r.json();if(!r.ok)throw Error(d.error||'Não foi possível carregar as opiniões.');if(!d.feedback.length){list.innerHTML='<h3>OPINIÕES DA COMUNIDADE</h3><p class="muted">Ainda não existem avaliações. Sê a primeira pessoa a partilhar a tua opinião!</p>';return}list.innerHTML='<h3>OPINIÕES DA COMUNIDADE</h3>'+d.feedback.map(x=>'<article style="background:#101b2c;border:1px solid #334b6b;border-radius:14px;padding:17px;margin:12px 0"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><strong style="color:#f2d77e">'+esc(x.nome)+'</strong><span style="color:#e7c96d">'+'★'.repeat(x.estrelas)+'☆'.repeat(5-x.estrelas)+'</span></div><p style="color:#9eafc7;font-size:12px">'+esc(x.opiniao)+' · '+esc(x.data)+'</p><p style="white-space:pre-wrap;overflow-wrap:anywhere">'+esc(x.mensagem)+'</p>'+(x.can_delete?'<button type="button" data-delete-feedback="'+x.id+'" style="background:#8b303b;color:white;border:0;border-radius:8px;padding:8px 12px;cursor:pointer">Apagar feedback</button>':'')+'</article>').join('');list.querySelectorAll('[data-delete-feedback]').forEach(b=>b.addEventListener('click',async()=>{if(!confirm('Queres mesmo apagar este feedback?'))return;try{const rr=await fetch('/api/aeron/feedback/'+b.dataset.deleteFeedback,{method:'DELETE',credentials:'same-origin'}),dd=await rr.json();if(!rr.ok)throw Error(dd.error||'Não foi possível apagar.');load()}catch(e){alert(e.message)}}))}catch(e){list.innerHTML='<h3>OPINIÕES DA COMUNIDADE</h3><p class="muted">'+esc(e.message)+'</p>'}}f.addEventListener('submit',async e=>{e.preventDefault();const payload={name:document.getElementById('feedback-name').value.trim(),choice:document.getElementById('feedback-choice').value,message:document.getElementById('feedback-message').value.trim(),rating};if(!payload.name||!payload.choice||!payload.message){status.textContent='Preenche todos os campos.';return}const submit=f.querySelector('button[type="submit"]');submit.disabled=true;try{const r=await fetch('/api/aeron/feedback',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}),d=await r.json();if(!r.ok)throw Error(d.error||'Não foi possível enviar o feedback.');status.textContent='Feedback publicado com sucesso. Obrigado pela tua opinião!';document.getElementById('feedback-message').value='';document.getElementById('feedback-choice').value='';rating=5;paint();await load()}catch(e){status.textContent=e.message}finally{submit.disabled=false}});load()})();
+(function(){const f=document.getElementById('aeron-feedback-form');if(!f)return;f.addEventListener('submit',function(e){e.preventDefault();const name=document.getElementById('feedback-name').value.trim();const choice=document.getElementById('feedback-choice').value;const message=document.getElementById('feedback-message').value.trim();if(!name||!choice||!message)return;const body='Feedback AERON\n\nNome: '+name+'\nOpinião: '+choice+'\nMensagem: '+message;const url='https://api.whatsapp.com/send/?phone=351930653530&text='+encodeURIComponent(body)+'&type=phone_number&app_absent=0';window.open(url,'_blank','noopener');document.getElementById('feedback-status').textContent='A conversa WhatsApp foi preparada. Confirma o envio na aplicação.';});})();
 </script></body></html>""",
         hero_image=hero_image, engine_image=engine_image, design_image=design_image, logo_design_image=logo_design_image, gallery_html=gallery_html,
         current_user=current_user, account_avatar=account_avatar, account_profile_url=account_profile_url,
@@ -3436,13 +3519,8 @@ def login():
 
     session["user_id"] = user.id
     session["session_token"] = session_token
-    ui_mode = str(data.get("ui_mode") or "").strip().lower()
-    platform_lower = str(data.get("platform") or "").strip().lower()
-    if ui_mode not in ("mobile", "desktop", "tkinter"):
-        ui_mode = "tkinter" if "tkinter" in platform_lower else ("mobile" if "mobile" in platform_lower else "desktop")
-    session["aeron_ui_mode"] = ui_mode
     session.permanent = remember_me
-    if "tkinter" in platform_lower:
+    if str(data.get("platform") or "").strip().lower() == "aeron tkinter":
         session["aeron_tkinter_native"] = True
 
     # A primeira sessão autenticada recebe uma única mensagem privada de boas-vindas.
@@ -4960,10 +5038,21 @@ def inbox(user_id):
 @app.route("/comments/<comment_id>/like", methods=["POST"])
 def like_comment(comment_id):
 
-    user = mobile_user_atual()
+    data = request.get_json(silent=True) or {}
+    user_id = data.get("user_id")
+
+    if user_id is None:
+        return jsonify(error="user_id obrigatório"), 400
+
+    try:
+        user_id = int(user_id)
+    except (TypeError, ValueError):
+        return jsonify(error="user_id inválido"), 400
+
+    user = db.session.get(User, user_id)
+
     if not user:
-        return jsonify(error="Inicia sessão para continuar."), 401
-    user_id = int(user.id)
+        return jsonify(error="Utilizador não encontrado"), 404
 
     comment = db.session.get(Comment, comment_id)
 
@@ -5594,20 +5683,14 @@ def listar_comentarios(post_id):
 
             "data": c.data.strftime("%d/%m/%Y %H:%M"),
 
-            "likes": CommentLike.query.filter_by(comment_id=c.id).count(),
-            "parent_id": c.parent_id,
-            "liked_by_me": bool(viewer_id and CommentLike.query.filter_by(comment_id=c.id, user_id=viewer_id).first()),
-            "can_delete": bool(viewer_id and (
-                int(viewer_id) == int(c.autor_id)
-                or (db.session.get(Post, c.post_id) and int(viewer_id) == int(db.session.get(Post, c.post_id).autor_id))
-                or _aeron_is_admin(db.session.get(User, viewer_id))
-            )),
+            "likes": CommentLike.query.filter_by(
+                comment_id=c.id
+            ).count(),
 
             "autor": {
                 "id": autor.id,
                 "public_id": _aeron_public_id(autor),
                 "username": autor.username,
-                "nome": autor.nome or autor.username,
                 "avatar": autor.avatar
             }
 
@@ -8137,39 +8220,37 @@ def ia_status(user_id):
 @app.route("/comments/<comment_id>", methods=["DELETE"])
 def apagar_comentario(comment_id):
 
-    user = mobile_user_atual()
-    if not user:
-        return jsonify(error="Inicia sessão para continuar."), 401
+    data = request.get_json(force=True)
 
-    comment = db.session.get(Comment, comment_id)
+    user_id = data.get("user_id")
+
+    if not user_id:
+        return jsonify(error="User inválido"), 400
+
+    comment = Comment.query.get(comment_id)
+
     if not comment:
         return jsonify(error="Comentário não encontrado"), 404
 
-    post = db.session.get(Post, comment.post_id)
-    permitido = (
-        int(user.id) == int(comment.autor_id)
-        or bool(post and int(user.id) == int(post.autor_id))
-        or _aeron_is_admin(user)
-    )
-    if not permitido:
-        return jsonify(error="Só o autor do comentário, o criador da publicação ou a administração podem apagá-lo."), 403
+    # 🔒 Apenas autor ou admin
+    if comment.autor_id != user_id and not is_admin(user_id):
+        return jsonify(error="Sem permissão"), 403
 
-    apagar_ids = {str(comment.id)}
-    mudou = True
-    while mudou:
-        mudou = False
-        for resposta in Comment.query.filter(Comment.post_id == comment.post_id).all():
-            if resposta.parent_id and str(resposta.parent_id) in apagar_ids and str(resposta.id) not in apagar_ids:
-                apagar_ids.add(str(resposta.id))
-                mudou = True
-    for cid in apagar_ids:
-        CommentLike.query.filter_by(comment_id=cid).delete(synchronize_session=False)
-        Notification.query.filter_by(comment_id=cid).delete(synchronize_session=False)
-        row = db.session.get(Comment, cid)
-        if row:
-            db.session.delete(row)
+    # apagar likes
+    CommentLike.query.filter_by(
+        comment_id=comment.id
+    ).delete()
+
+    # apagar notificações
+    Notification.query.filter_by(
+        comment_id=comment.id
+    ).delete()
+
+    db.session.delete(comment)
+
     db.session.commit()
-    return jsonify(status="ok", deleted=len(apagar_ids))
+
+    return jsonify(status="ok")
 
 @app.route("/login/google")
 
@@ -9514,80 +9595,10 @@ def aeron_admin_manage_sponsors():
     return jsonify(status="ok", message=f"{label} atribuído a @{target.username}. ID público: {target.public_id}.", public_id=target.public_id)
 
 
-@app.route("/api/aeron/feedback", methods=["GET", "POST"])
-def aeron_feedback_api():
-    if request.method == "GET":
-        viewer = mobile_user_atual()
-        rows = AeronFeedback.query.order_by(AeronFeedback.created_at.desc(), AeronFeedback.id.desc()).limit(100).all()
-        items = []
-        for row in rows:
-            can_delete = bool(viewer and (int(viewer.id) == int(row.user_id or -1) or viewer.id == 1 or ("is_admin" in globals() and is_admin(viewer.id))))
-            items.append({"id": row.id, "nome": row.nome, "opiniao": row.opiniao, "mensagem": row.mensagem,
-                          "estrelas": int(row.estrelas or 5), "data": row.created_at.strftime("%d/%m/%Y às %H:%M"),
-                          "can_delete": can_delete})
-        return jsonify(status="ok", feedback=items)
-    data = request.get_json(silent=True) or {}
-    nome = str(data.get("name") or "").strip()[:80]
-    opiniao = str(data.get("choice") or "").strip()[:100]
-    mensagem = str(data.get("message") or "").strip()[:1500]
-    try:
-        estrelas = int(data.get("rating", 5))
-    except (TypeError, ValueError):
-        estrelas = 0
-    if not nome or not opiniao or not mensagem or estrelas not in range(1, 6):
-        return jsonify(error="Preenche o nome, a opinião, a mensagem e uma avaliação de 1 a 5 estrelas."), 400
-    user = mobile_user_atual()
-    # Contas autenticadas ficam identificadas pelo username real; visitantes podem indicar um nome.
-    if user:
-        nome = str(user.username or nome)[:80]
-    row = AeronFeedback(user_id=user.id if user else None, nome=nome, opiniao=opiniao, mensagem=mensagem, estrelas=estrelas)
-    try:
-        db.session.add(row)
-        db.session.commit()
-    except Exception:
-        db.session.rollback()
-        app.logger.exception("Erro ao guardar feedback AERON.")
-        return jsonify(error="Não foi possível guardar o feedback. Tenta novamente."), 500
-    return jsonify(status="ok", id=row.id), 201
-
-
-@app.route("/api/aeron/feedback/<int:feedback_id>", methods=["DELETE"])
-def aeron_feedback_delete(feedback_id):
-    user = mobile_user_atual()
-    if not user:
-        return jsonify(error="Inicia sessão para apagar um feedback."), 401
-    row = db.session.get(AeronFeedback, feedback_id)
-    if not row:
-        return jsonify(error="Feedback não encontrado."), 404
-    admin = bool(user.id == 1 or ("is_admin" in globals() and is_admin(user.id)))
-    if not admin and (row.user_id is None or int(row.user_id) != int(user.id)):
-        return jsonify(error="Só podes apagar o teu próprio feedback."), 403
-    try:
-        db.session.delete(row)
-        db.session.commit()
-    except Exception:
-        db.session.rollback()
-        app.logger.exception("Erro ao apagar feedback AERON.")
-        return jsonify(error="Não foi possível apagar o feedback."), 500
-    return jsonify(status="ok")
-
-
-@app.route("/site/switch-account", methods=["GET"])
 @app.route("/desktop/switch-account", methods=["GET"])
-@app.route("/mobile/switch-account", methods=["GET"])
-@app.route("/tkinter/switch-account", methods=["GET"])
 def aeron_desktop_switch_account():
-    mode = "site" if request.path.startswith("/site/") else request.path.split("/", 2)[1]
-    if mode not in ("desktop", "mobile", "tkinter", "site"):
-        mode = _aeron_current_ui_mode()
-    if mode != "site":
-        session["aeron_ui_mode"] = mode
-    if not mobile_user_atual():
-        return redirect("/" if mode == "site" else "/" + mode)
-    home_url = "/" if mode == "site" else "/" + mode + "/home"
-    platform = "AERON Site Oficial" if mode == "site" else {"desktop": "AERON Desktop", "mobile": "AERON Mobile", "tkinter": "AERON Tkinter"}[mode]
-    return render_template_string(r'''<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Trocar de conta</title><body style="background:#080d18;color:#edf4ff;font-family:Arial;padding:30px"><main style="max-width:460px;margin:8vh auto;background:#101d30;border:1px solid #36547a;border-radius:18px;padding:24px"><img src="/static/LOGO/AERON.png" style="width:65px"><h1>Trocar de conta</h1><p style="color:#9eafc7">Escolhe ou introduz o nome de utilizador e volta a autenticar-te. Por segurança, as palavras-passe nunca ficam guardadas neste dispositivo.</p><form id="switch-form"><label>Contas usadas neste dispositivo<select id="switch-saved-account" style="display:block;width:100%;padding:12px;margin:8px 0;background:#081322;color:white;border:1px solid #475569;border-radius:8px"><option value="">Escolher uma conta guardada...</option></select></label><label>Utilizador ou email<input id="switch-user" required autocomplete="username" style="display:block;width:100%;padding:12px;margin:8px 0;background:#081322;color:white;border:1px solid #475569;border-radius:8px"></label><label>Palavra-passe<input id="switch-pass" type="password" required autocomplete="current-password" style="display:block;width:100%;padding:12px;margin:8px 0;background:#081322;color:white;border:1px solid #475569;border-radius:8px"></label><label><input id="switch-remember" type="checkbox" checked> Manter sessão iniciada</label><button style="width:100%;padding:13px;margin-top:14px;background:#d7b85f;border:0;border-radius:9px;font-weight:900">Entrar nesta conta</button></form><p id="switch-error" style="color:#ffaaaa"></p><a href="{{ home_url }}" style="color:#e7c96d">Cancelar e voltar à AERON</a></main><script>const homeUrl={{ home_url|tojson }};const platformName={{ platform|tojson }};(function(){const select=document.getElementById('switch-saved-account');try{const list=JSON.parse(localStorage.getItem('aeron_saved_accounts')||'[]');for(const name of list){const o=document.createElement('option');o.value=name;o.textContent=name;select.appendChild(o)}}catch(e){}select.addEventListener('change',()=>{document.getElementById('switch-user').value=select.value})})();document.getElementById('switch-form').addEventListener('submit',async e=>{e.preventDefault();const out=document.getElementById('switch-error');try{const r=await fetch('/login',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:document.getElementById('switch-user').value,password:document.getElementById('switch-pass').value,remember_me:document.getElementById('switch-remember').checked,platform:platformName+' · Troca de conta',ui_mode:(homeUrl==='/'?'desktop':homeUrl.split('/')[1])})});const d=await r.json();if(!r.ok||d.status!=='ok')throw new Error(d.msg||'Não foi possível iniciar sessão.');try{const list=JSON.parse(localStorage.getItem('aeron_saved_accounts')||'[]');const name=String(d.username||document.getElementById('switch-user').value).trim();localStorage.setItem('aeron_saved_accounts',JSON.stringify([name,...list.filter(x=>String(x).toLowerCase()!==name.toLowerCase())].slice(0,5)))}catch(e){}location.href=homeUrl}catch(x){out.textContent=x.message}});</script></body></html>''', home_url=home_url, platform=platform)
-
+    if not mobile_user_atual(): return redirect("/desktop")
+    return render_template_string(r'''<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Trocar de conta</title><body style="background:#080d18;color:#edf4ff;font-family:Arial;padding:30px"><main style="max-width:460px;margin:8vh auto;background:#101d30;border:1px solid #36547a;border-radius:18px;padding:24px"><img src="/static/LOGO/AERON.png" style="width:65px"><h1>Trocar de conta</h1><p style="color:#9eafc7">Escolhe ou introduz o nome de utilizador e volta a autenticar-te. Por segurança, as palavras-passe nunca ficam guardadas neste dispositivo.</p><form id="switch-form"><label>Contas usadas neste dispositivo<select id="switch-saved-account" style="display:block;width:100%;padding:12px;margin:8px 0;background:#081322;color:white;border:1px solid #475569;border-radius:8px"><option value="">Escolher uma conta guardada...</option></select></label><label>Utilizador ou email<input id="switch-user" required autocomplete="username" style="display:block;width:100%;padding:12px;margin:8px 0;background:#081322;color:white;border:1px solid #475569;border-radius:8px"></label><label>Palavra-passe<input id="switch-pass" type="password" required autocomplete="current-password" style="display:block;width:100%;padding:12px;margin:8px 0;background:#081322;color:white;border:1px solid #475569;border-radius:8px"></label><label><input id="switch-remember" type="checkbox" checked> Manter sessão iniciada</label><button style="width:100%;padding:13px;margin-top:14px;background:#d7b85f;border:0;border-radius:9px;font-weight:900">Entrar nesta conta</button></form><p id="switch-error" style="color:#ffaaaa"></p><a href="/desktop/home" style="color:#e7c96d">Cancelar</a></main><script>(function(){const select=document.getElementById('switch-saved-account');try{const list=JSON.parse(localStorage.getItem('aeron_saved_accounts')||'[]');for(const name of list){const o=document.createElement('option');o.value=name;o.textContent=name;select.appendChild(o)}}catch(e){}select.addEventListener('change',()=>{document.getElementById('switch-user').value=select.value})})();document.getElementById('switch-form').addEventListener('submit',async e=>{e.preventDefault();const out=document.getElementById('switch-error');try{const r=await fetch('/login',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:document.getElementById('switch-user').value,password:document.getElementById('switch-pass').value,remember_me:document.getElementById('switch-remember').checked,platform:'AERON Desktop · Troca de conta'})});const d=await r.json();if(!r.ok||d.status!=='ok')throw new Error(d.msg||'Não foi possível iniciar sessão.');try{const list=JSON.parse(localStorage.getItem('aeron_saved_accounts')||'[]');const name=String(d.username||document.getElementById('switch-user').value).trim();localStorage.setItem('aeron_saved_accounts',JSON.stringify([name,...list.filter(x=>String(x).toLowerCase()!==name.toLowerCase())].slice(0,5)))}catch(e){}location.href='/desktop/home'}catch(x){out.textContent=x.message}});</script></body></html>''')
 
 @app.route("/admin/tickets")
 
@@ -9712,7 +9723,7 @@ def admin_tickets():
 
         username = (
             getattr(user, "username", None)
-            if user else "Utilizador eliminado"
+            if user else (getattr(t, "guest_name", None) or "Visitante sem conta")
         )
 
         avatar = avatar_url(user)
@@ -9748,7 +9759,8 @@ def admin_tickets():
 
                 <div>
                     <span class="muted">Utilizador</span>
-                    <h3>@{safe(username)}</h3>
+                    <h3>{safe(username) if not user else "@" + str(safe(username))}</h3>
+                    {("<span class='muted'>" + str(safe(getattr(t, "guest_email", ""))) + "</span>") if not user and getattr(t, "guest_email", None) else ""}
                 </div>
             </div>
 
@@ -12444,6 +12456,38 @@ def ticket_reply(ticket_id):
         db.session.rollback()
         app.logger.exception("Erro ao guardar resposta do ticket %s", ticket_id)
         return jsonify(status="error", error="Não foi possível guardar a mensagem."), 500
+
+    # Se o ticket pertence a um visitante, cada resposta administrativa gera
+    # uma nova ligação privada e invalida a anterior. Nunca enviamos dados da conta.
+    if sender == "admin" and not ticket.user_id and ticket.guest_email:
+        old_guest_hash = ticket.guest_token_hash
+        old_guest_expiry = ticket.guest_token_expires_at
+        try:
+            guest_token = secrets.token_urlsafe(36)
+            ticket.guest_token_hash = hashlib.sha256(guest_token.encode("utf-8")).hexdigest()
+            ticket.guest_token_expires_at = datetime.utcnow() + timedelta(days=30)
+            db.session.commit()
+            guest_url = request.url_root.rstrip("/") + "/suporte/guest/" + guest_token
+            email_html = f"""
+            <div style="font-family:Arial,sans-serif;background:#08111f;color:#e5edf8;padding:30px">
+              <div style="max-width:620px;margin:auto;background:#111c2e;border:1px solid #263b59;border-radius:18px;padding:28px">
+                <div style="color:#facc15;letter-spacing:3px;font-weight:bold">AERON SUPPORT</div>
+                <h2>A equipa respondeu ao teu ticket</h2>
+                <p>Olá {escape(ticket.guest_name or "visitante")}, recebeste uma nova resposta no ticket <b>#{ticket.id}</b>.</p>
+                <p style="margin:28px 0"><a href="{escape(guest_url)}" style="background:#2563eb;color:white;padding:14px 20px;border-radius:10px;text-decoration:none;font-weight:bold">VER E RESPONDER AO TICKET</a></p>
+                <p style="color:#94a3b8;font-size:12px">Por segurança, esta ligação substitui a anterior e expira em 30 dias.</p>
+              </div>
+            </div>"""
+            mobile_email_envio(ticket.guest_email, f"AERON · Nova resposta no ticket #{ticket.id}", email_html)
+        except Exception:
+            db.session.rollback()
+            try:
+                ticket.guest_token_hash = old_guest_hash
+                ticket.guest_token_expires_at = old_guest_expiry
+                db.session.commit()
+            except Exception:
+                db.session.rollback()
+            app.logger.exception("Não foi possível notificar o visitante do ticket #%s.", ticket.id)
 
     # Uma resposta administrativa concluída = uma única ação no histórico.
     if sender == "admin" and actor:
@@ -19116,7 +19160,6 @@ def mobile_notifications():
             "id": n.id,
             "tipo": n.tipo,
             "from": n.origem_id,
-            "from_public_id": _aeron_profile_identifier(origem) if origem else None,
             "origin_name": nome_origem,
             "origin_username": getattr(origem, "username", "") if origem else "",
             "origin_avatar": mobile_url_avatar(getattr(origem, "avatar", None)) if origem else "/static/avatars/default.png",
@@ -21165,7 +21208,7 @@ def aeron_mobile_home():
             <a href="/desktop/liked-posts" style="display:block;padding:13px 12px;color:#e2e8f0;text-decoration:none;font-size:13px">❤️ Publicações curtidas</a>
             <button onclick="abrirCreditos()">⭐ Créditos</button>
             <button id="aeron-site-informativo-menu" type="button" onclick="window.location.href='/'">🌐 SITE INFORMATIVO</button>
-            <a href="/desktop/switch-account" onclick="event.preventDefault();const m=location.pathname.split('/').filter(Boolean)[0];location.href='/'+(['mobile','desktop','tkinter'].includes(m)?m:'desktop')+'/switch-account'" style="display:block;padding:13px 12px;color:#e2e8f0;text-decoration:none;font-size:13px">⇄ Trocar de conta</a>
+            <a href="/desktop/switch-account" style="display:block;padding:13px 12px;color:#e2e8f0;text-decoration:none;font-size:13px">⇄ Trocar de conta</a>
             <button class="logout" onclick="terminarSessao()">↪ Terminar sessão</button>
         </div>
 
@@ -21935,10 +21978,7 @@ def aeron_mobile_home():
                         SQLAlchemy<br>
                         SQLite<br>
                         HTML, CSS e JavaScript<br>
-                        Render<br>
-                        Resend — envio de emails<br>
-                        UptimeRobot — monitorização e disponibilidade<br>
-                        AndroidIDE — desenvolvimento e testes Android
+                        Render
                     </p>
 
                     <hr style="border:0;border-top:1px solid #263247;margin:22px 0">
@@ -22693,7 +22733,6 @@ def aeron_mobile_home():
                 const title = document.createElement("h2"); title.textContent = "Comentários"; title.style.cssText = "margin:0 0 12px;color:#e7c96d";
                 const close = document.createElement("button"); close.type="button"; close.textContent="✕"; close.style.cssText="align-self:flex-end;background:#263d5b;color:white;border:0;border-radius:8px;padding:8px 12px;cursor:pointer"; close.onclick=()=>overlay.remove();
                 const list = document.createElement("div"); list.style.cssText="overflow:auto;min-height:120px;flex:1;padding:8px 2px";
-                let replyTarget = null;
                 const form = document.createElement("form"); form.style.cssText="display:flex;gap:8px;margin-top:12px";
                 const input = document.createElement("textarea"); input.required=true; input.maxLength=4000; input.placeholder="Escreve um comentário..."; input.style.cssText="flex:1;min-height:62px;resize:vertical;padding:10px;border-radius:9px;background:#081322;color:white;border:1px solid #405776";
                 const send = document.createElement("button"); send.type="submit"; send.textContent="Comentar"; send.style.cssText="padding:10px 14px;border:0;border-radius:9px;background:#d7b85f;color:#101827;font-weight:900;cursor:pointer";
@@ -22704,24 +22743,16 @@ def aeron_mobile_home():
                 const load = async () => {
                     list.textContent="A carregar comentários...";
                     try {
-                        const r=await fetch("/posts/"+encodeURIComponent(post.id)+"/comments?viewer_id="+encodeURIComponent(utilizador?.id||""),{credentials:"same-origin"});
+                        const r=await fetch("/posts/"+encodeURIComponent(post.id)+"/comments",{credentials:"same-origin"});
                         const data=await r.json(); if(!r.ok) throw new Error(data.error||"Não foi possível carregar comentários.");
                         list.innerHTML="";
                         if(!data.length){list.textContent="Ainda não existem comentários. Sê o primeiro a comentar.";return;}
                         data.forEach(c=>{
                             const item=document.createElement("article"); item.style.cssText="padding:11px 9px;border-bottom:1px solid #2b405e";
-                            item.style.marginLeft = c.parent_id ? "24px" : "0";
                             const author=document.createElement("strong"); author.textContent=(c.autor?.nome||c.autor?.username||"Utilizador")+" · @"+(c.autor?.username||"");
                             const body=document.createElement("p"); body.textContent=c.texto||""; body.style.cssText="white-space:pre-wrap;margin:7px 0;color:#dbe5f2";
                             const date=document.createElement("small"); date.textContent=c.data||""; date.style.color="#93a6c0";
-                            const actions=document.createElement("div"); actions.style.cssText="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px";
-                            const like=document.createElement("button"); like.type="button"; like.textContent=(c.liked_by_me?"♥":"♡")+" Gostar · "+Number(c.likes||0); like.style.cssText="border:1px solid #405776;border-radius:8px;padding:7px 10px;background:#172a43;color:#f1d27b;cursor:pointer";
-                            like.onclick=async()=>{try{const rr=await fetch("/comments/"+encodeURIComponent(c.id)+"/like",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({user_id:utilizador.id})});const dd=await rr.json();if(!rr.ok)throw new Error(dd.error||"Não foi possível gostar.");await load()}catch(err){alert(err.message)}};
-                            const reply=document.createElement("button"); reply.type="button"; reply.textContent="↩ Responder"; reply.style.cssText="border:1px solid #405776;border-radius:8px;padding:7px 10px;background:#172a43;color:#dce9f8;cursor:pointer";
-                            reply.onclick=()=>{replyTarget=String(c.id);input.placeholder="A responder a @"+(c.autor?.username||"utilizador")+"...";input.focus()};
-                            actions.append(like,reply);
-                            if(c.can_delete){const del=document.createElement("button");del.type="button";del.textContent="Apagar";del.style.cssText="border:1px solid #713747;border-radius:8px;padding:7px 10px;background:#48202c;color:#fff;cursor:pointer";del.onclick=async()=>{if(!confirm("Queres apagar este comentário?"))return;try{const rr=await fetch("/comments/"+encodeURIComponent(c.id),{method:"DELETE",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({})});const dd=await rr.json();if(!rr.ok)throw new Error(dd.error||"Não foi possível apagar.");await load()}catch(err){alert(err.message)}};actions.appendChild(del)}
-                            item.append(author,body,date,actions);list.appendChild(item);
+                            item.append(author,body,date);list.appendChild(item);
                         });
                     } catch(e){list.textContent=e.message||"Erro ao carregar comentários."}
                 };
@@ -22729,9 +22760,9 @@ def aeron_mobile_home():
                     e.preventDefault(); const text=input.value.trim(); if(!text)return;
                     send.disabled=true;
                     try{
-                        const r=await fetch("/posts/"+encodeURIComponent(post.id)+"/comments",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({texto:text,parent_id:replyTarget})});
+                        const r=await fetch("/posts/"+encodeURIComponent(post.id)+"/comments",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({texto:text})});
                         const d=await r.json();if(!r.ok)throw new Error(d.error||"Não foi possível comentar.");
-                        input.value="";replyTarget=null;input.placeholder="Escreve um comentário...";await load();const count=overlay.closest(".post")?.querySelector(".post-stats button");
+                        input.value="";await load();const count=overlay.closest(".post")?.querySelector(".post-stats button");
                         await carregarFeed();
                     }catch(err){alert(err.message||"Erro ao comentar.")}finally{send.disabled=false}
                 });
@@ -23364,12 +23395,6 @@ def aeron_mobile_home():
                 const section = document.getElementById(
                     "notifications-section"
                 );
-                if (!document.getElementById("aeron-notifications-refresh-style")) {
-                    const style = document.createElement("style");
-                    style.id = "aeron-notifications-refresh-style";
-                    style.textContent = ".notification{display:flex;align-items:flex-start;gap:13px;padding:15px;margin:10px 0;border:1px solid #2b4362;border-radius:15px;background:linear-gradient(135deg,#101d30,#0c1728);box-shadow:0 8px 22px #0002;transition:border-color .2s,transform .2s}.notification:hover{border-color:#d7b85f;transform:translateY(-1px)}.notification-icon{width:48px;height:48px;min-width:48px;border-radius:50%;border:1px solid #405776}.notification-content{min-width:0;flex:1}.notification-content>strong{display:block;color:#f1f5fb;line-height:1.45;margin-bottom:5px}.notification-content small{display:block;color:#9eafc7;margin-top:4px}.notification-content .like-button{border-radius:9px;padding:8px 11px;font-weight:700;cursor:pointer}";
-                    document.head.appendChild(style);
-                }
 
                 const lista = document.getElementById(
                     "notifications-list"
@@ -23479,16 +23504,7 @@ def aeron_mobile_home():
                             conteudo.appendChild(groupInviteBtn);
                         }
 
-                        if (n.from && Number(n.from) !== Number(utilizador.id)) {
-                            const responderBtn = document.createElement("button");
-                            responderBtn.className = "like-button";
-                            responderBtn.style.cssText = "background:#1677d2;color:white;border:1px solid #258be8";
-                            responderBtn.textContent = "✉ Enviar mensagem privada";
-                            responderBtn.onclick = () => {
-                                const mode = String(window.location.pathname || "").split("/").filter(Boolean)[0] || "desktop";
-                                window.location.href = "/" + (["mobile","desktop","tkinter"].includes(mode) ? mode : "desktop") + "/home?open_message=" + encodeURIComponent(n.from);
-                            };
-                            acoesNotificacao.appendChild(responderBtn);
+                        if (n.from) {
                             const tipoNotificacao = String(n.tipo || "").toLowerCase();
                             if (tipoNotificacao === "follow") {
                                 const seguirBtn = document.createElement("button");
@@ -25234,10 +25250,8 @@ def aeron_mobile_home():
             // =============================================
 
             function terminarSessao() {
-                // Preserva a experiência atual (Mobile, Desktop ou Tkinter).
-                const mode = location.pathname.split('/').filter(Boolean)[0];
-                const prefix = ['mobile','desktop','tkinter'].includes(mode) ? mode : 'desktop';
-                window.location.href = '/' + prefix + '/logout';
+                // A confirmação e o encerramento passam por uma página AERON própria.
+                window.location.href = "/desktop/logout";
             }
 
 
@@ -25674,15 +25688,12 @@ document.documentElement.dataset.aeronExperience="tkinter";
 # =====================================================
 
 
-@app.route("/site/logout", methods=["GET", "POST"])
 @app.route("/desktop/logout", methods=["GET", "POST"])
 @app.route("/tkinter/logout", methods=["GET", "POST"])
 def aeron_desktop_logout_page():
-    modo_site = request.path.startswith("/site/")
     experiencia_tkinter = request.path.startswith("/tkinter/")
-    experiencia_mobile = request.path.startswith("/mobile/")
-    pagina_login = "/" if modo_site else ("/mobile" if experiencia_mobile else ("/tkinter" if experiencia_tkinter else "/desktop"))
-    pagina_home = "/" if modo_site else ("/mobile/home" if experiencia_mobile else ("/tkinter/home" if experiencia_tkinter else "/desktop/home"))
+    pagina_login = "/tkinter" if experiencia_tkinter else "/desktop"
+    pagina_home = "/tkinter/home" if experiencia_tkinter else "/desktop/home"
     if request.method == "GET":
         if not session.get("user_id"):
             return redirect(pagina_login)
@@ -25740,18 +25751,13 @@ def aeron_desktop_logout_page():
 
     return redirect(pagina_login)
 
-@app.route("/mobile/logout", methods=["GET", "POST"])
+@app.route("/mobile/logout", methods=["POST"])
 
 # ============================================================================
 # GESTÃO DE CONTA E SESSÕES MOBILE
 # ============================================================================
 
 def mobile_logout():
-
-    if request.method == "GET":
-        if not session.get("user_id"):
-            return redirect("/mobile")
-        return render_template_string("""<!doctype html><html lang='pt'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>AERON · Terminar sessão</title><body style='margin:0;min-height:100vh;display:grid;place-items:center;background:#080d18;color:#eef4ff;font:15px Arial;padding:20px'><main style='width:min(460px,100%);padding:30px;text-align:center;background:#101d30;border:1px solid #d7b85f;border-radius:20px'><img src='/static/LOGO/AERON.png' style='width:80px'><h1>Terminar sessão?</h1><p>Queres terminar a tua sessão na AERON Mobile?</p><form method='post'><input type='hidden' name='confirm_logout' value='1'><button style='padding:12px 18px;background:#d7b85f;border:0;border-radius:9px;font-weight:800'>Sim, terminar sessão</button><a href='/mobile/home' style='display:inline-block;padding:12px 18px;color:#eef4ff'>Cancelar</a></form></main></body></html>""")
 
     user_id = session.get("user_id")
     token = session.get("session_token")
@@ -25785,9 +25791,10 @@ def mobile_logout():
 
     session.clear()
 
-    if request.form.get("confirm_logout") == "1":
-        return redirect("/mobile")
-    return jsonify(status="ok", msg="Sessão terminada."), 200
+    return jsonify(
+        status="ok",
+        msg="Sessão terminada."
+    ), 200
 
 
 # =====================================================
@@ -26482,7 +26489,7 @@ def user_tickets():
 
     session_user_id = session.get("user_id")
     if not session_user_id:
-        return redirect("/mobile")
+        return redirect("/suporte/new")
     user_id = int(session_user_id)
     requested_user_id = request.args.get("user_id")
     if requested_user_id and str(requested_user_id) != str(user_id):
@@ -26580,8 +26587,96 @@ def user_tickets():
 def create_user_ticket():
 
     session_user_id = session.get("user_id")
+
+    # Visitantes podem abrir um ticket sem conta. O acesso posterior é feito
+    # exclusivamente através de um link privado enviado para o email indicado.
     if not session_user_id:
-        return redirect("/mobile")
+        if request.method == "POST":
+            guest_name = (request.form.get("guest_name") or "").strip()[:120]
+            guest_email = (request.form.get("guest_email") or "").strip().lower()
+            title = (request.form.get("title") or "").strip()[:200]
+            priority = (request.form.get("priority") or "normal").strip().lower()
+            message = (request.form.get("message") or "").strip()[:5000]
+            if not guest_name or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", guest_email):
+                return "Indica um nome e um email válido.", 400
+            if not title or not message:
+                return "Preenche o assunto e a descrição do pedido.", 400
+            if priority not in ("urgent", "high", "normal", "low"):
+                priority = "normal"
+
+            guest_token = secrets.token_urlsafe(36)
+            ticket = Ticket(
+                user_id=None,
+                guest_name=guest_name,
+                guest_email=guest_email,
+                guest_token_hash=hashlib.sha256(guest_token.encode("utf-8")).hexdigest(),
+                guest_token_expires_at=datetime.utcnow() + timedelta(days=30),
+                title=title,
+                priority=priority,
+                status="open"
+            )
+            try:
+                db.session.add(ticket)
+                db.session.flush()
+                db.session.add(TicketMessage(
+                    ticket_id=ticket.id, sender="user", message=message
+                ))
+                db.session.commit()
+                private_url = request.url_root.rstrip("/") + "/suporte/guest/" + guest_token
+                email_html = f"""
+                <div style="font-family:Arial,sans-serif;background:#08111f;color:#e5edf8;padding:30px">
+                  <div style="max-width:620px;margin:auto;background:#111c2e;border:1px solid #263b59;border-radius:18px;padding:28px">
+                    <div style="color:#facc15;letter-spacing:3px;font-weight:bold">AERON SUPPORT</div>
+                    <h2>O teu pedido foi recebido</h2>
+                    <p>Olá {escape(guest_name)},</p>
+                    <p>O teu ticket <b>#{ticket.id}</b> foi criado com sucesso. Guarda esta ligação privada para acompanhares o pedido e responderes à equipa AERON sem criares uma conta.</p>
+                    <p style="margin:28px 0"><a href="{escape(private_url)}" style="background:#2563eb;color:white;padding:14px 20px;border-radius:10px;text-decoration:none;font-weight:bold">ABRIR O MEU TICKET</a></p>
+                    <p style="color:#94a3b8;font-size:12px">Esta ligação é pessoal. Não a partilhes. É válida durante 30 dias e poderá ser renovada quando a equipa responder.</p>
+                  </div>
+                </div>"""
+                mobile_email_envio(guest_email, f"AERON · Ticket #{ticket.id} recebido", email_html)
+            except Exception:
+                db.session.rollback()
+                try:
+                    if getattr(ticket, "id", None):
+                        TicketMessage.query.filter_by(ticket_id=ticket.id).delete(synchronize_session=False)
+                        existing_guest_ticket = db.session.get(Ticket, ticket.id)
+                        if existing_guest_ticket:
+                            db.session.delete(existing_guest_ticket)
+                        db.session.commit()
+                except Exception:
+                    db.session.rollback()
+                    app.logger.exception("Não foi possível limpar o ticket de visitante após falha de email.")
+                app.logger.exception("Falha ao criar/enviar ticket de visitante.")
+                return "Não foi possível enviar o email de acesso. Confirma o endereço e tenta novamente.", 503
+
+            return redirect("/suporte/guest/" + guest_token)
+
+        return f"""
+        <!DOCTYPE html><html lang="pt"><head><meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>AERON · Suporte sem conta</title>
+        <style>
+        *{{box-sizing:border-box}}body{{margin:0;min-height:100vh;background:radial-gradient(circle at top,#172b4d,#070d18 65%);color:#eef4ff;font-family:Arial,sans-serif;padding:28px}}
+        .wrap{{max-width:680px;margin:5vh auto;background:#101b2d;border:1px solid #2b4264;border-radius:22px;padding:30px;box-shadow:0 24px 70px #0008}}
+        .brand{{color:#facc15;letter-spacing:4px;font-weight:bold;font-size:13px}}h1{{margin:18px 0 8px}}p{{color:#aabbd2;line-height:1.6}}
+        label{{display:block;margin:16px 0 7px;color:#b9c9df;font-size:13px}}input,select,textarea{{width:100%;padding:13px;border-radius:10px;border:1px solid #344a68;background:#091322;color:white;font:inherit}}
+        textarea{{min-height:130px;resize:vertical}}button{{width:100%;margin-top:20px;padding:14px;border:0;border-radius:11px;background:linear-gradient(90deg,#2563eb,#397cf4);color:white;font-weight:bold;font-size:15px;cursor:pointer}}
+        a{{color:#93c5fd}}.note{{font-size:12px;color:#8296b2;margin-top:16px}}
+        </style></head><body><main class="wrap">
+        <div class="brand">AERON · SUPPORT</div><h1>Precisas de ajuda?</h1>
+        <p>Abre um pedido sem iniciar sessão. Enviaremos para o teu email uma ligação privada para acompanhares a conversa e responderes à equipa.</p>
+        <form method="POST">
+          <label>Nome</label><input name="guest_name" maxlength="120" required autocomplete="name" placeholder="O teu nome">
+          <label>Email de contacto</label><input name="guest_email" type="email" maxlength="254" required autocomplete="email" placeholder="nome@email.com">
+          <label>Assunto</label><input name="title" maxlength="200" required placeholder="Em que podemos ajudar?">
+          <label>Prioridade</label><select name="priority"><option value="normal" selected>Normal</option><option value="low">Baixa</option><option value="high">Alta</option><option value="urgent">Urgente</option></select>
+          <label>Descrição</label><textarea name="message" maxlength="5000" required placeholder="Explica detalhadamente o que aconteceu..."></textarea>
+          <button type="submit">Enviar pedido de suporte</button>
+        </form>
+        <p class="note">Não precisas de criar uma conta. A ligação de acompanhamento será enviada para o email indicado. <a href="/mobile">Voltar à AERON</a></p>
+        </main></body></html>"""
+
     user_id = int(session_user_id)
     requested_user_id = request.args.get("user_id")
     if requested_user_id and str(requested_user_id) != str(user_id):
@@ -26723,6 +26818,73 @@ def create_user_ticket():
     </html>
     """
 
+
+def _aeron_guest_ticket_from_token(token):
+    if not token or len(token) > 200:
+        return None
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    ticket = Ticket.query.filter_by(guest_token_hash=token_hash, user_id=None).first()
+    if not ticket or not ticket.guest_token_expires_at:
+        return None
+    if ticket.guest_token_expires_at < datetime.utcnow():
+        return None
+    return ticket
+
+
+@app.route("/suporte/guest/<token>", methods=["GET"])
+def aeron_guest_ticket_portal(token):
+    ticket = _aeron_guest_ticket_from_token(token)
+    if not ticket:
+        return "Esta ligação privada é inválida ou expirou. Contacta o suporte AERON para obter uma nova ligação.", 410
+    messages = TicketMessage.query.filter_by(ticket_id=ticket.id).order_by(TicketMessage.id.asc()).all()
+    bubbles = []
+    for msg in messages:
+        admin_msg = str(msg.sender).lower() == "admin"
+        bubbles.append(
+            "<div style='display:flex;justify-content:" + ("flex-end" if admin_msg else "flex-start") + ";margin:14px 0'>"
+            "<div style='max-width:88%;padding:14px 16px;border-radius:14px;background:" +
+            ("#172b4d;border:1px solid #315c99" if admin_msg else "#172536;border:1px solid #31513f") +
+            ";white-space:pre-wrap;overflow-wrap:anywhere'><small style='color:" +
+            ("#93c5fd" if admin_msg else "#86efac") + ";font-weight:bold'>" +
+            ("EQUIPA AERON" if admin_msg else "TU") + "</small><div style='margin-top:7px;line-height:1.6'>" +
+            str(escape(msg.message or "")) + "</div><small style='color:#8296b2'>" +
+            (msg.created_at.strftime("%d/%m/%Y %H:%M UTC") if msg.created_at else "") +
+            "</small></div></div>"
+        )
+    closed = str(ticket.status or "").lower() in ("closed", "fechado", "fechada", "resolvido", "resolvida")
+    reply = "" if closed else f"""
+      <form method="POST" action="/suporte/guest/{escape(token)}/reply">
+        <label style="display:block;margin:14px 0 7px;color:#b8c9df">A tua resposta</label>
+        <textarea name="message" maxlength="5000" required style="width:100%;min-height:120px;padding:13px;border-radius:10px;background:#091322;color:white;border:1px solid #344a68"></textarea>
+        <button style="margin-top:12px;padding:13px 18px;border:0;border-radius:10px;background:#2563eb;color:white;font-weight:bold">Enviar resposta</button>
+      </form>"""
+    return f"""<!DOCTYPE html><html lang="pt"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>AERON · Ticket #{ticket.id}</title><style>*{{box-sizing:border-box}}body{{margin:0;padding:24px;background:#070d18;color:#edf4ff;font-family:Arial}}.wrap{{max-width:850px;margin:3vh auto;background:#101b2d;border:1px solid #2b4264;border-radius:20px;overflow:hidden}}header{{padding:24px;background:#14233a;border-bottom:1px solid #2b4264}}main{{padding:22px}}button{{cursor:pointer}}.muted{{color:#91a5c0;font-size:13px}}@media(max-width:600px){{body{{padding:10px}}header,main{{padding:16px}}}}</style></head>
+    <body><div class="wrap"><header><div style="color:#facc15;letter-spacing:3px;font-weight:bold">AERON · PRIVATE SUPPORT</div>
+    <h1 style="margin-bottom:6px">Ticket #{ticket.id}</h1><div class="muted">{escape(ticket.title or "Pedido de suporte")} · {escape(ticket.status or "open").upper()}</div>
+    <div class="muted">Email de contacto: {escape(ticket.guest_email or "")}</div></header><main>
+    <h2>Conversa com a equipa AERON</h2>{''.join(bubbles) if bubbles else '<p class="muted">Ainda não existem mensagens.</p>'}
+    {('<div style="padding:14px;background:#3b1b25;border-radius:10px;color:#fecaca">Este ticket está fechado.</div>' if closed else reply)}
+    <p class="muted" style="margin-top:24px">Esta página é privada. Não partilhes a ligação com outras pessoas.</p>
+    </main></div></body></html>"""
+
+
+@app.route("/suporte/guest/<token>/reply", methods=["POST"])
+def aeron_guest_ticket_reply(token):
+    ticket = _aeron_guest_ticket_from_token(token)
+    if not ticket:
+        return "Esta ligação privada é inválida ou expirou.", 410
+    if str(ticket.status or "").lower() in ("closed", "fechado", "fechada", "resolvido", "resolvida"):
+        return "Este ticket está fechado.", 409
+    message = (request.form.get("message") or "").strip()[:5000]
+    if not message:
+        return "Escreve uma mensagem antes de enviar.", 400
+    db.session.add(TicketMessage(ticket_id=ticket.id, sender="user", message=message))
+    ticket.updated_at = datetime.utcnow()
+    db.session.commit()
+    return redirect("/suporte/guest/" + token)
+
+
 @app.route("/suporte/sucesso/<int:ticket_id>")
 def ticket_success(ticket_id):
 
@@ -26797,7 +26959,10 @@ def open_ticket(ticket_id):
 
     user = db.session.get(User, ticket.user_id)
 
-    if not user:
+    if not user and getattr(ticket, "guest_email", None):
+        username = getattr(ticket, "guest_name", None) or "Visitante sem conta"
+        email = ticket.guest_email
+    elif not user:
         username = "Utilizador eliminado"
         email = "Não disponível"
     else:
@@ -27194,10 +27359,7 @@ def open_ticket(ticket_id):
                     <strong>{user_value("ativo", "Não disponível")}</strong>
                 </div>
 
-                <a class="button blue"
-                   href="/admin/user/{_aeron_profile_identifier(db.session.get(User, ticket.user_id))}/edit">
-                    ⚙ Editar utilizador
-                </a>
+                {"<a class='button blue' href='/admin/user/" + str(_aeron_profile_identifier(user)) + "/edit'>⚙ Editar utilizador</a>" if user else "<div class='info'><span>TIPO DE PEDIDO</span><strong>Visitante sem conta · " + escape(str(ticket.guest_email or "")) + "</strong></div>"}
 
                 <hr style="border-color:#26354d;margin:22px 0;">
 
@@ -27879,10 +28041,16 @@ def _aeron_enforce_authorization():
     if admin_ticket_match and not _aeron_is_admin(user):
         return jsonify(status="error", error="Acesso reservado a administradores."), 403
 
+    # O portal de tickets de visitantes é autenticado pelo token privado da URL.
+    if path.startswith("/suporte/guest/"):
+        return None
+
     # O suporte usa sempre a identidade da sessão; user_id na URL nunca concede acesso.
     if path in ("/suporte", "/suporte/new"):
         if not user:
-            return redirect("/mobile")
+            if path == "/suporte/new":
+                return None
+            return redirect("/suporte/new")
         requested_id = request.args.get("user_id")
         if requested_id:
             try:
@@ -28106,8 +28274,7 @@ function toggleMarketPublish(force){const el=document.getElementById('market-pub
 function toggleMarketFilters(){const el=document.getElementById('market-filters');el.style.display=el.style.display==='none'?'block':'none'}
 document.getElementById('market-form').addEventListener('submit',async e=>{e.preventDefault();try{const data=await formDataWithUploadedImage(e.target,'image_file','image_url');/* Evitar imagens genéricas de outros modelos: só guardar ficheiro ou link fornecido pelo vendedor. */await api('/api/marketplace',{method:'POST',body:JSON.stringify(data)});e.target.reset();toggleMarketPublish(false);loadMarket()}catch(x){alert(x.message)}});
 async function removeListing(id){if(!confirm('Queres remover este anúncio?'))return;await api('/api/marketplace/'+id,{method:'DELETE'});loadMarket()}
-function aeronMessageSeller(sellerId){if(!Number.isSafeInteger(sellerId)||sellerId<=0||sellerId===currentUserId)return;const mode=String({{ auto_home_url|tojson }}).split('/')[1]||'desktop';window.location.href='/'+mode+'/home?open_message='+encodeURIComponent(sellerId)}
-async function loadMarket(){const q=new URLSearchParams();const term=document.getElementById('market-search').value.trim();const cat=document.getElementById('market-category').value;const brand=document.getElementById('market-brand').value.trim();const model=document.getElementById('market-model').value.trim();const year=document.getElementById('market-year').value.trim();const minp=document.getElementById('market-min-price').value.trim();const maxp=document.getElementById('market-max-price').value.trim();if(term)q.set('q',term);if(cat)q.set('category',cat);if(brand)q.set('brand',brand);if(model)q.set('model',model);if(year)q.set('year',year);if(minp)q.set('min_price',minp);if(maxp)q.set('max_price',maxp);const d=await api('/api/marketplace?'+q);document.getElementById('market-list').innerHTML=d.items.length?d.items.map(v=>`<article class="card">${v.image_url?`<img class="item-img" src="${esc(v.image_url)}" loading="lazy">`:''}<h3>${esc(v.title)}</h3><div class="price">${Number(v.price).toLocaleString('pt-PT',{style:'currency',currency:'EUR'})}</div><p class="muted">${esc([v.brand,v.model,v.year,v.location].filter(Boolean).join(' · '))}</p><p>${esc(v.description)}</p><span class="tag">${esc(v.category)}</span><span class="tag">${esc(v.condition)}</span><p class="muted">Vendedor: @${esc(v.seller_username)}</p>${v.seller_id===currentUserId?`<div class="actions"><button class="btn danger" onclick="removeListing(${v.id})">Remover anúncio</button></div>`:`<div class="actions"><button class="btn" type="button" onclick="aeronMessageSeller(${Number(v.seller_id)})">✉ Enviar mensagem ao vendedor</button></div>`}</article>`).join(''):'<div class="empty">Não foram encontrados anúncios.</div>'}
+async function loadMarket(){const q=new URLSearchParams();const term=document.getElementById('market-search').value.trim();const cat=document.getElementById('market-category').value;const brand=document.getElementById('market-brand').value.trim();const model=document.getElementById('market-model').value.trim();const year=document.getElementById('market-year').value.trim();const minp=document.getElementById('market-min-price').value.trim();const maxp=document.getElementById('market-max-price').value.trim();if(term)q.set('q',term);if(cat)q.set('category',cat);if(brand)q.set('brand',brand);if(model)q.set('model',model);if(year)q.set('year',year);if(minp)q.set('min_price',minp);if(maxp)q.set('max_price',maxp);const d=await api('/api/marketplace?'+q);document.getElementById('market-list').innerHTML=d.items.length?d.items.map(v=>`<article class="card">${v.image_url?`<img class="item-img" src="${esc(v.image_url)}" loading="lazy">`:''}<h3>${esc(v.title)}</h3><div class="price">${Number(v.price).toLocaleString('pt-PT',{style:'currency',currency:'EUR'})}</div><p class="muted">${esc([v.brand,v.model,v.year,v.location].filter(Boolean).join(' · '))}</p><p>${esc(v.description)}</p><span class="tag">${esc(v.category)}</span><span class="tag">${esc(v.condition)}</span><p class="muted">Vendedor: @${esc(v.seller_username)}</p>${v.seller_id===currentUserId?`<div class="actions"><button class="btn danger" onclick="removeListing(${v.id})">Remover anúncio</button></div>`:''}</article>`).join(''):'<div class="empty">Não foram encontrados anúncios.</div>'}
 async function loadNews(category){const box=document.getElementById('news-list');box.innerHTML='<div class="empty">A procurar notícias recentes...</div>';try{const d=await api('/api/auto/news?category='+encodeURIComponent(category));box.innerHTML=d.items.length?d.items.map(n=>`<article class="card"><h3><a href="${esc(n.url)}" target="_blank" rel="noopener noreferrer">${esc(n.title)}</a></h3><p class="muted">${esc(n.source||'Fonte externa')} · ${esc(n.published||'')}</p><p>${esc(n.description||'')}</p><a class="btn" href="${esc(n.url)}" target="_blank" rel="noopener noreferrer">Ler notícia</a></article>`).join(''):'<div class="empty">Não foi possível obter notícias neste momento.</div>'}catch(e){box.innerHTML='<div class="empty">Feed temporariamente indisponível.</div>'}}
 loadGarage();
 </script></body></html>''', current_user_id=user.id, is_admin=_aeron_is_admin(user), auto_home_url=auto_home_url, auto_profile_prefix={"/mobile":"/mobile/profile", "/tkinter":"/tkinter/profile", "/desktop":"/desktop/profile"}[auto_home_url.rsplit("/home", 1)[0]])
@@ -28421,7 +28588,7 @@ def aeron_desktop_public_profile(identifier):
 
     template = r"""<!doctype html><html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Perfil AERON</title><style>
     *{box-sizing:border-box}body{margin:0;background:#080d18;color:#edf4ff;font-family:Arial;padding:22px}.wrap{max-width:900px;margin:auto}.topbar{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px}.back{display:inline-flex;padding:10px 14px;background:#d7b85f;color:#101827;border-radius:10px;text-decoration:none;font-weight:800}.profile{background:#101d30;padding:20px;border-radius:16px;margin-top:14px;border:1px solid #263d5b}.profile-head{display:flex;align-items:flex-start;gap:15px;position:relative;padding-right:52px}.identity{min-width:0}.avatar{width:82px;height:82px;border-radius:50%;object-fit:cover;flex-shrink:0}.menu{position:absolute;right:0;top:0}.menu summary{cursor:pointer;list-style:none;padding:9px 13px;border:1px solid #36547a;border-radius:10px;color:#e7c96d;font-size:22px;line-height:20px}.menu summary::-webkit-details-marker{display:none}.menu-pop{position:absolute;right:0;top:44px;z-index:30;width:220px;background:#0b1728;border:1px solid #36547a;border-radius:12px;padding:8px;box-shadow:0 12px 30px #0008}.menu-pop button,.menu-pop a{display:block;width:100%;text-align:left;background:none;border:0;color:#edf4ff;padding:10px;border-radius:8px;text-decoration:none;cursor:pointer;font-size:14px}.menu-pop button:hover,.menu-pop a:hover{background:#172a43}.more-info{padding:9px 10px;color:#e7c96d}.more-info summary{font-size:14px;border:0;padding:8px 0}.more-info p{color:#aabbd2;font-size:13px;margin:7px 0}.more-info a{display:block;color:#edf4ff;text-decoration:none;padding:8px 0;font-size:13px;border-top:1px solid #263d5b}.more-info a:hover{color:#e7c96d}.section{margin-top:22px}.section h2{font-size:20px}.vehicle-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}.muted{color:#9eafc7}.social-stats{display:flex;gap:18px;flex-wrap:wrap;margin-top:16px;padding:12px 0;border-top:1px solid #263d5b;border-bottom:1px solid #263d5b}.social-stats span{color:#aabbd2}.social-stats strong{color:#f3d77e;font-size:19px;margin-right:5px}.social-lists{display:flex;gap:12px;flex-wrap:wrap;margin-top:12px}.social-lists details,.blocked-menu{flex:1;min-width:190px;background:#0b1728;border:1px solid #29415f;border-radius:10px;padding:10px}.social-lists summary,.blocked-menu summary{cursor:pointer;color:#e7c96d;font-weight:700}.social-lists details div{margin-top:8px}.profile-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}.action-btn{display:inline-flex;align-items:center;justify-content:center;padding:11px 16px;border-radius:10px;text-decoration:none;font-weight:700;border:0;cursor:pointer}.action-btn.primary{background:#d7b85f;color:#101827}.action-btn.secondary{background:#263d5b;color:#edf4ff}.blocked-users-list{margin-top:10px}.blocked-person{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;border-top:1px solid #263d5b}.blocked-person a{color:#e7c96d;text-decoration:none}.blocked-person button{background:#263d5b;color:white;border:0;border-radius:8px;padding:7px 10px;cursor:pointer}.menu-pop{max-height:70vh;overflow:auto}@media(max-width:600px){body{padding:12px}.profile{padding:14px}.avatar{width:64px;height:64px}.profile-head{gap:10px;padding-right:46px}}
-    </style></head><body><main class="wrap"><div class="topbar"><a class="back" href="{{ profile_home_url }}">← Voltar para AERON</a><span class="muted">AERON · Perfil</span></div>{{ banner_html|safe }}<section class="profile"><div class="profile-head"><img class="avatar" src="{{ avatar }}" alt="Avatar"><div class="identity"><h1 style="margin:0 0 6px">{{ name }} {{ badge_html|safe }}</h1><p class="muted" style="margin:0 0 6px">@{{ username }} · ID: {{ public_id|int }}</p><div style="display:inline-flex;gap:6px;align-items:center;margin:3px 0 8px;padding:6px 10px;border:1px solid #344b69;border-radius:8px;background:#0b1728;color:#e7c96d;font-size:12px"><span>Identificador</span><strong>{{ public_id|int }}</strong></div><small style="display:block;color:#e7c96d">{{ role_label }}</small>{{ profession_html|safe }}</div><details class="menu"><summary aria-label="Mais opções">⋯</summary><div class="menu-pop">{{ menu_actions_html|safe }}<details class="more-info"><summary>Mais informações</summary><p>Grupos: {{ group_count }}</p><p>Conta criada em: {{ created_label }}</p><a href="/desktop/info">Site informativo AERON</a><a href="/desktop/terms">Termos e Condições</a><a href="/desktop/community-rules">Regras da Comunidade</a><a href="/desktop/ai-terms">Regras e Termos AI</a></details></div></details></div>{{ bio_html|safe }}{{ about_html|safe }}{{ social_stats_html|safe }}{{ profile_actions_html|safe }}<div style="margin-top:12px">{{ links_html|safe }}</div></section><section class="section"><h2>Publicações</h2>{{ cards|safe }}</section><section class="section"><h2>🚘 A minha garagem</h2><p class="muted">Os automóveis que {{ owner_word }} mostrar no perfil.</p><div class="vehicle-grid">{{ garage_html|safe }}</div></section><section class="section"><h2>☆ Lista de desejos</h2><p class="muted">Os automóveis que {{ owner_word }} gostaria de ter.</p><div class="vehicle-grid">{{ wishlist_html|safe }}</div></section></main><script>
+    </style></head><body><main class="wrap"><div class="topbar"><a class="back" href="{{ profile_home_url }}">← Voltar para AERON</a><span class="muted">AERON · Perfil</span></div>{{ banner_html|safe }}<section class="profile"><div class="profile-head"><img class="avatar" src="{{ avatar }}" alt="Avatar"><div class="identity"><h1 style="margin:0 0 6px">{{ name }} {{ badge_html|safe }}</h1><p class="muted" style="margin:0 0 6px">@{{ username }} · ID: {{ public_id }}</p><div style="display:inline-flex;gap:6px;align-items:center;margin:3px 0 8px;padding:6px 10px;border:1px solid #344b69;border-radius:8px;background:#0b1728;color:#e7c96d;font-size:12px"><span>Identificador</span><strong>{{ public_id }}</strong></div><small style="display:block;color:#e7c96d">{{ role_label }}</small>{{ profession_html|safe }}</div><details class="menu"><summary aria-label="Mais opções">⋯</summary><div class="menu-pop">{{ menu_actions_html|safe }}<details class="more-info"><summary>Mais informações</summary><p>Grupos: {{ group_count }}</p><p>Conta criada em: {{ created_label }}</p><a href="/desktop/info">Site informativo AERON</a><a href="/desktop/terms">Termos e Condições</a><a href="/desktop/community-rules">Regras da Comunidade</a><a href="/desktop/ai-terms">Regras e Termos AI</a></details></div></details></div>{{ bio_html|safe }}{{ about_html|safe }}{{ social_stats_html|safe }}{{ profile_actions_html|safe }}<div style="margin-top:12px">{{ links_html|safe }}</div></section>{% if not viewer_is_admin %}<section class="section" style="background:linear-gradient(135deg,#101d30,#172943);border:1px solid #d6ad42;border-radius:15px;padding:16px;margin-top:18px"><h2 style="margin:0 0 7px;color:#e7c96d">🏅 Faz parte da identidade AERON</h2><p style="color:#cbd5e1;margin:0 0 12px">Podes candidatar-te ao selo de verificado ou ao cargo de criador de conteúdo. As candidaturas são analisadas pela administração.</p><div style="display:flex;gap:10px;flex-wrap:wrap"><a class="action-btn primary" href="/candidatura/verificado">Candidatar para verificado</a><a class="action-btn secondary" href="/candidatura/criador">Candidatar para criador de conteúdo</a></div></section>{% endif %}<section class="section"><h2>Publicações</h2>{{ cards|safe }}</section><section class="section"><h2>🚘 A minha garagem</h2><p class="muted">Os automóveis que {{ owner_word }} mostrar no perfil.</p><div class="vehicle-grid">{{ garage_html|safe }}</div></section><section class="section"><h2>☆ Lista de desejos</h2><p class="muted">Os automóveis que {{ owner_word }} gostaria de ter.</p><div class="vehicle-grid">{{ wishlist_html|safe }}</div></section></main><script>
 const AERON_VIEWER_ID={{ viewer_id|tojson }};
 const AERON_TARGET_ID={{ target_id|tojson }};
 const AERON_OWN_PROFILE={{ own_profile|tojson }};
