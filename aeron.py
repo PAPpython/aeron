@@ -2407,6 +2407,21 @@ with app.app_context():
                         conn.exec_driver_sql("PRAGMA foreign_keys=ON")
                         conn.commit()
 
+            # PostgreSQL (Render): db.create_all() não altera colunas existentes.
+            # A tabela antiga mantém tickets.user_id como NOT NULL, impedindo
+            # tickets de visitantes. Esta alteração é segura: os tickets atuais
+            # continuam com os seus user_id; apenas passa a permitir NULL.
+            elif db.engine.dialect.name == "postgresql" and "user_id" in cols:
+                user_col = next(
+                    c for c in inspector.get_columns("tickets")
+                    if c["name"] == "user_id"
+                )
+                if user_col.get("nullable") is False:
+                    with db.engine.begin() as conn:
+                        conn.execute(text(
+                            "ALTER TABLE tickets ALTER COLUMN user_id DROP NOT NULL"
+                        ))
+
             # Adicionar colunas ausentes sem tocar nos dados existentes.
             cols = {c["name"] for c in inspect(db.engine).get_columns("tickets")}
             additions = {
