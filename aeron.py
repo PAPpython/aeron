@@ -260,7 +260,26 @@ main{max-width:650px;padding:38px;border:1px solid #8e7536;border-radius:22px;ba
 @app.route("/creditos")
 @app.route("/credits")
 def aeron_pagina_creditos():
-    return make_response(render_template_string(r'''<!doctype html><html lang="pt-PT"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Créditos | AERON</title><style>body{margin:0;padding:30px;background:#080f1c;color:#e8eef8;font-family:Arial,sans-serif}main{max-width:850px;margin:auto}h1,h2{color:#e5c76b}section{padding:20px;margin:16px 0;background:#101d30;border:1px solid #344b69;border-radius:14px}p{line-height:1.7;color:#c5d0df}a{color:#e5c76b}</style></head><body><main><h1>Créditos e serviços externos</h1><section><h2>Cloudinary</h2><p>A AERON utiliza o Cloudinary como serviço externo de armazenamento e entrega de conteúdos multimédia, quando configurado no servidor. O Cloudinary é um fornecedor independente e não é proprietário da AERON.</p><p>Website oficial: <a href="https://cloudinary.com/" rel="noopener noreferrer" target="_blank">cloudinary.com</a>.</p></section><section><h2>Outros recursos</h2><p>As bibliotecas, serviços, imagens e conteúdos de terceiros devem ser identificados individualmente e utilizados de acordo com as respetivas licenças e condições. Esta página não constitui uma declaração de propriedade ou de autorização sobre conteúdos de terceiros.</p></section><p><a href="/">Voltar à AERON</a></p></main></body></html>'''), 200)
+    return make_response(render_template_string(r'''<!doctype html>
+<html lang="pt-PT"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Créditos e tecnologias | AERON</title>
+<style>
+*{box-sizing:border-box}body{margin:0;padding:30px;background:#080f1c;color:#e8eef8;font-family:Arial,sans-serif}
+main{max-width:850px;margin:auto}h1,h2{color:#e5c76b}section{padding:20px;margin:16px 0;background:#101d30;border:1px solid #344b69;border-radius:14px}
+p,li{line-height:1.7;color:#c5d0df}a{color:#e5c76b}a:focus-visible{outline:3px solid #fff;outline-offset:3px}
+small{color:#9eacc0}
+</style></head><body><main>
+<h1>Créditos e tecnologias</h1>
+<p>Ferramentas e serviços utilizados no desenvolvimento, alojamento, armazenamento e monitorização da AERON. Cada serviço é independente e está sujeito aos seus próprios termos e políticas.</p>
+<section><h2>Android IDE</h2><p>Ambiente de desenvolvimento Android utilizado no trabalho da aplicação móvel.</p><p>Projeto: <a href="https://github.com/AndroidIDEOfficial/AndroidIDE" target="_blank" rel="noopener noreferrer">AndroidIDE no GitHub</a>.</p></section>
+<section><h2>Cloudinary</h2><p>Serviço externo utilizado para armazenamento e entrega de conteúdos multimédia, quando configurado no servidor. O Cloudinary é um fornecedor independente e não é proprietário da AERON.</p><p>Website oficial: <a href="https://cloudinary.com/" target="_blank" rel="noopener noreferrer">cloudinary.com</a>.</p></section>
+<section><h2>UptimeRobot</h2><p>Serviço de monitorização da disponibilidade do website e dos serviços online, caso esteja ativo na configuração da AERON.</p><p>Website oficial: <a href="https://uptimerobot.com/" target="_blank" rel="noopener noreferrer">uptimerobot.com</a>.</p></section>
+<section><h2>Render</h2><p>Plataforma de alojamento e publicação dos serviços web da AERON.</p><p>Website oficial: <a href="https://render.com/" target="_blank" rel="noopener noreferrer">render.com</a>.</p></section>
+<section><h2>GitHub</h2><p>Plataforma de alojamento e gestão de código-fonte utilizada no desenvolvimento do projeto, quando aplicável.</p><p>Website oficial: <a href="https://github.com/" target="_blank" rel="noopener noreferrer">github.com</a>.</p></section>
+<section><h2>Nota sobre marcas e serviços</h2><p>Os nomes e marcas apresentados pertencem aos respetivos titulares. A sua menção serve apenas para identificar ferramentas e serviços utilizados; não implica patrocínio, parceria ou aprovação por parte dessas entidades.</p></section>
+<p><a href="/">Voltar à AERON</a></p>
+<small>© 2026 AERON · Desenvolvido por Rúben Cordeiro.</small>
+</main></body></html>'''), 200)
 
 # ================= CONFIG =================
 
@@ -368,19 +387,6 @@ class AERONAIConversation(db.Model):
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
     updated_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, index=True)
     __table_args__ = (db.UniqueConstraint("user_id", "conversation_key", name="uq_aeron_ai_user_conversation"),)
-
-
-class AERONRefundRequest(db.Model):
-    __tablename__ = "aeron_refund_requests"
-    id = db.Column(db.Integer, primary_key=True)
-    user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
-    reference = db.Column(db.String(120), nullable=False)
-    reason = db.Column(db.String(2000), nullable=False)
-    status = db.Column(db.String(20), nullable=False, default="pending", index=True)
-    admin_user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
-    admin_note = db.Column(db.String(1000), nullable=True)
-    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
-    reviewed_at = db.Column(db.DateTime, nullable=True)
 
 
 class LoginThrottle(db.Model):
@@ -3162,7 +3168,7 @@ a{color:inherit}.top{position:sticky;top:0;z-index:20;background:#081222f5;borde
 @app.route("/escola")
 @app.route("/school")
 def aeron_pagina_escola():
-    conteudo = r'''<section class="panel school-intro"><div class="school-photo school-photo-placeholder" style="min-height:220px;display:grid;place-items:center;background:linear-gradient(135deg,#142944,#080f1c);color:#cbd5e1;border:1px dashed #536782;border-radius:14px;padding:20px;text-align:center" role="img" aria-label="Fotografia da escola não apresentada: direitos de utilização comercial não verificados"><span>Imagem da escola temporariamente indisponível</span></div><div class="school-emblem-wrap"><div class="school-emblem-placeholder" style="width:82px;height:82px;display:grid;place-items:center;text-align:center;font-size:10px;color:#cbd5e1;border:1px dashed #64748b;border-radius:12px;padding:6px" role="img" aria-label="Emblema escolar não apresentado: licença da imagem externa não verificada">Emblema institucional não reproduzido</div><div><strong>Agrupamento de Escolas do Cerco do Porto</strong><span>Identidade institucional · Porto, Portugal</span></div></div><div class="section-kicker">AGRUPAMENTO DE ESCOLAS DO CERCO DO PORTO</div><h2>Uma escola, várias oportunidades de aprender</h2>
+    conteudo = r'''<section class="panel school-intro"><div class="school-photo" style="min-height:220px;overflow:hidden;border-radius:14px;background:#080f1c;border:1px solid #536782"><img src="https://cdn-images.rtp.pt/icm/noticias/images/6b/6bde8aa606806767413eda89e9faa7d5?w=860&amp;q=90&amp;rect=0,121,2048,1123" alt="Fotografia da Escola do Cerco do Porto" loading="eager" decoding="async" style="display:block;width:100%;height:clamp(220px,32vw,360px);object-fit:cover;object-position:center"></div><div class="school-emblem-wrap"><div class="school-emblem" style="width:82px;height:82px;flex:0 0 82px;display:grid;place-items:center;background:#fff;border:1px solid #d5dce7;border-radius:12px;padding:6px;overflow:hidden"><img src="https://aecerco.pt/wp-content/uploads/2026/07/cropped-logocerco.png" alt="Logótipo do Agrupamento de Escolas do Cerco do Porto" loading="lazy" decoding="async" style="display:block;width:100%;height:100%;object-fit:contain"></div><div><strong>Agrupamento de Escolas do Cerco do Porto</strong><span>Identidade institucional · Porto, Portugal</span></div></div><div class="section-kicker">AGRUPAMENTO DE ESCOLAS DO CERCO DO PORTO</div><h2>Uma escola, várias oportunidades de aprender</h2>
 <p>A Escola Básica e Secundária do Cerco do Porto, escola-sede do Agrupamento de Escolas do Cerco do Porto, integra uma comunidade educativa com diferentes estabelecimentos e percursos de aprendizagem. Esta página reúne informação de apresentação sobre a escola e enquadra o curso de Gestor de Equipamentos Informáticos no percurso académico aqui desenvolvido.</p>
 <div class="grid"><div class="tile"><strong>Comunidade educativa</strong><span>Alunos, famílias, docentes, técnicos e assistentes contribuem para um ambiente de aprendizagem e crescimento.</span></div><div class="tile"><strong>Oferta educativa</strong><span>O agrupamento reúne diferentes níveis de ensino e percursos formativos. A oferta em vigor deve ser consultada nos canais oficiais.</span></div><div class="tile"><strong>Projetos e atividades</strong><span>Iniciativas educativas, projetos, atividades e experiências que complementam a aprendizagem em sala de aula.</span></div></div>
 <div class="actions"><a class="btn" href="https://aecerco.pt/" target="_blank" rel="noopener">Website oficial</a><a class="btn alt" href="https://aecerco.pt/contactos/" target="_blank" rel="noopener">Contactos oficiais</a></div></section>
@@ -7186,58 +7192,6 @@ def servir_banner(filename):
 # =========================================================
 # ADMIN
 # =========================================================
-
-@app.route("/reembolso", methods=["GET", "POST"])
-def aeron_refund_request():
-    user = mobile_user_atual()
-    if not user:
-        if request.method == "GET": return redirect("/login")
-        return jsonify(status="error", msg="Inicia sessão para pedir uma revisão."), 401
-    if request.method == "GET":
-        if not session.get("_aeron_csrf_token"):
-            session["_aeron_csrf_token"] = secrets.token_urlsafe(32)
-        return render_template_string("""<!doctype html><html lang='pt-PT'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Pedido de reembolso | AERON</title><body style='font-family:Arial;background:#081222;color:#eef;padding:30px'><main style='max-width:620px;margin:auto'><h1>Pedido de reembolso</h1><p>Envia uma referência e explica o motivo. O pedido será analisado por uma pessoa. O envio não garante aprovação nem executa qualquer pagamento.</p><form method='post'><input type='hidden' name='csrf_token' value='{{ csrf_token }}'><label>Referência da compra ou transação<br><input name='reference' maxlength='120' required style='width:100%;padding:12px'></label><p><label>Motivo<br><textarea name='reason' maxlength='2000' required style='width:100%;min-height:120px;padding:12px'></textarea></label></p><button style='padding:12px 18px'>Enviar para revisão humana</button></form></main></body></html>""", csrf_token=session.get("_aeron_csrf_token"))
-    reference = str(request.form.get("reference") or "").strip()[:120]
-    reason = str(request.form.get("reason") or "").strip()[:2000]
-    if not reference or not reason:
-        return "Referência e motivo são obrigatórios.", 400
-    row = AERONRefundRequest(user_id=user.id, reference=reference, reason=reason)
-    db.session.add(row)
-    db.session.commit()
-    return redirect("/obrigado", code=303)
-
-
-@app.route("/admin/refunds", methods=["GET"])
-def aeron_admin_refunds():
-    requester = mobile_user_atual()
-    if not requester or not _aeron_is_admin(requester):
-        return "Acesso não autorizado.", 403
-    rows = AERONRefundRequest.query.order_by(AERONRefundRequest.created_at.desc()).limit(100).all()
-    html = "<h1>Pedidos de reembolso</h1><p>Máximo de 100 pedidos recentes. A decisão é humana; esta página não processa pagamentos.</p><table border='1' cellpadding='8'><tr><th>ID</th><th>Utilizador</th><th>Referência</th><th>Motivo</th><th>Estado</th><th>Decisão</th></tr>"
-    for row in rows:
-        html += f"<tr><td>{row.id}</td><td>{row.user_id}</td><td>{escape(row.reference)}</td><td>{escape(row.reason)}</td><td>{escape(row.status)}</td><td><form method='post' action='/admin/refunds/{row.id}'><select name='decision'><option value='approved'>Aprovar</option><option value='rejected'>Recusar</option></select><input name='note' maxlength='1000' placeholder='Nota interna'><button>Registar decisão</button></form></td></tr>"
-    return html + "</table>"
-
-
-@app.route("/admin/refunds/<int:refund_id>", methods=["POST"])
-def aeron_admin_refund_decision(refund_id):
-    requester = mobile_user_atual()
-    if not requester or not _aeron_is_admin(requester):
-        return jsonify(status="error", msg="Acesso não autorizado."), 403
-    row = db.session.get(AERONRefundRequest, refund_id)
-    if not row or row.status != "pending":
-        return jsonify(status="error", msg="Pedido inexistente ou já analisado."), 404
-    decision = str(request.form.get("decision") or "").lower()
-    if decision not in ("approved", "rejected"):
-        return "Decisão inválida.", 400
-    row.status = decision
-    row.admin_user_id = requester.id
-    row.admin_note = str(request.form.get("note") or "").strip()[:1000]
-    row.reviewed_at = datetime.utcnow()
-    db.session.commit()
-    app.logger.warning("Pedido de reembolso %s decidido como %s pelo admin %s; pagamento não executado automaticamente.", refund_id, decision, requester.id)
-    return redirect("/admin/refunds", code=303)
-
 
 @app.route("/admin/promote", methods=["POST"])
 
@@ -22716,11 +22670,15 @@ def aeron_mobile_home():
                     <p style="line-height:2;color:#cbd5e1">
                         Python<br>
                         Tkinter / CustomTkinter<br>
+                        Android IDE<br>
                         Flask<br>
                         SQLAlchemy<br>
                         SQLite<br>
                         HTML, CSS e JavaScript<br>
-                        Render
+                        Cloudinary<br>
+                        Render<br>
+                        UptimeRobot<br>
+                        GitHub
                     </p>
 
                     <hr style="border:0;border-top:1px solid #263247;margin:22px 0">
