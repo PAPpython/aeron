@@ -1768,6 +1768,18 @@ class TicketMessage(db.Model):
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
 
+class AccountRecoveryChallenge(db.Model):
+    """Desafios temporários de recuperação; apenas hashes dos códigos/tokens são guardados."""
+    __tablename__ = "account_recovery_challenges"
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    token_hash = db.Column(db.String(64), nullable=False, unique=True, index=True)
+    purpose = db.Column(db.String(24), nullable=False, default="reset")
+    expires_at = db.Column(db.DateTime, nullable=False, index=True)
+    used_at = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+
 class AccountRestrictionEvent(db.Model):
     """Histórico persistente das punições e respetivas libertações."""
     __tablename__ = "account_restriction_events"
@@ -3021,48 +3033,140 @@ def site_original():
     return render_template("index.html")
 
 @app.route("/recover-password")
-
 # ============================================================================
 # LOGIN, REGISTO E RECUPERAÇÃO DE CONTA
 # ============================================================================
-
 def recover_password():
-    return render_template("recover_password.html")
+    return render_template_string(r"""<!doctype html><html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Recuperar palavra-passe</title><style>
+    *{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(circle at top,#172554,#080d18 65%);color:#eef4ff;font:15px Arial;display:grid;place-items:center;padding:20px}.card{width:min(100%,560px);background:#111827;border:1px solid #30415d;border-radius:22px;padding:28px;box-shadow:0 20px 60px #0009}.logo{width:76px;display:block;margin:auto}h1{text-align:center}.muted{color:#9eafc7;text-align:center;line-height:1.6}.choice{display:block;width:100%;margin:12px 0;padding:16px;border:1px solid #354762;border-radius:12px;background:#1e293b;color:#eef4ff;text-align:left;font-weight:800;cursor:pointer}.choice.active,.primary{background:#d7b85f;color:#101827;border-color:#d7b85f}.panel{display:none;margin-top:18px;padding:18px;background:#0b1424;border:1px solid #34465f;border-radius:14px}.panel.active{display:block}input{width:100%;padding:13px;margin:8px 0 14px;border:1px solid #405776;border-radius:9px;background:#07101e;color:white}button.submit{width:100%;padding:13px;border:0;border-radius:9px;background:#d7b85f;color:#101827;font-weight:900;cursor:pointer}.status{white-space:pre-wrap;color:#fbbf24;line-height:1.5}.back{display:block;text-align:center;color:#e7c96d;margin-top:18px}
+    </style></head><body><main class="card"><img class="logo" src="/static/LOGO/AERON.png"><h1>Recuperar palavra-passe</h1><p class="muted">Escolhe um método seguro para confirmar que a conta te pertence.</p>
+    <button class="choice active" data-panel="principal">1 · Código principal <small>Enviar código para o email principal</small></button>
+    <button class="choice" data-panel="recovery">2 · Email de recuperação <small>Enviar código para o email secundário verificado</small></button>
+    <button class="choice" data-panel="questions">3 · Perguntas de recuperação <small>Responder às perguntas configuradas na conta</small></button>
+    <section class="panel active" id="principal"><label>Email principal da conta</label><input id="email-main" type="email" autocomplete="email"><button class="submit" onclick="sendCode('primary')">Enviar código principal</button></section>
+    <section class="panel" id="recovery"><label>Email de recuperação verificado</label><input id="email-recovery" type="email" autocomplete="email"><button class="submit" onclick="sendCode('recovery')">Enviar código de verificação</button></section>
+    <section class="panel" id="questions"><label>Email principal da conta</label><input id="email-questions" type="email"><button class="submit" onclick="loadQuestions()">Continuar</button><div id="question-list"></div></section>
+    <div id="code-area" class="panel"><label>Código recebido por email</label><input id="recovery-code" inputmode="numeric" autocomplete="one-time-code" maxlength="8"><button class="submit" onclick="verifyCode()">Validar código</button></div>
+    <div id="status" class="status" role="status"></div><a class="back" href="/recuperacao">← Voltar à recuperação de conta</a></main><script>
+    let selectedMethod='primary', activeEmail='';document.querySelectorAll('.choice').forEach(b=>b.onclick=()=>{document.querySelectorAll('.choice').forEach(x=>x.classList.remove('active'));document.querySelectorAll('.panel').forEach(x=>x.classList.remove('active'));b.classList.add('active');selectedMethod=b.dataset.panel;document.getElementById(selectedMethod).classList.add('active');document.getElementById('status').textContent=''});
+    async function api(url,data){const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify(data)});const d=await r.json();if(!r.ok||d.status!=='ok')throw Error(d.msg||d.error||'Não foi possível concluir o pedido.');return d}
+    async function sendCode(method){const email=document.getElementById(method==='primary'?'email-main':'email-recovery').value.trim();activeEmail=email;try{await api('/api/aeron/recovery/send-code',{email,method});document.getElementById('code-area').classList.add('active');document.getElementById('status').textContent='Enviámos um código para o endereço indicado, caso esteja associado a uma conta elegível. O código expira em 5 minutos.'}catch(e){document.getElementById('status').textContent=e.message}}
+    async function verifyCode(){try{const d=await api('/api/aeron/recovery/verify-code',{email:activeEmail,code:document.getElementById('recovery-code').value.trim(),method:selectedMethod==='recovery'?'recovery':'primary'});location.href='/recuperacao/redefinir/'+encodeURIComponent(d.reset_token)}catch(e){document.getElementById('status').textContent=e.message}}
+    async function loadQuestions(){const email=document.getElementById('email-questions').value.trim();try{const d=await api('/api/get-recovery-questions',{email});activeEmail=email;const box=document.getElementById('question-list');box.innerHTML='';d.perguntas.forEach((q,i)=>{const label=document.createElement('label');label.textContent=q;const input=document.createElement('input');input.type='password';input.autocomplete='off';input.dataset.answer=String(i);input.placeholder='A tua resposta';box.append(label,input)});const btn=document.createElement('button');btn.className='submit';btn.textContent='Validar respostas';btn.onclick=async()=>{try{const respostas=[...box.querySelectorAll('input')].map(x=>x.value);const v=await api('/api/aeron/recovery/verify-answers',{email,respostas});location.href='/recuperacao/redefinir/'+encodeURIComponent(v.reset_token)}catch(e){document.getElementById('status').textContent=e.message}};box.append(btn)}catch(e){document.getElementById('status').textContent=e.message}}
+    </script></body></html>""")
 
 @app.route("/recover-username")
 def recover_username():
-    return render_template("recover_username.html")
-
+    return render_template_string(r"""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Recuperar utilizador</title><body style="margin:0;min-height:100vh;background:#080d18;color:#eef4ff;font:15px Arial;display:grid;place-items:center;padding:20px"><main style="width:min(100%,460px);background:#111827;border:1px solid #30415d;border-radius:20px;padding:28px"><img src="/static/LOGO/AERON.png" style="width:75px;display:block;margin:auto"><h1>Recuperar nome de utilizador</h1><p style="color:#9eafc7;line-height:1.6">Introduz o email principal associado à tua conta. Se existir uma correspondência, enviaremos o nome de utilizador por email.</p><form id="f"><input name="email" type="email" required placeholder="Email principal" style="box-sizing:border-box;width:100%;padding:13px;background:#07101e;color:white;border:1px solid #405776;border-radius:9px"><button style="width:100%;padding:13px;margin-top:12px;background:#d7b85f;border:0;border-radius:9px;font-weight:bold">Enviar nome de utilizador</button></form><p id="s" style="color:#fbbf24"></p><a href="/recuperacao" style="color:#e7c96d">Voltar</a></main><script>document.getElementById('f').onsubmit=async e=>{e.preventDefault();const email=e.target.email.value;try{const r=await fetch('/api/aeron/recovery/username',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email})});const d=await r.json();document.getElementById('s').textContent=d.msg||'Se existir uma conta associada, receberás uma mensagem.'}catch(x){document.getElementById('s').textContent='Não foi possível enviar o pedido.'}}</script></body></html>""")
 
 @app.route("/recuperacao")
 @app.route("/account-recovery")
 def pagina_recuperacao():
-    """Página dedicada que encaminha para os dois fluxos originais."""
-    html = r"""
-    <!DOCTYPE html><html lang="pt"><head>
-    <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#080d18"><title>AERON | Recuperação de conta</title>
-    <style>
-      *{box-sizing:border-box;font-family:Arial,sans-serif}body{margin:0;min-height:100vh;background:radial-gradient(circle at top,#172554,#080d18 65%);color:#f8fafc;display:grid;place-items:center;padding:20px}
-      .wrap{width:min(100%,460px);background:#111827;border:1px solid #263247;border-radius:22px;padding:30px;box-shadow:0 20px 60px #0009;text-align:center}
-      .logo{margin-bottom:8px}.logo img{width:112px;height:112px;object-fit:contain;display:block;margin:0 auto}.sub{color:#94a3b8;font-size:13px;line-height:1.6;margin-bottom:24px}
-      a{display:block;text-decoration:none;padding:15px;margin-top:12px;border-radius:12px;background:#d6b65b;color:#080d18;font-weight:800}a.secondary{background:#1e293b;color:#e2e8f0;border:1px solid #334155}
-    </style></head><body><main class="wrap"><div class="logo"><img src="/static/LOGO/AERON.png" alt="Logótipo AERON"></div><h2>Recuperação de conta</h2><p class="sub">Escolhe o que precisas de recuperar. Os processos mantêm os mesmos passos e validações do site atual.</p>
-    <a href="/recover-username">Recuperar nome de utilizador</a><a class="secondary" href="/recover-password">Recuperar palavra-passe</a>
-    <a class="secondary" href="/">Voltar ao início</a></main></body></html>
-    """
+    html = r"""<!doctype html><html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Recuperação de conta</title><style>*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(circle at top,#172554,#080d18 65%);color:#f8fafc;font:15px Arial;display:grid;place-items:center;padding:20px}.wrap{width:min(100%,460px);background:#111827;border:1px solid #263247;border-radius:22px;padding:30px;box-shadow:0 20px 60px #0009;text-align:center}.logo{width:105px;height:105px;object-fit:contain}a{display:block;text-decoration:none;padding:15px;margin-top:12px;border-radius:12px;background:#d6b65b;color:#080d18;font-weight:800}a.secondary{background:#1e293b;color:#e2e8f0;border:1px solid #334155}</style></head><body><main class="wrap"><img class="logo" src="/static/LOGO/AERON.png"><h2>Recuperação de conta</h2><p style="color:#9eafc7;line-height:1.6">Escolhe o que precisas de recuperar ou contacta a equipa AERON.</p><a href="/recover-username">Recuperar nome de utilizador</a><a class="secondary" href="/recover-password">Recuperar palavra-passe</a><a class="secondary" href="/suporte/new">Enviar ticket sem conta</a><a class="secondary" href="/">Voltar ao início</a></main></body></html>"""
     return render_template_string(html)
-    
+
+# ---------------------------------------------------------------------------
+# Recuperação AERON segura: códigos por email, perguntas e link/QR de reset.
+# ---------------------------------------------------------------------------
+def _aeron_recovery_issue(user, purpose="reset", minutes=10):
+    raw = secrets.token_urlsafe(36)
+    challenge = AccountRecoveryChallenge(user_id=user.id,
+        token_hash=hashlib.sha256(raw.encode("utf-8")).hexdigest(),
+        purpose=purpose, expires_at=datetime.utcnow()+timedelta(minutes=minutes))
+    db.session.add(challenge)
+    db.session.commit()
+    return raw
+
+@app.route("/api/aeron/recovery/send-code", methods=["POST"])
+def aeron_recovery_send_code():
+    data=request.get_json(silent=True) or {}; email=(data.get("email") or "").strip().lower(); method=(data.get("method") or "primary").lower()
+    if method not in ("primary","recovery") or not email:
+        return jsonify(status="error",msg="Pedido inválido."),400
+    query = User.query.filter(db.func.lower(User.email)==email) if method=="primary" else User.query.filter(db.func.lower(User.email_recuperacao)==email, User.recovery_email_status=="verified")
+    user=query.first()
+    # Resposta neutra para não permitir enumerar contas.
+    if user:
+        code=f"{secrets.randbelow(1000000):06d}"
+        raw=_aeron_recovery_issue(user,"code_"+method,5)
+        row=AccountRecoveryChallenge.query.filter_by(token_hash=hashlib.sha256(raw.encode()).hexdigest()).first()
+        # Hash determinístico limitado ao email, código e ID do desafio; o código nunca é guardado em claro.
+        row.token_hash=hashlib.sha256((email+":"+code+":"+str(row.id)).encode()).hexdigest(); db.session.commit()
+        html=f"<div style='font-family:Arial;background:#101827;color:white;padding:28px'><h2>AERON · Recuperação de conta</h2><p>O teu código de verificação é:</p><h1 style='letter-spacing:7px'>{code}</h1><p>Expira em 5 minutos. Se não pediste esta recuperação, ignora este email.</p></div>"
+        try: mobile_email_envio(user.email if method=="primary" else user.email_recuperacao,"AERON · Código de recuperação",html)
+        except Exception:
+            db.session.delete(row); db.session.commit(); app.logger.exception("Falha ao enviar código de recuperação"); return jsonify(status="error",msg="Não foi possível enviar o email. Tenta novamente mais tarde."),503
+    return jsonify(status="ok",msg="Se o endereço estiver associado a uma conta elegível, receberás um código."),200
+
+@app.route("/api/aeron/recovery/verify-code", methods=["POST"])
+def aeron_recovery_verify_code():
+    data=request.get_json(silent=True) or {}; email=(data.get("email") or "").strip().lower(); code=(data.get("code") or "").strip(); method=(data.get("method") or "primary").lower()
+    if method not in ("primary","recovery") or not code: return jsonify(status="error",msg="Código inválido."),400
+    query=User.query.filter(db.func.lower(User.email)==email) if method=="primary" else User.query.filter(db.func.lower(User.email_recuperacao)==email,User.recovery_email_status=="verified")
+    user=query.first()
+    if not user: return jsonify(status="error",msg="Código inválido ou expirado."),400
+    # Código armazenado em hash, vinculado ao utilizador e ao método.
+    candidates=AccountRecoveryChallenge.query.filter_by(user_id=user.id,purpose="code_"+method,used_at=None).filter(AccountRecoveryChallenge.expires_at>datetime.utcnow()).order_by(AccountRecoveryChallenge.id.desc()).all()
+    row=next((x for x in candidates if hmac.compare_digest(x.token_hash,hashlib.sha256((email+":"+code+":"+str(x.id)).encode()).hexdigest())),None)
+    if not row: return jsonify(status="error",msg="Código inválido ou expirado."),400
+    row.used_at=datetime.utcnow(); db.session.commit(); reset=_aeron_recovery_issue(user,"reset",10)
+    return jsonify(status="ok",reset_token=reset)
+
+@app.route("/api/aeron/recovery/verify-answers", methods=["POST"])
+def aeron_recovery_verify_answers():
+    data=request.get_json(silent=True) or {}; email=(data.get("email") or "").strip().lower(); answers=data.get("respostas") or []
+    user=User.query.filter(db.func.lower(User.email)==email).first()
+    if not user or not user.perguntas_recuperacao: return jsonify(status="error",msg="Não foi possível validar as respostas."),400
+    try: questions=json.loads(user.perguntas_recuperacao or "[]")
+    except Exception: questions=[]
+    if len(answers)!=len(questions) or not answers: return jsonify(status="error",msg="Responde a todas as perguntas."),400
+    for answer,item in zip(answers,questions):
+        stored=item.get("hash") or (hash_resposta(item.get("resposta","")) if item.get("resposta") else "")
+        if not stored or not _aeron_recovery_answer_matches(answer,stored): return jsonify(status="error",msg="Uma ou mais respostas estão incorretas."),401
+    reset=_aeron_recovery_issue(user,"reset",10)
+    return jsonify(status="ok",reset_token=reset)
+
+@app.route("/api/aeron/recovery/username", methods=["POST"])
+def aeron_recovery_username_email():
+    data=request.get_json(silent=True) or {}; email=(data.get("email") or "").strip().lower()
+    user=User.query.filter(db.func.lower(User.email)==email).first() if email else None
+    if user:
+        html=f"<div style='font-family:Arial;background:#101827;color:white;padding:28px'><h2>AERON · Nome de utilizador</h2><p>O nome de utilizador associado ao teu email é:</p><h2 style='color:#e7c96d'>{escape(user.username)}</h2><p>Se não pediste esta informação, ignora esta mensagem.</p></div>"
+        try: mobile_email_envio(user.email,"AERON · Recuperação de nome de utilizador",html)
+        except Exception: app.logger.exception("Falha no envio do username de recuperação")
+    return jsonify(status="ok",msg="Se existir uma conta associada a esse email, enviaremos o nome de utilizador para a caixa de entrada.")
+
+@app.route("/recuperacao/redefinir/<token>", methods=["GET"])
+def aeron_recovery_reset_page(token):
+    digest=hashlib.sha256(token.encode()).hexdigest(); row=AccountRecoveryChallenge.query.filter_by(token_hash=digest,purpose="reset",used_at=None).filter(AccountRecoveryChallenge.expires_at>datetime.utcnow()).first()
+    if not row: return "Esta ligação de recuperação é inválida ou expirou.",410
+    return render_template_string(r"""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Nova palavra-passe</title><body style="margin:0;background:#080d18;color:#eef4ff;font:15px Arial;display:grid;place-items:center;min-height:100vh;padding:20px"><main style="width:min(100%,460px);padding:28px;background:#111827;border:1px solid #30415d;border-radius:20px"><img src="/static/LOGO/AERON.png" style="width:70px;display:block;margin:auto"><h1>Definir nova palavra-passe</h1><p style="color:#9eafc7">Escolhe uma palavra-passe nova e confirma-a. Esta ligação é temporária e só pode ser utilizada uma vez.</p><form id="f"><input id="p" type="password" minlength="8" autocomplete="new-password" required placeholder="Nova palavra-passe" style="width:100%;box-sizing:border-box;padding:13px;margin:7px 0;background:#07101e;color:white;border:1px solid #405776;border-radius:9px"><input id="c" type="password" minlength="8" autocomplete="new-password" required placeholder="Confirmar palavra-passe" style="width:100%;box-sizing:border-box;padding:13px;margin:7px 0;background:#07101e;color:white;border:1px solid #405776;border-radius:9px"><button style="width:100%;padding:13px;margin-top:10px;background:#d7b85f;border:0;border-radius:9px;font-weight:bold">Guardar nova palavra-passe</button></form><p id="s" style="color:#fbbf24"></p><div id="qr" style="margin-top:20px;text-align:center"></div></main><script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script><script>const resetToken={{ token|tojson }};document.getElementById('f').onsubmit=async e=>{e.preventDefault();const p=document.getElementById('p').value,c=document.getElementById('c').value;if(p!==c){document.getElementById('s').textContent='As palavras-passe não coincidem.';return}const r=await fetch('/api/aeron/recovery/reset',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:resetToken,password:p,confirm_password:c})});const d=await r.json();document.getElementById('s').textContent=d.msg||d.error||'Pedido concluído.';if(r.ok)setTimeout(()=>location.href='/login',1800)};if(window.QRCode)new QRCode(document.getElementById('qr'),{text:location.href,width:150,height:150});</script></body></html>""",token=token)
+
+@app.route("/api/aeron/recovery/reset", methods=["POST"])
+def aeron_recovery_reset_password():
+    data=request.get_json(silent=True) or {}; token=(data.get("token") or "").strip(); password=data.get("password") or ""; confirm=data.get("confirm_password") or ""
+    if len(password)<8 or password!=confirm: return jsonify(status="error",msg="Confirma as palavras-passe e utiliza pelo menos 8 caracteres."),400
+    digest=hashlib.sha256(token.encode()).hexdigest(); row=AccountRecoveryChallenge.query.filter_by(token_hash=digest,purpose="reset",used_at=None).filter(AccountRecoveryChallenge.expires_at>datetime.utcnow()).first()
+    if not row: return jsonify(status="error",msg="A ligação expirou ou já foi utilizada."),410
+    user=db.session.get(User,row.user_id)
+    if not user: return jsonify(status="error",msg="Conta não encontrada."),404
+    if password_ja_utilizada(user.id,password): return jsonify(status="error",msg="Já utilizaste esta palavra-passe. Escolhe outra."),400
+    if user.password: db.session.add(PasswordHistory(user_id=user.id,password_hash=user.password))
+    user.password=hash_password(password); row.used_at=datetime.utcnow()
+    # Invalida todos os outros links/códigos de recuperação dessa conta.
+    AccountRecoveryChallenge.query.filter_by(user_id=user.id,used_at=None).filter(AccountRecoveryChallenge.id!=row.id).update({"used_at":datetime.utcnow()})
+    try: db.session.commit(); _aeron_notify_password_change(user)
+    except Exception: db.session.rollback(); app.logger.exception("Falha ao concluir recuperação de password"); return jsonify(status="error",msg="Não foi possível guardar a nova palavra-passe."),500
+    return jsonify(status="ok",msg="Palavra-passe alterada com sucesso. Já podes iniciar sessão.")
+
 # ================= API GERAR CÓDIGOS =================
 @app.route("/api/generate-password-code", methods=["GET"])
 def generate_password_code():
-    token = generate_code("password")
-    return jsonify(status="ok", token=token, expires=CODE_EXPIRATION)
+    # Endpoint legado mantido para compatibilidade de rota, mas deixa de expor códigos no navegador.
+    return jsonify(status="error", msg="Este método foi substituído pela recuperação segura por email em /recover-password."), 410
 
 @app.route("/api/generate-username-code", methods=["GET"])
 def generate_username_code():
-    token = generate_code("username")
-    return jsonify(status="ok", token=token, expires=CODE_EXPIRATION)
+    return jsonify(status="error", msg="A recuperação de nome de utilizador é agora enviada por email."), 410
 
 # ================= API VALIDAR CÓDIGOS =================
 @app.route("/api/validate-password-code", methods=["POST"])
@@ -3189,14 +3293,13 @@ def get_username_by_email():
     data = request.get_json(force=True)
     email = (data.get("email") or "").strip().lower()
 
-    user = User.query.filter_by(email=email).first()
-    if not user:
-        return jsonify(status="error", msg="Email não encontrado")
-
-    return jsonify(
-        status="ok",
-        username=user.username
-    )
+    user = User.query.filter(db.func.lower(User.email) == email).first() if email else None
+    if user:
+        try:
+            mobile_email_envio(user.email, "AERON · Recuperação de nome de utilizador", f"<div style='font-family:Arial;background:#101827;color:white;padding:28px'><h2>AERON</h2><p>O teu nome de utilizador é <strong>{escape(user.username)}</strong>.</p></div>")
+        except Exception:
+            app.logger.exception("Falha ao enviar nome de utilizador pelo endpoint legado")
+    return jsonify(status="ok", msg="Se existir uma conta associada, enviaremos o nome de utilizador por email.")
 # ================= CHECK USERNAME =================
 @app.route("/check-username", methods=["POST"])
 def check_username():
@@ -9111,6 +9214,18 @@ def confirm_data(user_id):
     </html>
     """
 
+@app.route("/admin/users/search", methods=["GET","POST"])
+def aeron_admin_user_search():
+    admin_id=session.get("admin_ticket_id")
+    if not admin_id or not is_admin(admin_id): return redirect("/admin/tickets/login")
+    q=(request.values.get("q") or "").strip()
+    users=[]
+    if q:
+        like="%"+q+"%"
+        users=User.query.filter(db.or_(User.username.ilike(like),User.email.ilike(like),User.email_recuperacao.ilike(like),db.cast(User.id,db.String)==q)).order_by(User.id.desc()).limit(50).all()
+    rows="".join(f"<tr><td>{u.id}</td><td>{escape(u.username or '')}</td><td>{escape(u.email or '')}</td><td>{escape(u.email_recuperacao or '—')}</td><td>{u.last_login.strftime('%d/%m/%Y %H:%M') if u.last_login else '—'}</td><td><a href='/admin/user/{u.id}/edit'>Abrir ficha / editar</a></td></tr>" for u in users)
+    return render_template_string("""<!doctype html><html lang='pt'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>AERON · Pesquisa de contas</title><body style='margin:0;background:#080d18;color:#eef4ff;font:14px Arial;padding:24px'><main style='max-width:1100px;margin:auto'><a href='/admin/tickets' style='color:#e7c96d'>← Tickets</a><h1>Pesquisa e gestão de contas</h1><p style='color:#9eafc7'>Pesquisa por ID, nome de utilizador, email principal ou email de recuperação. Palavras-passe e respostas secretas nunca são apresentadas.</p><form><input name='q' value='{{q}}' placeholder='Pesquisar utilizador...' style='width:min(600px,70%);padding:13px;background:#111c2e;color:white;border:1px solid #405776;border-radius:8px'><button style='padding:13px;background:#d7b85f;border:0;border-radius:8px'>Pesquisar</button></form><div style='overflow:auto;margin-top:20px'><table style='width:100%;border-collapse:collapse;background:#111c2e'><tr><th>ID</th><th>Username</th><th>Email principal</th><th>Email recuperação</th><th>Último acesso</th><th>Ações</th></tr>{{rows|safe}}</table></div></main></body></html>""",q=q,rows=rows)
+
 @app.route("/admin/user/<path:user_identifier>/edit", methods=["GET", "POST"])
 
 # ============================================================================
@@ -9709,6 +9824,12 @@ def admin_tickets():
             status="closed"
         ).order_by(Ticket.id.desc()).all()
 
+    elif filter_type == "guest":
+
+        tickets = Ticket.query.filter(
+            Ticket.user_id.is_(None)
+        ).order_by(Ticket.id.desc()).all()
+
     else:
 
         tickets = Ticket.query.order_by(
@@ -10242,6 +10363,10 @@ def admin_tickets():
             <p>
                 Consulta e acompanha os pedidos de assistência.
             </p>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px">
+                <a class="button primary" href="/admin/users/search">Pesquisar utilizadores e gerir contas →</a>
+                <a class="button" href="/admin/tickets?filter=guest">Tickets sem conta</a>
+            </div>
 
         </header>
 
@@ -10261,6 +10386,7 @@ def admin_tickets():
                href="/admin/tickets?filter=closed">
                 Fechados
             </a>
+            <a class="button warning" href="/admin/tickets?filter=guest">Sem conta</a>
 
         </nav>
 
