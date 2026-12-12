@@ -3847,8 +3847,14 @@ def login():
     session["user_id"] = user.id
     session["session_token"] = session_token
     session.permanent = remember_me
-    if str(data.get("platform") or "").strip().lower() == "aeron tkinter":
+    platform_login = str(data.get("platform") or "").strip().lower()
+    if "tkinter" in platform_login:
         session["aeron_tkinter_native"] = True
+        session["aeron_ui_mode"] = "tkinter"
+    elif "mobile" in platform_login:
+        session["aeron_ui_mode"] = "mobile"
+    elif "desktop" in platform_login or "web" in platform_login:
+        session["aeron_ui_mode"] = "desktop"
 
     # A primeira sessão autenticada recebe uma única mensagem privada de boas-vindas.
     try:
@@ -10021,9 +10027,12 @@ def aeron_admin_manage_sponsors():
 
 
 @app.route("/desktop/switch-account", methods=["GET"])
+@app.route("/mobile/switch-account", methods=["GET"])
+@app.route("/tkinter/switch-account", methods=["GET"])
 def aeron_desktop_switch_account():
-    if not mobile_user_atual(): return redirect("/desktop")
-    return render_template_string(r'''<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Trocar de conta</title><body style="background:#080d18;color:#edf4ff;font-family:Arial;padding:30px"><main style="max-width:460px;margin:8vh auto;background:#101d30;border:1px solid #36547a;border-radius:18px;padding:24px"><img src="/static/LOGO/AERON.png" style="width:65px"><h1>Trocar de conta</h1><p style="color:#9eafc7">Escolhe ou introduz o nome de utilizador e volta a autenticar-te. Por segurança, as palavras-passe nunca ficam guardadas neste dispositivo.</p><form id="switch-form"><label>Contas usadas neste dispositivo<select id="switch-saved-account" style="display:block;width:100%;padding:12px;margin:8px 0;background:#081322;color:white;border:1px solid #475569;border-radius:8px"><option value="">Escolher uma conta guardada...</option></select></label><label>Utilizador ou email<input id="switch-user" required autocomplete="username" style="display:block;width:100%;padding:12px;margin:8px 0;background:#081322;color:white;border:1px solid #475569;border-radius:8px"></label><label>Palavra-passe<input id="switch-pass" type="password" required autocomplete="current-password" style="display:block;width:100%;padding:12px;margin:8px 0;background:#081322;color:white;border:1px solid #475569;border-radius:8px"></label><label><input id="switch-remember" type="checkbox" checked> Manter sessão iniciada</label><button style="width:100%;padding:13px;margin-top:14px;background:#d7b85f;border:0;border-radius:9px;font-weight:900">Entrar nesta conta</button></form><p id="switch-error" style="color:#ffaaaa"></p><a href="/desktop/home" style="color:#e7c96d">Cancelar</a></main><script>(function(){const select=document.getElementById('switch-saved-account');try{const list=JSON.parse(localStorage.getItem('aeron_saved_accounts')||'[]');for(const name of list){const o=document.createElement('option');o.value=name;o.textContent=name;select.appendChild(o)}}catch(e){}select.addEventListener('change',()=>{document.getElementById('switch-user').value=select.value})})();document.getElementById('switch-form').addEventListener('submit',async e=>{e.preventDefault();const out=document.getElementById('switch-error');try{const r=await fetch('/login',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:document.getElementById('switch-user').value,password:document.getElementById('switch-pass').value,remember_me:document.getElementById('switch-remember').checked,platform:'AERON Desktop · Troca de conta'})});const d=await r.json();if(!r.ok||d.status!=='ok')throw new Error(d.msg||'Não foi possível iniciar sessão.');try{const list=JSON.parse(localStorage.getItem('aeron_saved_accounts')||'[]');const name=String(d.username||document.getElementById('switch-user').value).trim();localStorage.setItem('aeron_saved_accounts',JSON.stringify([name,...list.filter(x=>String(x).toLowerCase()!==name.toLowerCase())].slice(0,5)))}catch(e){}location.href='/desktop/home'}catch(x){out.textContent=x.message}});</script></body></html>''')
+    if not mobile_user_atual():
+        return redirect("/mobile" if request.path.startswith("/mobile/") else ("/tkinter" if request.path.startswith("/tkinter/") else "/desktop"))
+    return render_template_string(r'''<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Trocar de conta</title><body style="background:#080d18;color:#edf4ff;font-family:Arial;padding:30px"><main style="max-width:460px;margin:8vh auto;background:#101d30;border:1px solid #36547a;border-radius:18px;padding:24px"><img src="/static/LOGO/AERON.png" style="width:65px"><h1>Trocar de conta</h1><p style="color:#9eafc7">Escolhe ou introduz o nome de utilizador e volta a autenticar-te. Por segurança, as palavras-passe nunca ficam guardadas neste dispositivo.</p><form id="switch-form"><label>Contas usadas neste dispositivo<select id="switch-saved-account" style="display:block;width:100%;padding:12px;margin:8px 0;background:#081322;color:white;border:1px solid #475569;border-radius:8px"><option value="">Escolher uma conta guardada...</option></select></label><label>Utilizador ou email<input id="switch-user" required autocomplete="username" style="display:block;width:100%;padding:12px;margin:8px 0;background:#081322;color:white;border:1px solid #475569;border-radius:8px"></label><label>Palavra-passe<input id="switch-pass" type="password" required autocomplete="current-password" style="display:block;width:100%;padding:12px;margin:8px 0;background:#081322;color:white;border:1px solid #475569;border-radius:8px"></label><label><input id="switch-remember" type="checkbox" checked> Manter sessão iniciada</label><button style="width:100%;padding:13px;margin-top:14px;background:#d7b85f;border:0;border-radius:9px;font-weight:900">Entrar nesta conta</button></form><p id="switch-error" style="color:#ffaaaa"></p><a href="/desktop/home" style="color:#e7c96d">Cancelar</a></main><script>(function(){const select=document.getElementById('switch-saved-account');try{const list=JSON.parse(localStorage.getItem('aeron_saved_accounts')||'[]');for(const name of list){const o=document.createElement('option');o.value=name;o.textContent=name;select.appendChild(o)}}catch(e){}select.addEventListener('change',()=>{document.getElementById('switch-user').value=select.value})})();document.getElementById('switch-form').addEventListener('submit',async e=>{e.preventDefault();const out=document.getElementById('switch-error');try{const r=await fetch('/login',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:document.getElementById('switch-user').value,password:document.getElementById('switch-pass').value,remember_me:document.getElementById('switch-remember').checked,platform:'AERON '+(location.pathname.startsWith('/mobile/')?'Mobile':(location.pathname.startsWith('/tkinter/')?'Tkinter':'Desktop'))+' · Troca de conta'})});const d=await r.json();if(!r.ok||d.status!=='ok')throw new Error(d.msg||'Não foi possível iniciar sessão.');try{const list=JSON.parse(localStorage.getItem('aeron_saved_accounts')||'[]');const name=String(d.username||document.getElementById('switch-user').value).trim();localStorage.setItem('aeron_saved_accounts',JSON.stringify([name,...list.filter(x=>String(x).toLowerCase()!==name.toLowerCase())].slice(0,5)))}catch(e){}location.href='/desktop/home'}catch(x){out.textContent=x.message}});</script></body></html>''')
 
 @app.route("/admin/tickets")
 
@@ -24954,7 +24963,91 @@ def aeron_mobile_home():
                             const removed=document.createElement("div");removed.textContent="🚫 Mensagem apagada";removed.style.cssText="color:#aab6c7;font-style:italic;font-size:13px";bubble.appendChild(removed);
                         } else {
                             if(m.reply_to){const quote=document.createElement("div");quote.textContent="↩ "+(m.reply_to.texto||"Mensagem original");quote.style.cssText="padding:7px 9px;margin-bottom:8px;border-left:3px solid #d7b85f;background:#0b1728;border-radius:7px;color:#b9c9dc;font-size:12px;white-space:pre-wrap";bubble.appendChild(quote);}
-                            if (m.tipo === "call_invite" && m.private_call_id) {const callId=m.private_call_id;const card=document.createElement("div");card.style.cssText="border:2px solid #4b83d0;border-radius:13px;padding:13px;background:#10233b";const heading=document.createElement("strong");heading.textContent=m.texto||"📞 Convite para chamada";card.appendChild(heading);const accept=document.createElement("button");accept.textContent="Atender";accept.style.cssText="background:#2875d2;color:white;border:0;border-radius:8px;padding:9px 13px;margin:8px 8px 0 0;cursor:pointer";accept.onclick=async()=>{if(accept.disabled)return;accept.disabled=true;reject.disabled=true;accept.textContent="A ligar…";const callWindow=window.open('about:blank','_blank');try{const rr=await fetch("/api/aeron/private-calls/"+encodeURIComponent(callId)+"/respond",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"accept"})});const dd=await rr.json().catch(()=>({}));if(!rr.ok)throw Error(dd.error||"Não foi possível atender.");const destination="/private-call/"+encodeURIComponent(callId);if(callWindow){callWindow.opener=null;callWindow.location.href=destination;}else{window.location.href=destination;}}catch(e){if(callWindow)callWindow.close();accept.disabled=false;reject.disabled=false;accept.textContent="Atender";alert(e.message)}};card.appendChild(accept);const reject=document.createElement("button");reject.textContent="Recusar";reject.style.cssText="background:#34445c;color:white;border:0;border-radius:8px;padding:9px 13px;cursor:pointer";reject.onclick=async()=>{if(reject.disabled)return;accept.disabled=true;reject.disabled=true;reject.textContent="A recusar…";try{const rr=await fetch("/api/aeron/private-calls/"+encodeURIComponent(callId)+"/respond",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"decline"})});const dd=await rr.json().catch(()=>({}));if(!rr.ok)throw Error(dd.error||"Não foi possível recusar.");reject.textContent="Recusada";accept.textContent="Indisponível";}catch(e){accept.disabled=false;reject.disabled=false;reject.textContent="Recusar";alert(e.message)}};card.appendChild(reject);bubble.appendChild(card);}
+                            if (m.tipo === "call_invite" && m.private_call_id) {
+                                const callId=m.private_call_id;
+                                const card=document.createElement("div");
+                                card.style.cssText="border:2px solid #4b83d0;border-radius:13px;padding:13px;background:#10233b";
+                                const heading=document.createElement("strong");
+                                heading.textContent=m.texto||"📞 Chamada";
+                                card.appendChild(heading);
+                                const state=document.createElement("p");
+                                state.style.cssText="margin:9px 0;color:#dbeafe;font-weight:800";
+                                state.textContent="A verificar estado da chamada…";
+                                card.appendChild(state);
+                                const actions=document.createElement("div");
+                                actions.style.cssText="display:flex;gap:8px;flex-wrap:wrap";
+                                card.appendChild(actions);
+                                let finished=false;
+                                let statusTimer=null;
+                                async function refreshCallState(){
+                                    try{
+                                        const sr=await fetch("/api/aeron/private-calls/"+encodeURIComponent(callId)+"/status",{credentials:"same-origin",cache:"no-store"});
+                                        const sd=await sr.json().catch(()=>({}));
+                                        if(!sr.ok)throw new Error(sd.error||"Não foi possível consultar a chamada.");
+                                        const status=String(sd.call_status||"ringing").toLowerCase();
+                                        actions.innerHTML="";
+                                        if(status==="ringing"){
+                                            state.textContent=sd.is_callee?"Chamada recebida · A aguardar resposta…":"A chamar…";
+                                            if(sd.is_callee){
+                                                const accept=document.createElement("button");
+                                                accept.textContent="Atender";
+                                                accept.style.cssText="background:#2875d2;color:white;border:0;border-radius:8px;padding:9px 13px;cursor:pointer";
+                                                accept.onclick=async()=>{
+                                                    accept.disabled=true;
+                                                    reject.disabled=true;
+                                                    accept.textContent="A atender…";
+                                                    const callWindow=window.open("about:blank","_blank");
+                                                    try{
+                                                        const rr=await fetch("/api/aeron/private-calls/"+encodeURIComponent(callId)+"/respond",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"accept"})});
+                                                        const dd=await rr.json().catch(()=>({}));
+                                                        if(!rr.ok)throw new Error(dd.error||"Não foi possível atender.");
+                                                        state.textContent="Em chamada";
+                                                        actions.innerHTML="";
+                                                        if(callWindow){callWindow.opener=null;callWindow.location.href="/private-call/"+encodeURIComponent(callId);}
+                                                        else{window.location.href="/private-call/"+encodeURIComponent(callId);}
+                                                    }catch(e){if(callWindow)callWindow.close();accept.disabled=false;reject.disabled=false;accept.textContent="Atender";alert(e.message)}
+                                                };
+                                                const reject=document.createElement("button");
+                                                reject.textContent="Recusar";
+                                                reject.style.cssText="background:#34445c;color:white;border:0;border-radius:8px;padding:9px 13px;cursor:pointer";
+                                                reject.onclick=async()=>{
+                                                    accept.disabled=true;
+                                                    reject.disabled=true;
+                                                    reject.textContent="A recusar…";
+                                                    try{
+                                                        const rr=await fetch("/api/aeron/private-calls/"+encodeURIComponent(callId)+"/respond",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"decline"})});
+                                                        const dd=await rr.json().catch(()=>({}));
+                                                        if(!rr.ok)throw new Error(dd.error||"Não foi possível recusar.");
+                                                        state.textContent="Chamada recusada";
+                                                        actions.innerHTML="";
+                                                        finished=true;
+                                                        if(statusTimer)clearInterval(statusTimer);
+                                                    }catch(e){accept.disabled=false;reject.disabled=false;reject.textContent="Recusar";alert(e.message)}
+                                                };
+                                                actions.append(accept,reject);
+                                            }
+                                        }else if(status==="active"){
+                                            state.textContent="Em chamada";
+                                            finished=true;
+                                            if(statusTimer)clearInterval(statusTimer);
+                                        }else if(status==="declined"){
+                                            state.textContent="Chamada recusada";
+                                            finished=true;
+                                            if(statusTimer)clearInterval(statusTimer);
+                                        }else{
+                                            state.textContent="Chamada acabada";
+                                            finished=true;
+                                            if(statusTimer)clearInterval(statusTimer);
+                                        }
+                                    }catch(e){
+                                        state.textContent="Estado da chamada indisponível.";
+                                        console.warn("[AERON CALL STATUS]",e);
+                                    }
+                                }
+                                bubble.appendChild(card);
+                                refreshCallState();
+                                statusTimer=setInterval(()=>{if(!finished)refreshCallState();else clearInterval(statusTimer);},2500);
+                            }
                             else if (m.tipo === "group_invite" && m.group_invite_id) {const card=document.createElement("div");card.style.cssText="border:2px solid #4b83d0;border-radius:13px;padding:13px;background:#10233b";const heading=document.createElement("strong");heading.textContent="👥 Convite para grupo";card.appendChild(heading);const detail=document.createElement("p");detail.textContent=m.texto||"Foste convidado para um grupo AERON.";card.appendChild(detail);const accept=document.createElement("button");accept.textContent="Aceitar";accept.style.cssText="background:#2875d2;color:white;border:0;border-radius:8px;padding:9px 13px;margin-right:8px;cursor:pointer";accept.onclick=async()=>{const rr=await fetch("/api/aeron/group-invites/"+m.group_invite_id+"/respond",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"accept"})});const dd=await rr.json();if(!rr.ok)alert(dd.error||"Não foi possível aceitar.");else{accept.disabled=true;ignore.disabled=true;accept.textContent="Aceite";await carregarHistoricoConversa()}};const ignore=document.createElement("button");ignore.textContent="Ignorar";ignore.style.cssText="background:#34445c;color:white;border:0;border-radius:8px;padding:9px 13px;cursor:pointer";ignore.onclick=async()=>{const rr=await fetch("/api/aeron/group-invites/"+m.group_invite_id+"/respond",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"reject"})});const dd=await rr.json();if(!rr.ok)alert(dd.error||"Não foi possível ignorar.");else{accept.disabled=true;ignore.disabled=true;ignore.textContent="Ignorado"}};card.append(accept,ignore);bubble.appendChild(card);}
                             else if (m.tipo === "image" && m.media_url) {const img=document.createElement("img");img.src="/messages/media/"+encodeURIComponent(m.id);img.alt="Fotografia recebida";img.loading="lazy";img.style.cssText="display:block;max-width:100%;max-height:360px;border-radius:10px";bubble.appendChild(img);}
                             else if (m.tipo === "audio" && m.media_url) {const audio=document.createElement("audio");audio.controls=true;audio.src="/messages/media/"+encodeURIComponent(m.id);audio.style.maxWidth="100%";bubble.appendChild(audio);}
@@ -26205,8 +26298,11 @@ def aeron_mobile_home():
             // =============================================
 
             function terminarSessao() {
-                // A confirmação e o encerramento passam por uma página AERON própria.
-                window.location.href = "/desktop/logout";
+                // Preservar a experiência em que a sessão foi iniciada.
+                const path = window.location.pathname || "";
+                const destino = path.startsWith("/mobile/") ? "/mobile/logout"
+                    : (path.startsWith("/tkinter/") ? "/tkinter/logout" : "/desktop/logout");
+                window.location.href = destino;
             }
 
 
@@ -26706,7 +26802,7 @@ def aeron_desktop_logout_page():
 
     return redirect(pagina_login)
 
-@app.route("/mobile/logout", methods=["POST"])
+@app.route("/mobile/logout", methods=["GET", "POST"])
 
 # ============================================================================
 # GESTÃO DE CONTA E SESSÕES MOBILE
@@ -26746,9 +26842,15 @@ def mobile_logout():
 
     session.clear()
 
+    if request.method == "GET":
+        resposta = redirect("/mobile")
+        resposta.headers["Cache-Control"] = "no-store, private"
+        return resposta
+
     return jsonify(
         status="ok",
-        msg="Sessão terminada."
+        msg="Sessão terminada.",
+        redirect="/mobile"
     ), 200
 
 
@@ -29087,6 +29189,10 @@ def _aeron_restore_interface_links(response):
         try:
             body = response.get_data(as_text=True)
             body = body.replace('href="/desktop/home"', f'href="{home}"')
+            body = body.replace('href="/desktop/switch-account"', f'href="/{mode}/switch-account"')
+            body = body.replace("href='/desktop/switch-account'", f"href='/{mode}/switch-account'")
+            body = body.replace('href="/desktop/logout"', f'href="/{mode}/logout"')
+            body = body.replace("href='/desktop/logout'", f"href='/{mode}/logout'")
             body = body.replace("href='/desktop/home'", f"href='{home}'")
             body = body.replace("location.href='/desktop/home'", f"location.href='{home}'")
             body = body.replace('location.href = "/desktop/home"', f'location.href = "{home}"')
@@ -33589,6 +33695,24 @@ def aeron_private_call_respond(call_id):
     return jsonify(status="ok", call_id=call.id, accepted=action == "accept",
                    call_status=call.status, already_responded=False)
 
+@app.route("/api/aeron/private-calls/<call_id>/status", methods=["GET"])
+def aeron_private_call_status(call_id):
+    user = _aeron_current_user()
+    if not user:
+        return _aeron_auto_json_error("Inicia sessão.", 401)
+    call = db.session.get(AeronPrivateCall, call_id)
+    if not call or user.id not in (call.caller_id, call.callee_id):
+        return _aeron_auto_json_error("Chamada não encontrada.", 404)
+    return jsonify(
+        status="ok",
+        call_id=call.id,
+        call_status=call.status,
+        is_callee=(user.id == call.callee_id),
+        is_caller=(user.id == call.caller_id),
+        mode=call.mode
+    ), 200
+
+
 @app.route("/api/aeron/private-calls/<call_id>/signals", methods=["GET", "POST"])
 def aeron_private_call_signals(call_id):
     user = _aeron_current_user()
@@ -33650,11 +33774,11 @@ async function addRemoteIce(candidate){if(!candidate)return;if(!remoteReady||!pc
 async function flushRemoteIce(){if(!pc||!pc.remoteDescription)return;remoteReady=true;const queue=pendingIce.splice(0);for(const candidate of queue){try{await pc.addIceCandidate(candidate)}catch(e){console.warn('ICE pendente rejeitado:',e)}}}
 async function handleSignal(signal){if(signal.type==='offer'){if(!pc)throw Error('A ligação ainda não está preparada.');await pc.setRemoteDescription(signal.payload);await flushRemoteIce();const answer=await pc.createAnswer();await pc.setLocalDescription(answer);await send('answer',pc.localDescription)}else if(signal.type==='answer'){if(pc&&pc.signalingState!=='stable'){await pc.setRemoteDescription(signal.payload);await flushRemoteIce()}}else if(signal.type==='ice'){await addRemoteIce(signal.payload)}}
 async function setup(){try{if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw Error('O navegador não disponibiliza acesso aos dispositivos multimédia. Abre a AERON por HTTPS num navegador atualizado.');pc=new RTCPeerConnection({iceServers:ICE_SERVERS,iceCandidatePoolSize:4});stream=new MediaStream();audioTransceiver=pc.addTransceiver('audio',{direction:'sendrecv'});videoTransceiver=pc.addTransceiver('video',{direction:'sendrecv'});let mediaWarning='';try{const mic=await navigator.mediaDevices.getUserMedia({audio:true,video:false});mic.getAudioTracks().forEach(track=>{stream.addTrack(track);audioTransceiver.sender.replaceTrack(track).catch(console.warn)});}catch(mediaError){console.warn('Microfone indisponível:',mediaError);mediaWarning=mediaError.name==='NotAllowedError'?'Permite o acesso ao microfone nas definições do navegador.':'Não foi encontrado um microfone. Podes continuar a receber a chamada, mas não conseguirás falar.';}if(MODE==='video'){try{cameraStream=await navigator.mediaDevices.getUserMedia({video:true,audio:false});const track=cameraStream.getVideoTracks()[0];if(track){await videoTransceiver.sender.replaceTrack(track);cam=true;$('camera').textContent='📷 Desligar câmara';}}catch(cameraError){console.warn('Câmara indisponível:',cameraError);mediaWarning+=(mediaWarning?' ':'')+(cameraError.name==='NotAllowedError'?'Permite o acesso à câmara no navegador.':'Não foi encontrada uma câmara. Podes ativá-la mais tarde se estiver disponível.');}}$('local').srcObject=new MediaStream([...stream.getAudioTracks(),...(cameraStream?cameraStream.getVideoTracks():[])]);pc.onicecandidate=e=>{if(e.candidate)send('ice',e.candidate.toJSON()).catch(err=>console.warn('Falha ao enviar ICE:',err))};pc.ontrack=e=>{const remote=$('remote');let remoteStream=(e.streams&&e.streams[0])?e.streams[0]:null;if(!remoteStream){if(!window.aeronRemoteStream)window.aeronRemoteStream=new MediaStream();remoteStream=window.aeronRemoteStream;if(!remoteStream.getTracks().some(track=>track.id===e.track.id))remoteStream.addTrack(e.track)}remote.autoplay=true;remote.playsInline=true;remote.muted=false;if(remote.srcObject!==remoteStream)remote.srcObject=remoteStream;const playRemote=()=>remote.play().catch(()=>{$('status').textContent='A imagem está ligada. Toca no vídeo para iniciar a reprodução.'});if(remote.readyState>=1)playRemote();else remote.onloadedmetadata=playRemote;e.track.onunmute=playRemote};pc.onconnectionstatechange=()=>{const state=pc.connectionState;if(state==='connected')$('status').textContent='Ligação estabelecida · '+(MODE==='video'?'vídeo':'voz')+(mediaWarning?' · '+mediaWarning:'');else if(state==='connecting')$('status').textContent='A estabelecer ligação…';else if(state==='failed')$('status').textContent='A ligação falhou. Verifica a rede. Algumas redes exigem um servidor TURN.';else if(state==='disconnected')$('status').textContent='Ligação interrompida. A tentar recuperar…'};pc.oniceconnectionstatechange=()=>{if(pc.iceConnectionState==='failed')$('status').textContent='Não foi possível estabelecer ligação direta entre estas redes. Algumas redes exigem TURN.'};if(IS_CALLER){const offer=await pc.createOffer();await pc.setLocalDescription(offer);await send('offer',pc.localDescription)}$('status').textContent=mediaWarning||'A aguardar ligação…';timer=setInterval(poll,700);await poll()}catch(e){$('status').textContent='Não foi possível iniciar a chamada: '+(e.name==='NotFoundError'?'Não foi encontrado um microfone ou uma câmara compatível. Verifica os dispositivos ligados.':e.message);console.error(e)}}
-async function poll(){if(polling||!pc)return;polling=true;try{const d=await api('/api/aeron/private-calls/'+CALL_ID+'/signals');if(d.status_call==='ended'||d.status_call==='declined'){if(!endedLocally){playHangupTone();$('status').textContent=d.status_call==='declined'?'Chamada recusada.':'Chamada terminada.'}await cleanup(false);if(!endedLocally){endedLocally=true;setTimeout(()=>location.replace(HOME_URL),1300)}return}for(const signal of (d.signals||[]))await handleSignal(signal)}catch(e){$('status').textContent='Problema na ligação: '+e.message;console.warn(e)}finally{polling=false}}
+async function poll(){if(polling||!pc)return;polling=true;try{const d=await api('/api/aeron/private-calls/'+CALL_ID+'/signals');if(d.status_call==='ended'||d.status_call==='declined'){if(!endedLocally){playHangupTone();$('status').textContent=d.status_call==='declined'?'Chamada recusada.':'Chamada acabada.'}await cleanup(false);if(!endedLocally){endedLocally=true;setTimeout(()=>location.replace(HOME_URL),1800)}return}if(d.status_call==='active')$('status').textContent='Em chamada';for(const signal of (d.signals||[]))await handleSignal(signal)}catch(e){$('status').textContent='Problema na ligação: '+e.message;console.warn(e)}finally{polling=false}}
 $('mute').onclick=()=>{if(!stream||!stream.getAudioTracks().length){$('status').textContent='Não foi encontrado um microfone. Liga um microfone e atualiza a página.';return}muted=!muted;stream.getAudioTracks().forEach(track=>track.enabled=!muted);$('mute').textContent=muted?'🔊 Ativar microfone':'🎙️ Mutar'};
 $('camera').onclick=async()=>{try{if(!pc||!videoTransceiver)throw Error('A chamada ainda não está pronta.');if(!cam){cameraStream=await navigator.mediaDevices.getUserMedia({video:true,audio:false});const track=cameraStream.getVideoTracks()[0];if(!track)throw Error('O navegador não encontrou uma câmara disponível.');await videoTransceiver.sender.replaceTrack(track);$('local').srcObject=new MediaStream([...(stream?stream.getAudioTracks():[]),track]);cam=true}else{await videoTransceiver.sender.replaceTrack(null);if(cameraStream)cameraStream.getTracks().forEach(track=>track.stop());cameraStream=null;$('local').srcObject=new MediaStream(stream?stream.getAudioTracks():[]);cam=false}$('camera').textContent=cam?'📷 Desligar câmara':'📷 Ligar câmara'}catch(e){const msg=e.name==='NotFoundError'?'Não foi encontrada uma câmara. Liga uma câmara e tenta novamente.':e.name==='NotAllowedError'?'O acesso à câmara foi bloqueado. Permite-o nas definições do navegador.':e.message;$('status').textContent=msg;alert(msg)}};
 async function cleanup(callEnd=true){if(timer){clearInterval(timer);timer=null}if(callEnd){endedLocally=true;await api('/api/aeron/private-calls/'+CALL_ID+'/end',{method:'POST',body:'{}'}).catch(()=>{});playHangupTone()}if(pc){pc.onicecandidate=null;pc.close();pc=null}if(stream)stream.getTracks().forEach(track=>track.stop());if(cameraStream)cameraStream.getTracks().forEach(track=>track.stop());stream=null;cameraStream=null;$('local').srcObject=null;$('remote').srcObject=null}
-$('end').onclick=()=>cleanup(true).then(()=>{$('status').textContent='Chamada terminada.';setTimeout(()=>location.replace(HOME_URL),1100)});
+$('end').onclick=()=>cleanup(true).then(()=>{$('status').textContent='Chamada acabada.';setTimeout(()=>location.replace(HOME_URL),1800)});
 window.addEventListener('beforeunload',()=>{if(pc)pc.close();if(stream)stream.getTracks().forEach(track=>track.stop());if(cameraStream)cameraStream.getTracks().forEach(track=>track.stop())});setup();
 </script></html>''')
 
