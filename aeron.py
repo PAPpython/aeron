@@ -3529,15 +3529,13 @@ def check_username():
 # ================= CHECK EMAIL =================
 @app.route("/check-email", methods=["POST"])
 def check_email():
+    # Endpoint de compatibilidade para formulários antigos. A disponibilidade
+    # é validada novamente no registo, sem expor informação de contas existentes.
     data = request.get_json(silent=True) or {}
-    email = (data.get("email") or "").strip()
-
-    if not email:
-        return jsonify(exists=False)
-
-    return jsonify(
-        exists=User.query.filter_by(email=email).first() is not None
-    )
+    email = str(data.get("email") or "").strip().lower()
+    if not email or len(email) > 254:
+        return jsonify(exists=False), 400
+    return jsonify(exists=False, validation="server"), 200
 # ================= REGISTRAR =================
 
 
@@ -3987,46 +3985,34 @@ def password_ja_utilizada(user_id, password):
 # ================= API PARA DELETAR CONTA =================
 @app.route("/delete-account", methods=["POST"])
 def delete_account():
-
-    data = request.get_json(force=True)
-
-    user_id = data.get("id")
-    username = (data.get("username") or "").strip().lower()
-    password = data.get("password")
-
-    if not user_id or not username or not password:
-        return jsonify(
-            status="error",
-            msg="Dados inválidos"
-        ), 400
-
-    user = User.query.filter_by(
-        id=user_id,
-        username=username
-    ).first()
-
+    # O proprietário da conta é sempre determinado pela sessão do servidor.
+    # Nunca confiar no id/username enviados pelo browser para escolher a conta.
+    user = _aeron_current_user()
     if not user:
-        return jsonify(
-            status="error",
-            msg="Conta já não existe"
-        ), 404
-        
-    
-    if not verificar_password(password, user.password):
-        return jsonify(
-            status="error",
-            msg="Password incorreta"
+        return jsonify(status="error", msg="Inicia sessão para continuar."), 401
+
+    data = request.get_json(silent=True) or {}
+    password = data.get("password")
+    if not isinstance(password, str) or not password:
+        return jsonify(status="error", msg="Confirma a tua palavra-passe."), 400
+
+    if not verificar_hash_password(password, user.password):
+        return jsonify(status="error", msg="Password incorreta."), 401
+
+    try:
+        user.apagado = True
+        # Revogar todas as sessões persistentes associadas à conta.
+        UserSession.query.filter_by(user_id=user.id, active=True).update(
+            {"active": False, "terminated_at": datetime.utcnow()},
+            synchronize_session=False
         )
-
-    # Marcar conta como apagada
-    user.apagado = True
-
-    db.session.commit()
-
-    return jsonify(
-        status="ok",
-        msg="Conta apagada com sucesso"
-    )
+        db.session.commit()
+        session.clear()
+        return jsonify(status="ok", msg="Conta apagada com sucesso."), 200
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Falha ao apagar a conta autenticada.")
+        return jsonify(status="error", msg="Não foi possível apagar a conta. Tenta novamente."), 500
 #================= GUARDAR DADOS DE RECUPERAÇÃO =================
 @app.route("/api/save-recovery-data", methods=["POST"])
 def save_recovery_data():
@@ -4049,43 +4035,74 @@ def save_recovery_data():
 
 @app.route("/api/get-recovery-questions", methods=["POST"])
 def get_recovery_questions():
-    data = request.get_json(force=True)
-    email = (data.get("email") or "").strip().lower()
+    data = request.get_json(silent=True) or {}
+    email = str(data.get("email") or "").strip().lower()[:254]
+    if not email:
+        return jsonify(status="error", msg="Pedido inválido."), 400
 
-    user = (
-        User.query.filter_by(email=email).first()
-        or User.query.filter_by(email_recuperacao=email).first()
-    )
+    throttle_id = "recovery-questions:" + email
+    locked = _login_is_locked(throttle_id)
+    if locked:
+        return jsonify(status="error", msg="Demasiadas tentativas. Tenta mais tarde."), 429
 
+    user = User.query.filter(
+        db.or_(db.func.lower(User.email) == email,
+               db.func.lower(User.email_recuperacao) == email)
+    ).first()
     if not user or not user.perguntas_recuperacao:
-        return jsonify(status="error", msg="Sem perguntas de recuperação"), 404
+        _login_failure(throttle_id)
+        # Resposta indistinguível para evitar enumeração de contas.
+        return jsonify(status="ok", perguntas=[]), 200
 
-    perguntas = json.loads(user.perguntas_recuperacao)
+    try:
+        perguntas = json.loads(user.perguntas_recuperacao or "[]")
+        public_questions = [str(item.get("pergunta") or "") for item in perguntas if isinstance(item, dict)]
+    except (TypeError, ValueError, json.JSONDecodeError):
+        app.logger.warning("Dados de recuperação inválidos para uma conta.")
+        _login_failure(throttle_id)
+        return jsonify(status="ok", perguntas=[]), 200
 
-    return jsonify(
-        status="ok",
-        email_principal=user.email,
-        perguntas=[p["pergunta"] for p in perguntas]
-    )
+    if not public_questions:
+        _login_failure(throttle_id)
+        return jsonify(status="ok", perguntas=[]), 200
+    return jsonify(status="ok", perguntas=public_questions), 200
 #================= VALIDAR RESPOSTAS =================
 @app.route("/api/validate-recovery-answers", methods=["POST"])
 def validate_recovery_answers():
     data = request.get_json(silent=True) or {}
-    email = (data.get("email") or "").strip().lower()
+    email = str(data.get("email") or "").strip().lower()[:254]
     answers = data.get("respostas", [])
-    user = User.query.filter(db.func.lower(User.email) == email).first() or User.query.filter(db.func.lower(User.email_recuperacao) == email).first()
+    if not email or not isinstance(answers, list) or len(answers) > 5:
+        return jsonify(status="error", msg="Não foi possível validar os dados de recuperação."), 400
+
+    throttle_id = "recovery-answers:" + email
+    locked = _login_is_locked(throttle_id)
+    if locked:
+        return jsonify(status="error", msg="Demasiadas tentativas. Tenta mais tarde."), 429
+
+    user = User.query.filter(
+        db.or_(db.func.lower(User.email) == email,
+               db.func.lower(User.email_recuperacao) == email)
+    ).first()
     if not user or user.recovery_email_status != "verified" or not user.perguntas_recuperacao:
-        return jsonify(status="error", msg="Dados de recuperação indisponíveis."), 404
+        _login_failure(throttle_id)
+        return jsonify(status="error", msg="Não foi possível validar os dados de recuperação."), 401
     try:
         questions = json.loads(user.perguntas_recuperacao or "[]")
-    except Exception:
+    except (TypeError, ValueError, json.JSONDecodeError):
         questions = []
-    if len(answers) != len(questions):
-        return jsonify(status="error", msg="Número de respostas inválido."), 400
+    if not isinstance(questions, list) or len(answers) != len(questions):
+        _login_failure(throttle_id)
+        return jsonify(status="error", msg="Não foi possível validar os dados de recuperação."), 401
     for answer, item in zip(answers, questions):
+        if not isinstance(item, dict):
+            _login_failure(throttle_id)
+            return jsonify(status="error", msg="Não foi possível validar os dados de recuperação."), 401
         stored = item.get("hash") or (hash_resposta(item.get("resposta", "")) if item.get("resposta") else "")
         if not _aeron_recovery_answer_matches(answer, stored):
-            return jsonify(status="error", msg="Resposta incorreta."), 401
+            _login_failure(throttle_id)
+            return jsonify(status="error", msg="Não foi possível validar os dados de recuperação."), 401
+    _login_success(throttle_id)
     # Migra respostas antigas em texto simples para hashes fortes assim que forem usadas.
     migrated = []
     changed = False
@@ -4104,7 +4121,7 @@ def validate_recovery_answers():
     if changed:
         user.perguntas_recuperacao = json.dumps(migrated, ensure_ascii=False)
         db.session.commit()
-    return jsonify(status="ok", email_principal=user.email)
+    return jsonify(status="ok", msg="Respostas validadas com sucesso.")
 
 
 @app.route("/api/check-recovery-email", methods=["POST"])
@@ -4119,13 +4136,11 @@ def check_recovery_email():
         db.func.lower(User.email_recuperacao) == email
     ).first()
 
+    # Não confirmar se o endereço está registado nem devolver o email principal.
     if not user:
-        return jsonify(status="error", msg="Email de recuperação inválido"), 404
+        return jsonify(status="ok", msg="Se os dados forem válidos, poderás continuar."), 200
 
-    return jsonify(
-        status="ok",
-        email_principal=user.email
-    )
+    return jsonify(status="ok", msg="Se os dados forem válidos, poderás continuar."), 200
 
 
 # ================= POSTS LIST =================
@@ -5196,10 +5211,13 @@ def share_post(post_id):
 
     data = request.get_json(silent=True) or {}
 
-    from_user = data.get("from_user_id")
+    actor = _aeron_current_user()
+    if not actor:
+        return jsonify(error="Inicia sessão para partilhar uma publicação."), 401
+    from_user = actor.id
     to_user = data.get("to_user_id")
 
-    if from_user is None or to_user is None:
+    if to_user is None:
         return jsonify(
             error="É necessário indicar quem partilha e quem recebe"
         ), 400
@@ -5536,16 +5554,11 @@ def reagir_a_comentario(comment_id):
 def report_post(post_id):
     data = request.get_json(silent=True) or {}
 
-    user_id = data.get("user_id")
-    motivo = (data.get("motivo") or "").strip()
-
-    if user_id is None:
-        return jsonify(error="Utilizador inválido"), 400
-
-    try:
-        user_id = int(user_id)
-    except (TypeError, ValueError):
-        return jsonify(error="ID do utilizador inválido"), 400
+    actor = _aeron_current_user()
+    if not actor:
+        return jsonify(error="Inicia sessão para denunciar uma publicação."), 401
+    user_id = actor.id
+    motivo = str(data.get("motivo") or "").strip()[:1000]
 
     if not motivo:
         return jsonify(error="Motivo obrigatório"), 400
@@ -8993,13 +9006,18 @@ def auto_login():
             status="error"
         ), 401
 
-    user = User.query.get(sessao.user_id)
+    user = db.session.get(User, sessao.user_id)
 
-    if not user:
-        return jsonify(
-            status="error"
-        ), 404
+    if not user or _aeron_account_restriction(user) or not getattr(user, "ativo", True) or getattr(user, "apagado", False):
+        sessao.active = False
+        sessao.terminated_at = datetime.utcnow()
+        db.session.commit()
+        return jsonify(status="error", msg="Esta sessão já não pode ser utilizada."), 401
 
+    # Rodar o identificador da sessão Flask após autenticação para reduzir fixation.
+    session.clear()
+    session["user_id"] = user.id
+    session["security_user"] = user.id
     return jsonify(
         status="ok",
         id=user.id,
@@ -13763,19 +13781,22 @@ def recovery_email_sent():
 
 @app.route("/security-app/<token>")
 def security_app(token):
-
-    sessao = UserSession.query.filter_by(
-        session_token=token,
-        active=True
-    ).first()
-
+    # O token de sessão identifica o utilizador, mas não concede privilégios admin.
+    if not isinstance(token, str) or len(token) < 32 or len(token) > 256:
+        return redirect("/security-login")
+    sessao = UserSession.query.filter_by(session_token=token, active=True).first()
     if not sessao:
         return redirect("/security-login")
+    user = db.session.get(User, sessao.user_id)
+    if not user or _aeron_account_restriction(user) or not getattr(user, "ativo", True):
+        return redirect("/security-login")
 
-    session["security_user"] = sessao.user_id
-    session["admin_ticket_id"] = sessao.user_id
-    session["user_id"] = sessao.user_id
-
+    session["security_user"] = user.id
+    session["user_id"] = user.id
+    if _aeron_is_admin(user):
+        session["admin_ticket_id"] = user.id
+    else:
+        session.pop("admin_ticket_id", None)
     return redirect("/security-sessions")
 
 
