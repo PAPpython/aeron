@@ -1,4 +1,4 @@
-# AERON — REVISÃO ADICIONAL DE SEGURANÇA E PROVENIÊNCIA
+# AERON — REVISÃO DE SEGURANÇA (CORREÇÕES DEFENSIVAS APLICADAS)
 # Revisão automática do ficheiro monolítico fornecido; não substitui testes de integração,
 # análise de dependências transitivas, revisão jurídica ou teste de penetração.
 # Alterações desta revisão: ver relatório AERON_AUDITORIA_PROVENIENCIA_LICENCAS.txt.
@@ -3298,28 +3298,44 @@ def aeron_recovery_send_code():
 @app.route("/api/aeron/recovery/verify-code", methods=["POST"])
 def aeron_recovery_verify_code():
     data=request.get_json(silent=True) or {}; email=(data.get("email") or "").strip().lower(); code=(data.get("code") or "").strip(); method=(data.get("method") or "primary").lower()
-    if method not in ("primary","recovery") or not code: return jsonify(status="error",msg="Código inválido."),400
+    if _login_is_locked("recovery:" + email):
+        return jsonify(status="error", msg="Demasiadas tentativas. Tenta novamente mais tarde."), 429
+    if method not in ("primary","recovery") or not code:
+        _login_failure("recovery:" + email)
+        return jsonify(status="error",msg="Código inválido."),400
     query=User.query.filter(db.func.lower(User.email)==email) if method=="primary" else User.query.filter(db.func.lower(User.email_recuperacao)==email,User.recovery_email_status=="verified")
     user=query.first()
-    if not user: return jsonify(status="error",msg="Código inválido ou expirado."),400
+    if not user:
+        _login_failure("recovery:" + email)
+        return jsonify(status="error",msg="Código inválido ou expirado."),400
     # Código armazenado em hash, vinculado ao utilizador e ao método.
     candidates=AccountRecoveryChallenge.query.filter_by(user_id=user.id,purpose="code_"+method,used_at=None).filter(AccountRecoveryChallenge.expires_at>datetime.utcnow()).order_by(AccountRecoveryChallenge.id.desc()).all()
     row=next((x for x in candidates if hmac.compare_digest(x.token_hash,hashlib.sha256((email+":"+code+":"+str(x.id)).encode()).hexdigest())),None)
-    if not row: return jsonify(status="error",msg="Código inválido ou expirado."),400
+    if not row:
+        _login_failure("recovery:" + email)
+        return jsonify(status="error",msg="Código inválido ou expirado."),400
+    _login_success("recovery:" + email)
     row.used_at=datetime.utcnow(); db.session.commit(); reset=_aeron_recovery_issue(user,"reset",10)
     return jsonify(status="ok",reset_token=reset)
 
 @app.route("/api/aeron/recovery/verify-answers", methods=["POST"])
 def aeron_recovery_verify_answers():
     data=request.get_json(silent=True) or {}; email=(data.get("email") or "").strip().lower(); answers=data.get("respostas") or []
+    if _login_is_locked("recovery-answers:" + email):
+        return jsonify(status="error", msg="Demasiadas tentativas. Tenta novamente mais tarde."), 429
     user=User.query.filter(db.func.lower(User.email)==email).first()
-    if not user or not user.perguntas_recuperacao: return jsonify(status="error",msg="Não foi possível validar as respostas."),400
+    if not user or not user.perguntas_recuperacao:
+        _login_failure("recovery-answers:" + email)
+        return jsonify(status="error",msg="Não foi possível validar as respostas."),400
     try: questions=json.loads(user.perguntas_recuperacao or "[]")
     except Exception: questions=[]
     if len(answers)!=len(questions) or not answers: return jsonify(status="error",msg="Responde a todas as perguntas."),400
     for answer,item in zip(answers,questions):
         stored=item.get("hash") or (hash_resposta(item.get("resposta","")) if item.get("resposta") else "")
-        if not stored or not _aeron_recovery_answer_matches(answer,stored): return jsonify(status="error",msg="Uma ou mais respostas estão incorretas."),401
+        if not stored or not _aeron_recovery_answer_matches(answer,stored):
+            _login_failure("recovery-answers:" + email)
+            return jsonify(status="error",msg="Uma ou mais respostas estão incorretas."),401
+    _login_success("recovery-answers:" + email)
     reset=_aeron_recovery_issue(user,"reset",10)
     return jsonify(status="ok",reset_token=reset)
 
@@ -4187,8 +4203,9 @@ def listar_posts():
 
         # Publicações de contas privadas só são visíveis ao próprio autor
         # e a seguidores cujo pedido já foi aceite.
-        if (meu_id is not None and autor.id != meu_id
-                and bool(getattr(autor, "perfil_privado", False))):
+        if autor.id != meu_id and bool(getattr(autor, "perfil_privado", False)):
+            if meu_id is None:
+                continue
             seguimento_aceite = Follow.query.filter_by(
                 follower_id=meu_id, followed_id=autor.id
             ).first()
@@ -5938,8 +5955,10 @@ def block_user(user_id):
 # ================= DESBLOQUEAR =================
 @app.route("/users/<int:user_id>/unblock", methods=["POST"])
 def unblock_user(user_id):
-    data = request.get_json(force=True)
-    blocker_id = data["user_id"]
+    actor = _aeron_current_user()
+    if not actor:
+        return jsonify(error="Inicia sessão para continuar."), 401
+    blocker_id = actor.id
 
     # 🔎 Verificar se o bloqueio existe
     bloqueio = Block.query.filter_by(
@@ -7063,18 +7082,16 @@ def listar_loja_banners():
 
 @app.route("/avatars/comprar", methods=["POST"])
 def comprar_avatar():
-    data = request.get_json(force=True)
-
-    user_id = data.get("user_id")
+    data = request.get_json(silent=True) or {}
+    user = _aeron_current_user()
+    if not user:
+        return jsonify(error="Inicia sessão para continuar."), 401
+    user_id = user.id
     avatar_id = data.get("avatar")
 
-    if not user_id or not avatar_id:
-        return jsonify(error="Dados inválidos"), 400
+    if not avatar_id or avatar_id not in AVATARES_LOJA:
+        return jsonify(error="Avatar inválido."), 400
 
-    user = User.query.get(user_id)
-
-    if not user:
-        return jsonify(error="Utilizador não encontrado"), 404
 
     # 🔥 buscar comprados
     comprados = json.loads(user.avatares_comprados or "[]")
@@ -7121,9 +7138,11 @@ def comprar_avatar():
 
 @app.route("/banners/comprar", methods=["POST"])
 def comprar_banner():
-    data = request.get_json(force=True)
-
-    user_id = data.get("user_id")
+    data = request.get_json(silent=True) or {}
+    user = _aeron_current_user()
+    if not user:
+        return jsonify(error="Inicia sessão para continuar."), 401
+    user_id = user.id
     banner_id = data.get("banner")
 
     if not user_id or not banner_id:
@@ -7132,8 +7151,7 @@ def comprar_banner():
     if banner_id not in BANNERS_LOJA:
         return jsonify(error="Banner inválido"), 400
 
-    user = User.query.get(user_id)
-    if not user or user.apagado:
+    if user.apagado:
         return jsonify(error="Utilizador não encontrado"), 404
 
     # 📦 Lista de banners comprados
@@ -7191,8 +7209,10 @@ def comprar_banner():
 # ================= ATUALIZAR MOEDAS =================
 @app.route("/users/moedas", methods=["POST"])
 def atualizar_moedas():
-
-    data = request.get_json(force=True)
+    actor = _aeron_current_user()
+    if not _aeron_is_admin(actor):
+        return jsonify(error="Acesso reservado à administração."), 403
+    data = request.get_json(silent=True) or {}
 
     user_id = data.get("user_id")
     moedas = data.get("moedas")
@@ -7217,7 +7237,10 @@ def atualizar_moedas():
 
 @app.route("/users/add-moedas", methods=["POST"])
 def adicionar_moedas():
-    data = request.get_json()
+    actor = _aeron_current_user()
+    if not _aeron_is_admin(actor):
+        return jsonify(error="Acesso reservado à administração."), 403
+    data = request.get_json(silent=True) or {}
 
     user_id = data.get("user_id")
     moedas = data.get("moedas", 0)
@@ -9342,53 +9365,33 @@ def cancel_recovery_email(token):
 # =======================================================
 
 @app.route("/get-user-data", methods=["POST"])
-def tk_get_user_data():  # Nome alterado para evitar colisões
+def tk_get_user_data():
+    actor = _aeron_current_user()
+    if not actor:
+        return {"status": "error", "msg": "Inicia sessão para continuar."}, 401
     data = request.get_json(silent=True) or {}
-    user_id = data.get("user_id")
-
-    if not user_id:
-        return {"status": "error", "msg": "ID de utilizador inválido"}, 400
-
-    user = User.query.get(user_id)
-    if not user:
-        return {"status": "error", "msg": "Utilizador não encontrado"}, 404
-
-    # 🔥 Força o Flask a ler os dados mais recentes diretamente da BD (evita cache antigo)
-    db.session.refresh(user)
-
-    perguntas = json.loads(user.perguntas_recuperacao or "[]")
-
-    # Mapear as perguntas de forma limpa enviando a resposta real para o e-mail do Tkinter
-    lista_perguntas = []
-    for p in perguntas:
-        lista_perguntas.append({
-            "pergunta": p.get("pergunta", ""),
-            "resposta": p.get("resposta", "Não definida")  # 🔥 Agora passa a resposta real!
-        })
-
-    # Verifica se a conta está verificada através do campo email_verificado OU do campo ativo
-    esta_verificado = getattr(user, "email_verificado", False) or getattr(user, "ativo", False)
-
+    requested_id = data.get("user_id")
+    try:
+        if requested_id is not None and int(requested_id) != actor.id:
+            return {"status": "error", "msg": "Não tens autorização para consultar outra conta."}, 403
+    except (TypeError, ValueError):
+        return {"status": "error", "msg": "ID inválido."}, 400
+    db.session.refresh(actor)
     return {
         "status": "ok",
         "user": {
-            "id": user.id,
-            "username": user.username,
-            "email": user.email,
-            "email_recuperacao": user.email_recuperacao or "Não definido",
-            
-            # 🔥 Passa o estado real de verificação validado de ambos os campos
-            "email_verificado": esta_verificado,
-            
-            "role": user.role,
-            "moedas": user.moedas,
-            "banido": user.banido,
-            "bloqueado": user.bloqueado,
-            "avisos": user.avisos,
-            "perguntas": lista_perguntas
+            "id": actor.id,
+            "username": actor.username,
+            "email": actor.email,
+            "email_verificado": bool(getattr(actor, "email_verified", False)),
+            "role": actor.role,
+            "moedas": actor.moedas,
+            "banido": actor.banido,
+            "bloqueado": actor.bloqueado,
+            "avisos": actor.avisos
         }
     }
-    
+
 @app.route("/confirm-data/<int:user_id>")
 def confirm_data(user_id):
 
@@ -11592,43 +11595,14 @@ def request_close_user(ticket_id):
     
 @app.route("/get-user-by-email", methods=["POST"])
 def get_user_by_email():
-
+    actor = _aeron_current_user()
+    if not actor:
+        return jsonify(status="error", msg="Inicia sessão para continuar."), 401
     data = request.get_json(silent=True) or {}
-
-    email = data.get("email")
-
-    if not email:
-        return {
-            "status": "error",
-            "msg": "Email required"
-        }, 400
-
-    user = User.query.filter_by(email=email).first()
-
-    if not user:
-        return {
-            "status": "error",
-            "msg": "User not found"
-        }, 404
-
-    return {
-        "status": "ok",
-
-        # 🔥 para poderes usar data["user_id"]
-        "user_id": user.id,
-
-        "user": {
-            "id": user.id,
-            "username": user.username,
-            "email": user.email,
-            "email_recuperacao": user.email_recuperacao,
-
-            "account_status": getattr(user, "account_status", "active"),
-            "ia_status": getattr(user, "ia_status", "ok"),
-            "email_status": getattr(user, "email_status", "ok"),
-            "status_reason": getattr(user, "status_reason", "")
-        }
-    }
+    email = str(data.get("email") or "").strip().lower()
+    if not email or email != str(actor.email or "").strip().lower():
+        return jsonify(status="error", msg="Não tens autorização para consultar esta conta."), 403
+    return jsonify(status="ok", user_id=actor.id, user={"id": actor.id, "username": actor.username})
 
 @app.route("/ticket/<int:ticket_id>/request-close/admin", methods=["POST"])
 def request_close_admin(ticket_id):
@@ -11808,6 +11782,10 @@ def rate_admin(ticket_id):
 # ============================================================================
 
 def get_messages(ticket_id):
+    actor = _aeron_current_user()
+    ticket = db.session.get(Ticket, ticket_id)
+    if not actor or not ticket or (ticket.user_id != actor.id and not _aeron_is_admin(actor)):
+        return jsonify(status="error", error="Não tens acesso a este ticket."), 403
 
     messages = TicketMessage.query.filter_by(ticket_id=ticket_id)\
         .order_by(TicketMessage.id.asc()).all()
@@ -11839,11 +11817,11 @@ def get_messages(ticket_id):
             ">
 
                 <div style="font-size:12px;color:{name_color};margin-bottom:4px;font-weight:bold;">
-                    {m.sender.upper()}
+                    {escape(str(m.sender or "utilizador").upper())}
                 </div>
 
                 <div style="font-size:14px;line-height:1.4;">
-                    {m.message}
+                    {escape(str(m.message or ""))}
                 </div>
 
             </div>
@@ -12226,8 +12204,10 @@ def follow_request():
     except (TypeError, ValueError):
         return jsonify(error="IDs inválidos"), 400
 
-    if session.get("user_id") is not None and int(session.get("user_id")) != from_user:
-        return jsonify(error="Não podes enviar pedidos em nome de outro utilizador."), 403
+    actor = _aeron_current_user()
+    if not actor:
+        return jsonify(error="Inicia sessão para continuar."), 401
+    from_user = actor.id
 
     if from_user == to_user:
         return jsonify(error="Não podes seguir a tua própria conta"), 400
@@ -12304,9 +12284,11 @@ def accept_follow():
             error="ID de utilizador inválido."
         ), 400
 
-    # Só quem recebeu o pedido pode aceitá-lo.
-    if session.get("user_id") is not None and int(session.get("user_id")) != int(user_id):
-        return jsonify(status="error", error="Sessão não autorizada."), 403
+    # Só a conta autenticada que recebeu o pedido pode aceitá-lo.
+    actor = _aeron_current_user()
+    if not actor:
+        return jsonify(status="error", error="Inicia sessão para continuar."), 401
+    user_id = actor.id
 
     if req.receiver_id != user_id:
         return jsonify(
@@ -12369,10 +12351,10 @@ def reject_follow():
     if not req:
         return jsonify(error="Request não existe"), 404
 
-    if session.get("user_id") is not None and int(session.get("user_id")) != int(req.receiver_id):
-        return jsonify(error="Sem permissão para recusar este pedido."), 403
-
-    if data.get("user_id") is not None and int(data.get("user_id")) != int(req.receiver_id):
+    actor = _aeron_current_user()
+    if not actor:
+        return jsonify(error="Inicia sessão para continuar."), 401
+    if actor.id != int(req.receiver_id):
         return jsonify(error="Sem permissão para recusar este pedido."), 403
 
     db.session.delete(req)
@@ -12382,23 +12364,22 @@ def reject_follow():
     
 @app.route("/user/heartbeat", methods=["POST"])
 def heartbeat():
-
-    data = request.get_json(force=True)
-
-    user = User.query.get(data["user_id"])
-
-    if user:
-        user.last_seen = datetime.utcnow()
-        db.session.commit()
-
+    actor = _aeron_current_user()
+    if not actor:
+        return jsonify(status="error", error="Inicia sessão para continuar."), 401
+    actor.last_seen = datetime.utcnow()
+    db.session.commit()
     return jsonify(ok=True)
 
 
 @app.route("/follow/cancel", methods=["POST"])
 def cancel_follow_request():
     data = request.get_json(silent=True) or {}
+    actor = _aeron_current_user()
+    if not actor:
+        return jsonify(status="error", error="Inicia sessão para continuar."), 401
 
-    from_user = data.get("from_user_id", data.get("from"))
+    from_user = actor.id
     to_user = data.get("to_user_id", data.get("to"))
 
     if from_user is None or to_user is None:
@@ -12448,18 +12429,27 @@ def cancel_follow_request():
 @app.route("/follow/pending/count/<int:user_id>")
 def pending_follow_count(user_id):
 
+    actor = _aeron_current_user()
+    if not actor:
+        return jsonify(error="Inicia sessão para continuar."), 401
+    if actor.id != user_id:
+        return jsonify(error="Não tens autorização para consultar estes pedidos."), 403
     count = FollowRequest.query.filter_by(
-        to_user=user_id,
+        receiver_id=actor.id,
         status="pending"
     ).count()
-
     return jsonify(count=count)
 
 @app.route("/follow/pending/<int:user_id>", methods=["GET"])
 def pending_follow_list(user_id):
+    actor = _aeron_current_user()
+    if not actor:
+        return jsonify(error="Inicia sessão para continuar."), 401
+    if actor.id != user_id:
+        return jsonify(error="Não tens autorização para consultar estes pedidos."), 403
     try:
         # Confirmar que o utilizador destinatário existe.
-        destinatario = db.session.get(User, user_id)
+        destinatario = db.session.get(User, actor.id)
 
         if destinatario is None:
             return jsonify(error="Utilizador não encontrado"), 404
@@ -12551,13 +12541,8 @@ def read_all_notifications():
 
 @app.route("/debug-admin")
 def debug_admin():
-
-    admin_id = session.get("admin_ticket_id")
-    return {
-        "session": dict(session),
-        "user_id": admin_id,
-        "is_admin": is_admin(admin_id)
-    }
+    # Endpoint legado de diagnóstico removido: nunca expor cookies/sessão.
+    return jsonify(status="error", error="Recurso não encontrado."), 404
 
 @app.route("/ping")
 def ping():
@@ -12574,7 +12559,8 @@ def view_ticket(ticket_id):
         viewer_id = int(session.get("user_id") or 0)
     except (TypeError, ValueError):
         viewer_id = 0
-    if not viewer_id or viewer_id != int(ticket.user_id):
+    actor = _aeron_current_user()
+    if not actor or (actor.id != int(ticket.user_id) and not _aeron_is_admin(actor)):
         return "Não tens autorização para consultar este ticket.", 403
 
     user = User.query.get(ticket.user_id)
@@ -12607,10 +12593,10 @@ def view_ticket(ticket_id):
             border-radius:10px;
         ">
 
-            <b>{nome}</b>
+            <b>{escape(str(nome or "Utilizador"))}</b>
 
             <div style="margin-top:8px;white-space:pre-wrap;">
-                {m.message}
+                {escape(str(m.message or ""))}
             </div>
 
         </div>
@@ -13354,10 +13340,10 @@ def logout_all():
 
 @app.route("/api/settings/sessions", methods=["POST"])
 def settings_sessions():
-
-    data = request.get_json(force=True)
-
-    user_id = data.get("user_id")
+    actor = _aeron_current_user()
+    if not actor:
+        return jsonify(status="error", msg="Inicia sessão para continuar."), 401
+    user_id = actor.id
 
     sessoes = UserSession.query.filter_by(
         user_id=user_id
@@ -13375,9 +13361,9 @@ def settings_sessions():
 
             "platform": s.platform,
 
-            "ip": s.ip_address,
-
-            "location": s.location,
+            # IP e localização são dados sensíveis; não os devolver na API geral.
+            "ip": None,
+            "location": None,
 
             "active": s.active,
 
@@ -13396,16 +13382,9 @@ def settings_sessions():
 
 @app.route("/api/settings/account-activity", methods=["POST"])
 def account_activity():
-
-    data = request.get_json(force=True)
-
-    user = User.query.get(data.get("user_id"))
-
+    user = _aeron_current_user()
     if not user:
-        return jsonify(
-            status="error",
-            msg="Utilizador não encontrado"
-        )
+        return jsonify(status="error", msg="Inicia sessão para continuar."), 401
 
     atividades = (
         AccountActivity.query
@@ -14582,10 +14561,10 @@ def denunciar_mensagem(user_a, user_b):
 
     data = request.get_json(silent=True) or {}
 
-    try:
-        user_id = int(data.get("user_id"))
-    except (TypeError, ValueError):
-        return jsonify(error="ID do utilizador inválido."), 400
+    actor = _aeron_current_user()
+    if not actor:
+        return jsonify(error="Inicia sessão para continuar."), 401
+    user_id = actor.id
 
     if user_a == user_b:
         return jsonify(error="Não podes denunciar-te a ti próprio."), 400
@@ -14919,8 +14898,8 @@ def bloquear_conversa_mensagens(user_a, user_b):
     if user_id not in (user_a, user_b):
         return jsonify(error="Sem permissão para bloquear esta conversa."), 403
 
-    if session.get("user_id") is not None and int(session.get("user_id")) != user_id:
-        return jsonify(error="Sessão não autorizada para esta ação."), 403
+    if user_id not in (user_a, user_b):
+        return jsonify(error="Sem permissão para bloquear esta conversa."), 403
 
     outro_id = user_b if user_id == user_a else user_a
 
@@ -15765,7 +15744,10 @@ def aceitar_pedido_seguimento():
             error="Pedido inexistente ou já processado."
         ), 404
 
-    # Só quem recebeu o pedido o pode aceitar.
+    actor = _aeron_current_user()
+    if not actor:
+        return jsonify(status="error", error="Inicia sessão para continuar."), 401
+    user_id = actor.id
     if pedido.receiver_id != user_id:
         return jsonify(
             status="error",
@@ -15825,6 +15807,10 @@ def recusar_pedido_seguimento():
             error="Pedido inexistente ou já processado."
         ), 404
 
+    actor = _aeron_current_user()
+    if not actor:
+        return jsonify(status="error", error="Inicia sessão para continuar."), 401
+    user_id = actor.id
     if pedido.receiver_id != user_id:
         return jsonify(
             status="error",
@@ -28751,7 +28737,7 @@ from flask import abort as _aeron_abort
 
 def _aeron_current_user():
     # A sessão de administração de tickets usa admin_ticket_id no fluxo legado.
-    uid = session.get("user_id") or session.get("admin_ticket_id")
+    uid = session.get("user_id")
     if not uid:
         return None
     try:
@@ -28957,7 +28943,7 @@ def _aeron_security_headers(response):
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
-    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(self), geolocation=(), payment=()")
+    response.headers.setdefault("Permissions-Policy", "camera=(self), microphone=(self), geolocation=(), payment=()")
     response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin-allow-popups")
     response.headers.setdefault("Cross-Origin-Resource-Policy", "same-site")
     response.headers.setdefault("X-Permitted-Cross-Domain-Policies", "none")
@@ -30795,7 +30781,16 @@ def _aeron_can_create_promo(user):
     if user.id == 1 or role in ("admin", "administrator", "administrador", "verified", "verificado", "creator", "criador"):
         return True
     badge_model = globals().get("AeronVerifiedBadge")
-    return bool(badge_model and badge_model.query.filter_by(user_id=user.id).first())
+    if badge_model and badge_model.query.filter_by(user_id=user.id).first():
+        return True
+    sponsor_model = globals().get("AeronSponsorRole")
+    if sponsor_model and sponsor_model.query.filter_by(user_id=user.id).filter(
+        db.or_(sponsor_model.kind == "permanent", sponsor_model.expires_at > datetime.utcnow())
+    ).first():
+        return True
+    # Compatibilidade apenas com cargos controlados pelo servidor; nunca confiar
+    # em texto de perfil editável pelo próprio utilizador para conceder permissões.
+    return role in ("sponsor", "patrocinador")
 
 @app.route("/api/aeron/promos", methods=["POST"])
 def aeron_api_create_promo():
