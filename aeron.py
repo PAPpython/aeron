@@ -874,106 +874,181 @@ def _aeron_public_category(user, requested=None):
 
 
 def _aeron_record_public_id_history(user, identifier, category):
+    """Guarda um ID antigo sem nunca o transferir para outra conta."""
     identifier = str(identifier or "").strip()
     if not identifier:
         return
-    # Nunca atribuir um identificador histórico que já pertence atualmente a outra conta.
     current_owner = User.query.filter(User.public_id == identifier, User.id != user.id).first()
     if current_owner:
+        # Um ID que ainda está atribuído a outra conta não pode ser reclamado.
         return
     existing = AeronPublicIDHistory.query.filter_by(identifier=identifier).first()
     if existing:
+        # Se já pertence a esta conta, atualizar apenas a categoria para original
+        # quando necessário; nunca alterar o proprietário do alias.
+        if existing.user_id == user.id and category == "original":
+            existing.category = "original"
         return
     db.session.add(AeronPublicIDHistory(user_id=user.id, identifier=identifier, category=category))
 
 
+def _aeron_original_public_id(user):
+    """Devolve o ID de criação permanente; cria-o uma única vez se faltar."""
+    rows = AeronPublicIDHistory.query.filter_by(user_id=user.id).order_by(
+        AeronPublicIDHistory.created_at.asc(), AeronPublicIDHistory.id.asc()
+    ).all()
+    original = next((r for r in rows if r.category == "original"), None)
+    if original:
+        return str(original.identifier)
+
+    # Compatibilidade com versões anteriores: o ID normal era guardado como
+    # categoria 'user'. Promovemos o mais antigo a ID original permanente.
+    legacy = next((r for r in rows if r.category == "user" and
+                   re.fullmatch(r"\d{2,4}", str(r.identifier)) and
+                   1 <= int(r.identifier) < 10000), None)
+    if legacy:
+        legacy.category = "original"
+        return str(legacy.identifier)
+
+    atual = str(getattr(user, "public_id", "") or "").strip()
+    normal = bool(re.fullmatch(r"\d{2,4}", atual) and 1 <= int(atual) < 10000)
+    if normal:
+        owner = User.query.filter(User.public_id == atual, User.id != user.id).first()
+        alias = AeronPublicIDHistory.query.filter_by(identifier=atual).first()
+        if not owner and (not alias or alias.user_id == user.id):
+            _aeron_record_public_id_history(user, atual, "original")
+            return atual
+
+    # Conta antiga já elevada sem registo do ID anterior: atribuir um ID-base
+    # único, sem reutilizar números atuais ou históricos. O ID interno não muda.
+    used = set()
+    for row in User.query.all():
+        value = str(getattr(row, "public_id", "") or "").strip()
+        if value.isdigit() and 1 <= int(value) < 10000:
+            used.add(int(value))
+    for row in AeronPublicIDHistory.query.all():
+        value = str(row.identifier or "").strip()
+        if value.isdigit() and 1 <= int(value) < 10000:
+            used.add(int(value))
+    number = max(used, default=0) + 1
+    original = f"{number:02d}"
+    _aeron_record_public_id_history(user, original, "original")
+    return original
+
+
+def _aeron_category_next_number(category):
+    """Gera o próximo número livre da categoria, considerando IDs atuais e aliases."""
+    if category == "verified":
+        minimum = 10001
+        valid = lambda value: value.isdigit() and int(value) >= minimum
+    elif category == "admin":
+        minimum = 3
+        valid = lambda value: value.isdigit() and int(value) >= minimum and value == str(int(value))
+    else:
+        minimum = 1
+        valid = lambda value: value.isdigit() and int(value) >= minimum
+    used = set()
+    for row in User.query.all():
+        value = str(getattr(row, "public_id", "") or "").strip()
+        if valid(value):
+            used.add(int(value))
+    for row in AeronPublicIDHistory.query.all():
+        value = str(row.identifier or "").strip()
+        if valid(value):
+            used.add(int(value))
+    return str(max(used, default=minimum - 1) + 1)
+
+
 def _aeron_assign_public_id(user, category=None):
-    """Atualiza o ID público por prioridade, preservando IDs antigos como aliases."""
+    """Define o ID público atual e conserva para sempre todos os IDs anteriores.
+
+    O ID original fica registado como categoria 'original'. IDs de verificado,
+    patrocinador e administrador são aliases temporários da mesma conta.
+    """
     if not user:
         return None
+
     categoria = _aeron_public_category(user, category)
     atual = str(getattr(user, "public_id", "") or "").strip()
 
+    # Exceções permanentes: conta principal e bot.
     if categoria == "bot":
         value = "2"
-    elif categoria == "admin" and user.id == 1:
+    elif user.id == 1:
         value = "1"
     else:
-        # Se a conta já teve esta categoria, recuperar o seu último ID dessa categoria
-        # quando não estiver atualmente ocupado por outra conta.
-        own_history = AeronPublicIDHistory.query.filter_by(user_id=user.id, category=categoria).order_by(
-            AeronPublicIDHistory.created_at.desc(), AeronPublicIDHistory.id.desc()
-        ).all()
-        value = None
-        for old in own_history:
-            occupied = User.query.filter(User.public_id == old.identifier, User.id != user.id).first()
-            other_alias = AeronPublicIDHistory.query.filter(
-                AeronPublicIDHistory.identifier == old.identifier,
-                AeronPublicIDHistory.user_id != user.id
-            ).first()
-            if not occupied and not other_alias:
-                value = old.identifier
-                break
-
-        if categoria == "admin":
-            valid = lambda x: str(x).isdigit() and int(x) >= 3 and str(x) == str(int(x))
-            if value is None and valid(atual):
-                collision = User.query.filter(User.public_id == atual, User.id != user.id).first()
-                alias_collision = AeronPublicIDHistory.query.filter_by(identifier=atual).filter(AeronPublicIDHistory.user_id != user.id).first()
-                if not collision and not alias_collision:
-                    value = atual
-            if value is None:
-                nums = [int(x.public_id) for x in User.query.filter(User.id != user.id).all() if valid(str(x.public_id or ""))]
-                nums += [int(x.identifier) for x in AeronPublicIDHistory.query.filter_by(category="admin").all() if valid(x.identifier)]
-                value = str(max([2] + nums) + 1)
-        elif categoria == "verified":
-            valid = lambda x: str(x).isdigit() and int(x) >= 10001
-            if value is None and valid(atual):
-                collision = User.query.filter(User.public_id == atual, User.id != user.id).first()
-                alias_collision = AeronPublicIDHistory.query.filter_by(identifier=atual).filter(AeronPublicIDHistory.user_id != user.id).first()
-                if not collision and not alias_collision:
-                    value = atual
-            if value is None:
-                nums = [int(x.public_id) for x in User.query.filter(User.id != user.id).all() if valid(str(x.public_id or ""))]
-                nums += [int(x.identifier) for x in AeronPublicIDHistory.query.filter_by(category="verified").all() if valid(x.identifier)]
-                value = str(max([10000] + nums) + 1)
-        elif categoria == "sponsor":
-            sponsor_model = globals().get("AeronSponsorRole")
-            grants = sponsor_model.query.filter_by(user_id=user.id).order_by(sponsor_model.created_at.desc()).all() if sponsor_model else []
-            agora = datetime.utcnow()
-            grant = next((g for g in grants if g.kind == "permanent" or (g.expires_at and g.expires_at > agora)), None)
-            if grant:
-                value = f"#{int(grant.public_number)}" if grant.kind == "temporary" else f"Patrocinador #{int(grant.public_number)}"
-            elif value is None:
-                match_atual = re.fullmatch(r"(?:Patrocinador\s*)?#([0-9]+)", atual, re.I)
-                value = f"Patrocinador #{int(match_atual.group(1))}" if match_atual else "Patrocinador #1"
+        original = _aeron_original_public_id(user)
+        if categoria == "user":
+            value = original
         else:
-            valid = lambda x: str(x).isdigit() and 1 <= int(x) < 10000 and str(x) == f"{int(x):02d}"
-            if value is None and valid(atual):
-                collision = User.query.filter(User.public_id == atual, User.id != user.id).first()
-                alias_collision = AeronPublicIDHistory.query.filter_by(identifier=atual).filter(AeronPublicIDHistory.user_id != user.id).first()
-                if not collision and not alias_collision:
+            # Recuperar o ID anteriormente usado nesta categoria, se estiver livre.
+            old_rows = AeronPublicIDHistory.query.filter_by(
+                user_id=user.id, category=categoria
+            ).order_by(AeronPublicIDHistory.created_at.desc(), AeronPublicIDHistory.id.desc()).all()
+            value = None
+            for old in old_rows:
+                occupied = User.query.filter(User.public_id == old.identifier, User.id != user.id).first()
+                other_alias = AeronPublicIDHistory.query.filter(
+                    AeronPublicIDHistory.identifier == old.identifier,
+                    AeronPublicIDHistory.user_id != user.id
+                ).first()
+                if not occupied and not other_alias:
+                    value = str(old.identifier)
+                    break
+
+            if value is None and categoria in ("verified", "admin"):
+                current_is_valid = (
+                    atual.isdigit() and
+                    ((categoria == "verified" and int(atual) >= 10001) or
+                     (categoria == "admin" and int(atual) >= 3 and atual == str(int(atual))))
+                )
+                current_owner = User.query.filter(User.public_id == atual, User.id != user.id).first() if atual else None
+                current_alias = AeronPublicIDHistory.query.filter_by(identifier=atual).filter(
+                    AeronPublicIDHistory.user_id != user.id
+                ).first() if atual else None
+                if current_is_valid and not current_owner and not current_alias:
                     value = atual
-            if value is None:
-                nums = [int(x.public_id) for x in User.query.filter(User.id != user.id).all() if valid(str(x.public_id or ""))]
-                nums += [int(x.identifier) for x in AeronPublicIDHistory.query.filter_by(category="user").all() if valid(x.identifier)]
-                value = f"{max([0] + nums) + 1:02d}"
+
+            if categoria == "verified":
+                if value is None:
+                    value = _aeron_category_next_number("verified")
+            elif categoria == "admin":
+                if value is None:
+                    value = _aeron_category_next_number("admin")
+            elif categoria == "sponsor":
+                sponsor_model = globals().get("AeronSponsorRole")
+                grants = sponsor_model.query.filter_by(user_id=user.id).order_by(
+                    sponsor_model.created_at.desc()
+                ).all() if sponsor_model else []
+                now = datetime.utcnow()
+                grant = next((g for g in grants if g.kind == "permanent" or
+                              (g.expires_at and g.expires_at > now)), None)
+                if grant:
+                    value = (f"#{int(grant.public_number)}" if grant.kind == "temporary"
+                             else f"Patrocinador #{int(grant.public_number)}")
+                elif value is None:
+                    value = "Patrocinador #1"
 
     if atual and atual != value:
-        if re.fullmatch(r"(?:Patrocinador #\d+|#\d+)", atual, re.I):
-            categoria_antiga = "sponsor"
+        # O ID original não é duplicado como alias de categoria; a linha original
+        # já é a referência permanente. Todos os restantes IDs são aliases.
+        if atual.isdigit() and 1 <= int(atual) < 10000:
+            old_category = "original"
+        elif re.fullmatch(r"(?:Patrocinador #\d+|#\d+)", atual, re.I):
+            old_category = "sponsor"
         elif atual.isdigit() and int(atual) >= 10001:
-            categoria_antiga = "verified"
+            old_category = "verified"
         elif atual == "1" or (atual.isdigit() and int(atual) >= 3 and atual == str(int(atual))):
-            categoria_antiga = "admin"
-        elif re.fullmatch(r"\d{2,4}", atual) and 1 <= int(atual) < 10000:
-            categoria_antiga = "user"
+            old_category = "admin"
         else:
-            categoria_antiga = categoria
-        _aeron_record_public_id_history(user, atual, categoria_antiga)
+            old_category = categoria
+        _aeron_record_public_id_history(user, atual, old_category)
+
+    # Também garante que o ID original existe antes de o perfil mudar de cargo.
+    if user.id != 1 and categoria != "bot":
+        _aeron_original_public_id(user)
     user.public_id = value
     return value
-
 
 def _aeron_public_id(user):
     if not user:
@@ -32472,42 +32547,51 @@ _aeron_public_ids_reconciled = False
 
 @app.before_request
 def _aeron_reconcile_public_ids_once():
-    """Corrige IDs atuais duplicados sem renumerar contas válidas nem perder aliases."""
+    """Inicializa IDs originais e corrige duplicados sem perder aliases históricos."""
     global _aeron_public_ids_reconciled
     if _aeron_public_ids_reconciled:
         return None
     try:
         contas = User.query.order_by(User.created_at.asc(), User.id.asc()).all()
-        vistos = set()
+        vistos = {}
         for conta in contas:
             categoria = _aeron_public_category(conta)
             atual = str(getattr(conta, "public_id", "") or "").strip()
-            if categoria == "admin" and conta.id == 1:
-                esperado = "1"
-            elif categoria == "bot":
-                esperado = "2"
-            else:
-                esperado = atual
+
+            # Registar o ID original antes de qualquer troca de categoria. Para
+            # contas já elevadas, tenta recuperar primeiro o alias normal antigo.
+            if conta.id != 1 and categoria != "bot":
+                _aeron_original_public_id(conta)
+
+            esperado = "1" if conta.id == 1 else ("2" if categoria == "bot" else atual)
             valid = bool(esperado)
-            if categoria == "admin" and conta.id != 1:
+            if conta.id == 1:
+                valid = True
+            elif categoria == "bot":
+                valid = True
+            elif categoria == "admin":
                 valid = atual.isdigit() and int(atual) >= 3 and atual == str(int(atual))
             elif categoria == "verified":
                 valid = atual.isdigit() and int(atual) >= 10001
             elif categoria == "sponsor":
                 valid = bool(re.fullmatch(r"(?:Patrocinador #\d+|#\d+)", atual, re.I))
-            elif categoria == "user":
-                valid = bool(re.fullmatch(r"\d{2,4}", atual) and 1 <= int(atual) < 10000)
+            else:
+                original = _aeron_original_public_id(conta)
+                valid = atual == original
+
             if esperado in vistos or not valid:
-                if atual:
-                    # Se o valor duplicado pertence já a outra conta, não criar alias ambíguo.
-                    owner = User.query.filter(User.public_id == atual, User.id != conta.id).first()
-                    if not owner:
-                        _aeron_record_public_id_history(conta, atual, categoria)
+                owner = User.query.filter(User.public_id == atual, User.id != conta.id).first() if atual else None
+                if atual and not owner:
+                    _aeron_record_public_id_history(conta, atual,
+                        "original" if re.fullmatch(r"\d{2,4}", atual) and 1 <= int(atual) < 10000 else categoria)
                 conta.public_id = None
                 _aeron_assign_public_id(conta)
             else:
                 conta.public_id = esperado
-            vistos.add(str(conta.public_id))
+                # Reaplicar atribuição para garantir que o original está guardado
+                # e que o valor atual coincide com o cargo realmente ativo.
+                _aeron_assign_public_id(conta)
+            vistos[str(conta.public_id)] = conta.id
         db.session.commit()
         _aeron_public_ids_reconciled = True
     except Exception:
