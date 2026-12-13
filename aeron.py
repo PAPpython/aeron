@@ -811,7 +811,17 @@ class User(db.Model):
         db.Boolean,
         default=False
     )
-    
+
+
+class AeronPublicIDHistory(db.Model):
+    """IDs públicos antigos: cada identificador histórico continua ligado à conta original."""
+    __tablename__ = "aeron_public_id_history"
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    identifier = db.Column(db.String(80), nullable=False, unique=True, index=True)
+    category = db.Column(db.String(20), nullable=False, default="user")
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
 from datetime import datetime
 
 
@@ -863,66 +873,104 @@ def _aeron_public_category(user, requested=None):
     return "user"
 
 
+def _aeron_record_public_id_history(user, identifier, category):
+    identifier = str(identifier or "").strip()
+    if not identifier:
+        return
+    # Nunca atribuir um identificador histórico que já pertence atualmente a outra conta.
+    current_owner = User.query.filter(User.public_id == identifier, User.id != user.id).first()
+    if current_owner:
+        return
+    existing = AeronPublicIDHistory.query.filter_by(identifier=identifier).first()
+    if existing:
+        return
+    db.session.add(AeronPublicIDHistory(user_id=user.id, identifier=identifier, category=category))
+
+
 def _aeron_assign_public_id(user, category=None):
-    """Atribui um identificador público sem alterar a chave interna User.id."""
+    """Atualiza o ID público por prioridade, preservando IDs antigos como aliases."""
     if not user:
         return None
     categoria = _aeron_public_category(user, category)
-    atual = str(getattr(user, "public_id", "") or "")
-    if categoria == "admin":
-        if user.id == 1:
-            value = "1"
-        elif atual.isdigit() and int(atual) >= 3 and atual == str(int(atual)):
-            value = atual
-        else:
-            usados = [
-                int(str(c.public_id)) for c in User.query.all()
-                if c.id != user.id
-                and _aeron_public_category(c) == "admin"
-                and str(getattr(c, "public_id", "") or "").isdigit()
-                and int(str(c.public_id)) >= 3
-            ]
-            value = str(max(usados, default=2) + 1)
-    elif categoria == "bot":
+    atual = str(getattr(user, "public_id", "") or "").strip()
+
+    if categoria == "bot":
         value = "2"
-    elif categoria == "verified":
-        if atual.isdigit() and int(atual) >= 10001:
-            value = atual
-        else:
-            usados = [
-                int(str(c.public_id)) for c in User.query.all()
-                if c.id != user.id
-                and _aeron_public_category(c) == "verified"
-                and str(getattr(c, "public_id", "") or "").isdigit()
-                and int(str(c.public_id)) >= 10001
-            ]
-            value = str(max(usados, default=10000) + 1)
-    elif categoria == "sponsor":
-        sponsor_model = globals().get("AeronSponsorRole")
-        grants = sponsor_model.query.filter_by(user_id=user.id).order_by(sponsor_model.created_at.desc()).all() if sponsor_model else []
-        agora = datetime.utcnow()
-        grant = next((g for g in grants if g.kind == "permanent" or (g.expires_at and g.expires_at > agora)), None)
-        if grant:
-            value = f"#{int(grant.public_number)}" if grant.kind == "temporary" else f"Patrocinador #{int(grant.public_number)}"
-        else:
-            # Compatibilidade com cargos antigos; estes serão normalizados para patrocinador permanente.
-            match_atual = re.fullmatch(r"(?:Patrocinador\s*)?#([0-9]+)", atual, re.I)
-            if match_atual:
-                value = f"Patrocinador #{int(match_atual.group(1))}"
-            else:
-                value = "Patrocinador #1"
+    elif categoria == "admin" and user.id == 1:
+        value = "1"
     else:
-        if atual.isdigit() and 1 <= int(atual) < 10000 and atual == f"{int(atual):02d}":
-            value = atual
+        # Se a conta já teve esta categoria, recuperar o seu último ID dessa categoria
+        # quando não estiver atualmente ocupado por outra conta.
+        own_history = AeronPublicIDHistory.query.filter_by(user_id=user.id, category=categoria).order_by(
+            AeronPublicIDHistory.created_at.desc(), AeronPublicIDHistory.id.desc()
+        ).all()
+        value = None
+        for old in own_history:
+            occupied = User.query.filter(User.public_id == old.identifier, User.id != user.id).first()
+            other_alias = AeronPublicIDHistory.query.filter(
+                AeronPublicIDHistory.identifier == old.identifier,
+                AeronPublicIDHistory.user_id != user.id
+            ).first()
+            if not occupied and not other_alias:
+                value = old.identifier
+                break
+
+        if categoria == "admin":
+            valid = lambda x: str(x).isdigit() and int(x) >= 3 and str(x) == str(int(x))
+            if value is None and valid(atual):
+                collision = User.query.filter(User.public_id == atual, User.id != user.id).first()
+                alias_collision = AeronPublicIDHistory.query.filter_by(identifier=atual).filter(AeronPublicIDHistory.user_id != user.id).first()
+                if not collision and not alias_collision:
+                    value = atual
+            if value is None:
+                nums = [int(x.public_id) for x in User.query.filter(User.id != user.id).all() if valid(str(x.public_id or ""))]
+                nums += [int(x.identifier) for x in AeronPublicIDHistory.query.filter_by(category="admin").all() if valid(x.identifier)]
+                value = str(max([2] + nums) + 1)
+        elif categoria == "verified":
+            valid = lambda x: str(x).isdigit() and int(x) >= 10001
+            if value is None and valid(atual):
+                collision = User.query.filter(User.public_id == atual, User.id != user.id).first()
+                alias_collision = AeronPublicIDHistory.query.filter_by(identifier=atual).filter(AeronPublicIDHistory.user_id != user.id).first()
+                if not collision and not alias_collision:
+                    value = atual
+            if value is None:
+                nums = [int(x.public_id) for x in User.query.filter(User.id != user.id).all() if valid(str(x.public_id or ""))]
+                nums += [int(x.identifier) for x in AeronPublicIDHistory.query.filter_by(category="verified").all() if valid(x.identifier)]
+                value = str(max([10000] + nums) + 1)
+        elif categoria == "sponsor":
+            sponsor_model = globals().get("AeronSponsorRole")
+            grants = sponsor_model.query.filter_by(user_id=user.id).order_by(sponsor_model.created_at.desc()).all() if sponsor_model else []
+            agora = datetime.utcnow()
+            grant = next((g for g in grants if g.kind == "permanent" or (g.expires_at and g.expires_at > agora)), None)
+            if grant:
+                value = f"#{int(grant.public_number)}" if grant.kind == "temporary" else f"Patrocinador #{int(grant.public_number)}"
+            elif value is None:
+                match_atual = re.fullmatch(r"(?:Patrocinador\s*)?#([0-9]+)", atual, re.I)
+                value = f"Patrocinador #{int(match_atual.group(1))}" if match_atual else "Patrocinador #1"
         else:
-            usados = []
-            for c in User.query.all():
-                if c.id == user.id or _aeron_public_category(c) != "user":
-                    continue
-                valor = str(getattr(c, "public_id", "") or "")
-                if valor.isdigit() and 1 <= int(valor) < 10000:
-                    usados.append(int(valor))
-            value = f"{max(usados, default=0) + 1:02d}"
+            valid = lambda x: str(x).isdigit() and 1 <= int(x) < 10000 and str(x) == f"{int(x):02d}"
+            if value is None and valid(atual):
+                collision = User.query.filter(User.public_id == atual, User.id != user.id).first()
+                alias_collision = AeronPublicIDHistory.query.filter_by(identifier=atual).filter(AeronPublicIDHistory.user_id != user.id).first()
+                if not collision and not alias_collision:
+                    value = atual
+            if value is None:
+                nums = [int(x.public_id) for x in User.query.filter(User.id != user.id).all() if valid(str(x.public_id or ""))]
+                nums += [int(x.identifier) for x in AeronPublicIDHistory.query.filter_by(category="user").all() if valid(x.identifier)]
+                value = f"{max([0] + nums) + 1:02d}"
+
+    if atual and atual != value:
+        if re.fullmatch(r"(?:Patrocinador #\d+|#\d+)", atual, re.I):
+            categoria_antiga = "sponsor"
+        elif atual.isdigit() and int(atual) >= 10001:
+            categoria_antiga = "verified"
+        elif atual == "1" or (atual.isdigit() and int(atual) >= 3 and atual == str(int(atual))):
+            categoria_antiga = "admin"
+        elif re.fullmatch(r"\d{2,4}", atual) and 1 <= int(atual) < 10000:
+            categoria_antiga = "user"
+        else:
+            categoria_antiga = categoria
+        _aeron_record_public_id_history(user, atual, categoria_antiga)
     user.public_id = value
     return value
 
@@ -970,7 +1018,7 @@ def _aeron_cleanup_expired_sponsors():
     for uid in affected:
         conta = User.query.get(uid)
         if conta and not sponsor_model.query.filter_by(user_id=uid, kind="permanent").first():
-            _aeron_assign_public_id(conta, "user")
+            _aeron_assign_public_id(conta)
     db.session.commit()
 
 
@@ -1010,11 +1058,18 @@ def _aeron_resolve_public_user(identifier):
     if user:
         return user
 
+    historical = AeronPublicIDHistory.query.filter(db.func.lower(AeronPublicIDHistory.identifier) == raw.lower()).first()
+    if historical:
+        return db.session.get(User, historical.user_id)
+
     normalized = _aeron_normalize_public_identifier(raw)
     if normalized and normalized.lower() != raw.lower():
         user = User.query.filter(db.func.lower(User.public_id) == normalized.lower()).first()
         if user:
             return user
+        historical = AeronPublicIDHistory.query.filter(db.func.lower(AeronPublicIDHistory.identifier) == normalized.lower()).first()
+        if historical:
+            return db.session.get(User, historical.user_id)
 
     # Pesquisa explícita por nome de utilizador, sem expor nem procurar emails.
     username = raw[1:] if raw.startswith("@") else raw
@@ -9920,18 +9975,22 @@ def aeron_admin_toggle_verified(user_identifier):
     if not target:
         return jsonify(error="Utilizador não encontrado."), 404
     data = request.get_json(silent=True) or {}
-    verified = bool(data.get("verified"))
+    verified_value = data.get("verified")
+    verified = verified_value is True or str(verified_value).strip().lower() in ("1", "true", "yes", "on")
     badge = AeronVerifiedBadge.query.filter_by(user_id=target.id).first()
     if verified and not badge:
         db.session.add(AeronVerifiedBadge(user_id=target.id, reason="Atribuído manualmente pela administração"))
-        _aeron_assign_public_id(target, "verificado")
     elif not verified and badge:
         db.session.delete(badge)
         extra = UserProfileExtra.query.filter_by(user_id=target.id).first()
         role = str(getattr(extra, "public_role", "") or "").lower() if extra else ""
         if extra and role in ("verificado", "verified"):
             extra.public_role = None
-        _aeron_assign_public_id(target, "patrocinador" if role in ("patrocinador", "sponsor") else "user")
+        db.session.flush()
+        _aeron_assign_public_id(target)
+    if verified and not badge:
+        db.session.flush()
+        _aeron_assign_public_id(target)
     db.session.commit()
     return jsonify(status="ok", verified=verified, message=("Selo de verificado atribuído." if verified else "Selo de verificado removido."))
 
@@ -9956,10 +10015,11 @@ def aeron_admin_profile_role():
     if role in ("admin", "moderator", "user"):
         if target.id == 1 and role != "admin": return jsonify(error="Não podes retirar o cargo de uma conta principal de administração."), 403
         target.role = role
-        extra.public_role = valid[role]
+        extra.public_role = None
         if role == "user" and "AeronSponsorRole" in globals():
             AeronSponsorRole.query.filter_by(user_id=uid).delete(synchronize_session=False)
-        _aeron_assign_public_id(target, role)
+        db.session.flush()
+        _aeron_assign_public_id(target)
     else:
         if role == "patrocinador" and "AeronSponsorRole" in globals():
             AeronSponsorRole.query.filter_by(user_id=uid).delete(synchronize_session=False)
@@ -9969,10 +10029,11 @@ def aeron_admin_profile_role():
             extra.public_role = None
         else:
             extra.public_role = valid[role]
-        _aeron_assign_public_id(target, role)
         if role == "verificado":
             badge = AeronVerifiedBadge.query.filter_by(user_id=uid).first()
             if not badge: db.session.add(AeronVerifiedBadge(user_id=uid, reason="Cargo atribuído manualmente pela administração"))
+        db.session.flush()
+        _aeron_assign_public_id(target)
     db.session.commit()
     return jsonify(status="ok", message=f"Cargo {valid[role]} atribuído a @{target.username}.")
 
@@ -9993,7 +10054,8 @@ def aeron_admin_manage_sponsors():
         extra = UserProfileExtra.query.filter_by(user_id=target.id).first()
         if extra and str(extra.public_role or "").lower() in ("patrocinador", "sponsor"):
             extra.public_role = None
-        _aeron_assign_public_id(target, "user")
+        db.session.flush()
+        _aeron_assign_public_id(target)
         db.session.commit()
         return jsonify(status="ok", message=f"Cargo de patrocinador retirado de @{target.username}. ID normal restaurado: {target.public_id}.")
     kind = str(data.get("kind") or "temporary").lower()
@@ -29521,9 +29583,10 @@ async function api(url,opts={}){const r=await fetch(url,{credentials:'same-origi
 async function uploadAutoImage(file){if(!file)return '';const fd=new FormData();fd.append('image',file);const r=await fetch('/api/auto/upload-image',{method:'POST',credentials:'same-origin',body:fd});let d={};try{d=await r.json()}catch(_){}if(!r.ok)throw new Error(d.error||'Falha ao carregar imagem.');if(d.storage!=='cloudinary'||!String(d.image_url||'').startsWith('https://res.cloudinary.com/'))throw new Error('A imagem não foi confirmada no Cloudinary. Nada foi guardado.');return d.image_url}
 async function formDataWithUploadedImage(form,fileField,urlField){const fd=new FormData(form);const data=Object.fromEntries(fd.entries());const file=fd.get(fileField);delete data[fileField];if(file&&file.size)data[urlField]=await uploadAutoImage(file);return data}
 document.querySelectorAll('[data-tab]').forEach(b=>b.addEventListener('click',()=>{document.querySelectorAll('[data-tab]').forEach(x=>x.classList.toggle('active',x===b));document.querySelectorAll('.panel').forEach(x=>x.classList.toggle('active',x.id==='panel-'+b.dataset.tab));if(b.dataset.tab==='garage')loadGarage();if(b.dataset.tab==='wishlist')loadWishlist();if(b.dataset.tab==='clubs')loadClubs();if(b.dataset.tab==='groups')loadGroups();if(b.dataset.tab==='market')loadMarket();if(b.dataset.tab==='news')loadNews('all')}));
-function cardVehicle(v,collection){const img=v.photo_url||'';return `<article class="card">${img?`<img class="item-img" src="${esc(img)}" alt="${esc(v.make)} ${esc(v.model)}" loading="lazy">`:`<div class="item-img" style="display:grid;place-items:center;color:#7890ad">Imagem não disponível</div>`}<h3>${esc(v.make)} ${esc(v.model)}</h3><span class="tag">${esc(v.year||'Ano não indicado')}</span> ${v.version?`<span class="tag">${esc(v.version)}</span>`:''}<p class="muted">${esc(v.description||'')}</p><button class="btn danger" onclick="deleteVehicle(${v.id},'${collection}')">Remover</button></article>`}
+function cardVehicle(v,collection){const img=v.photo_url||'';return `<article class="card">${img?`<img class="item-img" src="${esc(img)}" alt="${esc(v.make)} ${esc(v.model)}" loading="lazy">`:`<div class="item-img" style="display:grid;place-items:center;color:#7890ad">Imagem não disponível</div>`}<h3>${esc(v.make)} ${esc(v.model)}</h3><span class="tag">${esc(v.year||'Ano não indicado')}</span> ${v.version?`<span class="tag">${esc(v.version)}</span>`:''}<p class="muted">${esc(v.description||'')}</p><div class="actions"><button class="btn" onclick="editVehicle(${v.id},'${collection}')">✏️ Alterar</button><button class="btn danger" onclick="deleteVehicle(${v.id},'${collection}')">Remover</button></div></article>`}
 async function loadGarage(){const box=document.getElementById('garage-list');box.innerHTML='<div class="empty">A carregar a garagem...</div>';try{const d=await api('/api/garage?collection=owned');box.innerHTML=d.items.length?d.items.map(v=>cardVehicle(v,'owned')).join(''):'<div class="empty">Ainda não adicionaste carros à tua garagem.</div>'}catch(e){box.innerHTML='<div class="empty">'+esc(e.message)+'</div>'}}
 async function loadWishlist(){const box=document.getElementById('wish-list');box.innerHTML='<div class="empty">A carregar a lista de desejos...</div>';try{const d=await api('/api/garage?collection=wishlist');box.innerHTML=d.items.length?d.items.map(v=>cardVehicle(v,'wishlist')).join(''):'<div class="empty">A tua lista de desejos está vazia.</div>'}catch(e){box.innerHTML='<div class="empty">'+esc(e.message)+'</div>'}}
+async function editVehicle(id,collection){try{const d=await api('/api/garage?collection='+encodeURIComponent(collection));const v=d.items.find(x=>Number(x.id)===Number(id));if(!v)throw new Error('Veículo não encontrado.');const make=prompt('Marca:',v.make||'');if(make===null)return;const model=prompt('Modelo:',v.model||'');if(model===null)return;const year=prompt('Ano:',v.year??'');if(year===null)return;const version=prompt('Versão:',v.version||'');if(version===null)return;const description=prompt('Descrição / notas:',v.description||'');if(description===null)return;let photo_url=prompt('URL da fotografia (deixa vazio para remover):',v.photo_url||'');if(photo_url===null)return;if(confirm('Queres selecionar e carregar uma nova fotografia do teu dispositivo?')){const picker=document.createElement('input');picker.type='file';picker.accept='image/png,image/jpeg,image/webp,image/gif';const file=await new Promise(resolve=>{picker.onchange=()=>resolve(picker.files&&picker.files[0]?picker.files[0]:null);picker.addEventListener('cancel',()=>resolve(null),{once:true});picker.click()});if(file)photo_url=await uploadAutoImage(file)}await api('/api/garage/'+id,{method:'PATCH',body:JSON.stringify({make,model,year,version,description,photo_url})});collection==='owned'?loadGarage():loadWishlist();alert('Veículo atualizado com sucesso.')}catch(e){alert(e.message)}}
 async function deleteVehicle(id,collection){if(!confirm('Queres remover este veículo?'))return;await api('/api/garage/'+id,{method:'DELETE'});collection==='owned'?loadGarage():loadWishlist()}
 async function submitVehicle(form,collection){const data=await formDataWithUploadedImage(form,'photo_file','photo_url');data.collection=collection;/* Sem imagem automática ambígua: usar apenas ficheiro carregado ou URL indicado pelo utilizador. */const d=await api('/api/garage',{method:'POST',body:JSON.stringify(data)});form.reset();collection==='owned'?loadGarage():loadWishlist()}
 document.getElementById('garage-form').addEventListener('submit',e=>{e.preventDefault();submitVehicle(e.target,'owned').catch(x=>alert(x.message))});document.getElementById('wish-form').addEventListener('submit',e=>{e.preventDefault();submitVehicle(e.target,'wishlist').catch(x=>alert(x.message))});
@@ -32409,73 +32472,47 @@ _aeron_public_ids_reconciled = False
 
 @app.before_request
 def _aeron_reconcile_public_ids_once():
-    """Repara apenas IDs públicos em falta/legados; nunca renumera contas existentes."""
+    """Corrige IDs atuais duplicados sem renumerar contas válidas nem perder aliases."""
     global _aeron_public_ids_reconciled
     if _aeron_public_ids_reconciled:
         return None
     try:
-        contas = User.query.order_by(User.id.asc()).all()
-        if not contas:
-            _aeron_public_ids_reconciled = True
-            return None
-
-        usados = set()
-        # Primeiro reservar identificadores das contas especiais reais, sem usar
-        # a chave interna 2 como critério de bot.
+        contas = User.query.order_by(User.created_at.asc(), User.id.asc()).all()
+        vistos = set()
         for conta in contas:
             categoria = _aeron_public_category(conta)
             atual = str(getattr(conta, "public_id", "") or "").strip()
-            if conta.id == 1:
-                conta.public_id = "1"
-                usados.add("1")
+            if categoria == "admin" and conta.id == 1:
+                esperado = "1"
             elif categoria == "bot":
-                conta.public_id = "2"
-                usados.add("2")
-            elif categoria == "admin" and atual.isdigit() and int(atual) >= 3 and atual not in usados:
-                usados.add(atual)
-            elif categoria == "verified" and atual.isdigit() and int(atual) >= 10001 and atual not in usados:
-                usados.add(atual)
-            elif categoria == "sponsor" and re.fullmatch(r"(?:Patrocinador #\d+|#\d+)", atual, re.I):
-                usados.add(atual.lower())
-
-        # Preservar todos os IDs normais válidos e únicos (01, 02, 03...).
-        for conta in contas:
-            if conta.id == 1 or _aeron_public_category(conta) != "user":
-                continue
-            atual = str(getattr(conta, "public_id", "") or "").strip()
-            if re.fullmatch(r"\d{2,4}", atual) and 1 <= int(atual) < 10000 and atual not in usados:
-                usados.add(atual)
-            elif atual == "2" and "02" not in usados:
-                conta.public_id = "02"
-                usados.add("02")
-            elif re.fullmatch(r"\d{2,4}", atual) and 1 <= int(atual) < 10000:
-                # ID duplicado legado: libertar apenas esta conta para receber
-                # o próximo identificador livre, sem mexer nos restantes.
+                esperado = "2"
+            else:
+                esperado = atual
+            valid = bool(esperado)
+            if categoria == "admin" and conta.id != 1:
+                valid = atual.isdigit() and int(atual) >= 3 and atual == str(int(atual))
+            elif categoria == "verified":
+                valid = atual.isdigit() and int(atual) >= 10001
+            elif categoria == "sponsor":
+                valid = bool(re.fullmatch(r"(?:Patrocinador #\d+|#\d+)", atual, re.I))
+            elif categoria == "user":
+                valid = bool(re.fullmatch(r"\d{2,4}", atual) and 1 <= int(atual) < 10000)
+            if esperado in vistos or not valid:
+                if atual:
+                    # Se o valor duplicado pertence já a outra conta, não criar alias ambíguo.
+                    owner = User.query.filter(User.public_id == atual, User.id != conta.id).first()
+                    if not owner:
+                        _aeron_record_public_id_history(conta, atual, categoria)
                 conta.public_id = None
-
-        # Atribuir apenas os valores em falta, inválidos ou duplicados.
-        for conta in contas:
-            categoria = _aeron_public_category(conta)
-            atual = str(getattr(conta, "public_id", "") or "").strip()
-            if conta.id == 1 or categoria == "bot":
-                continue
-            if categoria == "user" and re.fullmatch(r"\d{2,4}", atual) and 1 <= int(atual) < 10000:
-                continue
-            if categoria == "admin" and atual.isdigit() and int(atual) >= 3:
-                continue
-            if categoria == "verified" and atual.isdigit() and int(atual) >= 10001:
-                continue
-            if categoria == "sponsor" and re.fullmatch(r"(?:Patrocinador #\d+|#\d+)", atual, re.I):
-                continue
-            novo = _aeron_assign_public_id(conta)
-            if novo:
-                usados.add(str(novo))
-
+                _aeron_assign_public_id(conta)
+            else:
+                conta.public_id = esperado
+            vistos.add(str(conta.public_id))
         db.session.commit()
         _aeron_public_ids_reconciled = True
     except Exception:
         db.session.rollback()
-        app.logger.exception("Não foi possível reconciliar os IDs públicos AERON sem renumerar contas.")
+        app.logger.exception("Não foi possível reconciliar os IDs públicos AERON sem perder a identidade das contas.")
     return None
 
 def _aeron_special_group_eligible(user):
