@@ -10055,19 +10055,24 @@ def aeron_admin_toggle_verified(user_identifier):
     badge = AeronVerifiedBadge.query.filter_by(user_id=target.id).first()
     if verified and not badge:
         db.session.add(AeronVerifiedBadge(user_id=target.id, reason="Atribuído manualmente pela administração"))
-    elif not verified and badge:
-        db.session.delete(badge)
+    elif not verified:
+        # Limpar todas as fontes do estado de verificado, incluindo dados antigos.
+        if badge:
+            db.session.delete(badge)
         extra = UserProfileExtra.query.filter_by(user_id=target.id).first()
-        role = str(getattr(extra, "public_role", "") or "").lower() if extra else ""
-        if extra and role in ("verificado", "verified"):
+        if extra and str(getattr(extra, "public_role", "") or "").strip().lower() in ("verificado", "verified"):
             extra.public_role = None
+        if str(getattr(target, "role", "") or "").strip().lower() in ("verificado", "verified"):
+            target.role = "user"
         db.session.flush()
         _aeron_assign_public_id(target)
     if verified and not badge:
         db.session.flush()
         _aeron_assign_public_id(target)
     db.session.commit()
-    return jsonify(status="ok", verified=verified, message=("Selo de verificado atribuído." if verified else "Selo de verificado removido."))
+    return jsonify(status="ok", verified=verified, public_id=target.public_id,
+                   message=("Selo de verificado atribuído." if verified else
+                            f"Selo de verificado removido. ID atual restaurado: {target.public_id}."))
 
 @app.route("/admin/profile-role", methods=["POST"])
 def aeron_admin_profile_role():
@@ -10091,6 +10096,8 @@ def aeron_admin_profile_role():
         if target.id == 1 and role != "admin": return jsonify(error="Não podes retirar o cargo de uma conta principal de administração."), 403
         target.role = role
         extra.public_role = None
+        if role in ("user", "moderator"):
+            AeronVerifiedBadge.query.filter_by(user_id=uid).delete(synchronize_session=False)
         if role == "user" and "AeronSponsorRole" in globals():
             AeronSponsorRole.query.filter_by(user_id=uid).delete(synchronize_session=False)
         db.session.flush()
