@@ -34088,15 +34088,10 @@ def aeron_voice_rooms_page():
     if not user: return redirect("/login")
     turn_urls = [x.strip() for x in (os.environ.get("AERON_TURN_URLS") or os.environ.get("AERON_TURN_URL") or "").split(",") if x.strip()]
     ice_servers = [
-        # STUN oficial do Metered, além de alternativas públicas.
-        {"urls": "stun:stun.relay.metered.ca:80"},
         {"urls": "stun:stun.l.google.com:19302"},
         {"urls": "stun:stun.cloudflare.com:3478"},
         {"urls": "stun:global.stun.twilio.com:3478"}
     ]
-    # Modo de diagnóstico: definir AERON_FORCE_TURN=1 no Render força
-    # candidatos relay apenas nesta página de chamadas privadas.
-    force_turn = (os.environ.get("AERON_FORCE_TURN") or "").strip().lower() in ("1", "true", "yes", "on")
     turn_user = (os.environ.get("AERON_TURN_USERNAME") or "").strip()
     turn_credential = os.environ.get("AERON_TURN_CREDENTIAL") or ""
     if turn_urls and turn_user and turn_credential:
@@ -34217,215 +34212,99 @@ def aeron_private_call_end(call_id):
     call.status="ended"; call.ended_at=datetime.utcnow(); db.session.commit()
     return jsonify(status="ok")
 
+# Token LiveKit: assinado no servidor com HS256, sem expor o segredo ao browser.
+def _aeron_livekit_token(identity, room_name, ttl_seconds=3600):
+    api_key = (os.environ.get("LIVEKIT_API_KEY") or "").strip()
+    api_secret = (os.environ.get("LIVEKIT_API_SECRET") or "").strip()
+    if not api_key or not api_secret:
+        raise RuntimeError("LIVEKIT_API_KEY e LIVEKIT_API_SECRET têm de estar configuradas no Render.")
+    now = int(time.time())
+    header = {"alg": "HS256", "typ": "JWT"}
+    payload = {
+        "iss": api_key,
+        "sub": str(identity),
+        "nbf": now - 5,
+        "iat": now,
+        "exp": now + int(ttl_seconds),
+        "video": {
+            "roomJoin": True,
+            "room": str(room_name),
+            "canPublish": True,
+            "canSubscribe": True,
+            "canPublishData": True
+        }
+    }
+    def enc(value):
+        raw = json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+    signing_input = enc(header) + "." + enc(payload)
+    signature = hmac.new(api_secret.encode("utf-8"), signing_input.encode("ascii"), hashlib.sha256).digest()
+    return signing_input + "." + base64.urlsafe_b64encode(signature).rstrip(b"=").decode("ascii")
+
+
+@app.route("/api/aeron/private-calls/<call_id>/livekit-token", methods=["POST"])
+def aeron_private_call_livekit_token(call_id):
+    user = _aeron_current_user()
+    if not user:
+        return _aeron_auto_json_error("Inicia sessão.", 401)
+    call = db.session.get(AeronPrivateCall, call_id)
+    if not call or user.id not in (call.caller_id, call.callee_id):
+        return _aeron_auto_json_error("Chamada não encontrada.", 404)
+    if call.status != "active":
+        return _aeron_auto_json_error("A chamada ainda não foi aceite ou já terminou.", 409)
+    livekit_url = (os.environ.get("LIVEKIT_URL") or "").strip()
+    if not livekit_url:
+        return _aeron_auto_json_error("LIVEKIT_URL não está configurado no servidor.", 503)
+    try:
+        token = _aeron_livekit_token(user.id, "aeron-private-" + call.id)
+    except Exception as exc:
+        app.logger.exception("Falha ao criar token LiveKit para chamada privada")
+        return _aeron_auto_json_error(str(exc), 503)
+    return jsonify(status="ok", url=livekit_url, token=token, room="aeron-private-" + call.id,
+                   identity=str(user.id), mode=call.mode)
+
+
 @app.route("/private-call/<call_id>", methods=["GET"])
 def aeron_private_call_page(call_id):
-    user=_aeron_current_user()
-    if not user: return redirect("/login")
-    call=db.session.get(AeronPrivateCall,call_id)
-    if not call or user.id not in (call.caller_id,call.callee_id): return "Chamada não encontrada.",404
-    peer_id=call.callee_id if user.id==call.caller_id else call.caller_id
-    peer=db.session.get(User,peer_id)
-    home_url_json = json.dumps(_aeron_home_url())
-    # TURN opcional para redes/NAT em que uma ligação apenas com STUN não chega.
-    turn_urls = [x.strip() for x in (os.environ.get("AERON_TURN_URLS") or os.environ.get("AERON_TURN_URL") or "").split(",") if x.strip()]
-    ice_servers = [
-        {"urls": "stun:stun.l.google.com:19302"},
-        {"urls": "stun:stun.cloudflare.com:3478"},
-        {"urls": "stun:global.stun.twilio.com:3478"}
-    ]
-    turn_user = (os.environ.get("AERON_TURN_USERNAME") or "").strip()
-    turn_credential = os.environ.get("AERON_TURN_CREDENTIAL") or ""
-    if turn_urls and turn_user and turn_credential:
-        ice_servers.append({"urls": turn_urls, "username": turn_user, "credential": turn_credential})
-    force_turn = (
-        os.environ.get("AERON_FORCE_TURN", "0").strip().lower()
-        in ("1", "true", "yes", "on")
-    )
-    ice_servers_json = json.dumps(ice_servers)
-    return render_template_string(r'''<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Chamada AERON</title><style>*{box-sizing:border-box}html{min-height:100%;background:#080d18}body{margin:0;background:radial-gradient(ellipse at top,#142844 0%,#080d18 62%);color:#eef4ff;font:15px Arial,sans-serif;min-height:100vh;min-height:100dvh;padding:env(safe-area-inset-top) 12px env(safe-area-inset-bottom);display:flex;align-items:center;justify-content:center}.card{width:min(980px,100%);min-height:min(760px,calc(100dvh - 24px));background:rgba(16,29,48,.96);border:1px solid #806d3b;border-radius:22px;padding:clamp(14px,3vw,26px);text-align:center;display:flex;flex-direction:column;justify-content:center;box-shadow:0 20px 70px #0008}.brand{color:#e7c96d;font-size:12px;letter-spacing:3px;font-weight:800}.card h1{font-size:clamp(23px,5vw,34px);margin:9px 0}.muted{color:#a9bad1;line-height:1.55}.stage{position:relative;width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:18px auto;min-height:180px}.video-wrap{position:relative;min-width:0;background:#020617;border:1px solid #293d59;border-radius:16px;overflow:hidden;min-height:180px;display:grid;place-items:center}.video{display:block;width:100%;height:clamp(180px,42vh,440px);max-height:440px;background:#020617;object-fit:cover}.video-label{position:absolute;left:10px;bottom:10px;background:#07101dcc;color:#eaf1fb;padding:6px 9px;border-radius:8px;font-size:12px;z-index:2}.controls{display:flex;justify-content:center;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0}.btn{border:1px solid #425976;border-radius:13px;padding:13px 17px;min-height:46px;cursor:pointer;background:#263b59;color:white;font-weight:700;font-size:14px}.btn:active{transform:scale(.98)}.red{background:#a92d36;border-color:#e05b64}.gold{background:#e4c46a;color:#111827;border-color:#e4c46a}.help{font-size:12px;max-width:620px;margin:8px auto 0}.status{background:#0a1627;border:1px solid #304762;border-radius:12px;padding:11px 13px;overflow-wrap:anywhere}button:focus-visible{outline:3px solid #e4c46a;outline-offset:3px}@media(max-width:620px){body{padding:env(safe-area-inset-top) 8px env(safe-area-inset-bottom)}.card{min-height:calc(100dvh - 16px);border-radius:16px;padding:14px 10px}.stage{grid-template-columns:1fr;gap:9px;margin:12px auto}.video-wrap{min-height:150px}.video{height:clamp(150px,30vh,270px);max-height:270px}.controls{gap:7px}.btn{flex:1 1 calc(50% - 8px);padding:12px 9px;font-size:13px}.btn.red{flex-basis:100%}.help{font-size:11px}}@media(max-height:520px) and (orientation:landscape){.card{min-height:unset}.stage{grid-template-columns:repeat(2,minmax(0,1fr));margin:8px auto}.video-wrap{min-height:120px}.video{height:38vh;min-height:120px}.card h1{font-size:22px;margin:4px}}</style><main class="card"><div class="brand">A E R O N · PRIVATE CONNECTION</div><h1 id="heading">📞 Chamada AERON</h1><p id="status" class="muted status" role="status" aria-live="polite">A preparar ligação com '''+str(escape(peer.username))+'''…</p><div class="stage"><div class="video-wrap"><video id="remote" class="video" autoplay playsinline muted controls></video><span class="video-label">Outro participante</span></div><div class="video-wrap"><video id="local" class="video" autoplay playsinline muted></video><span class="video-label">A tua câmara</span></div></div><audio id="remote-audio" autoplay playsinline></audio><div class="controls"><button id="enable-audio" class="btn gold">🔊 Ativar som</button><button id="mute" class="btn">🎙️ Mutar</button><button id="camera" class="btn">📷 Ligar câmara</button><button id="switch-camera" class="btn" style="display:none">🔄 Trocar câmara</button><button id="end" class="btn red">☎️ Desligar chamada</button></div><p class="muted help">Mantém esta página aberta. Permite o acesso ao microfone e à câmara nas definições do navegador. Para redes restritivas poderá ser necessário configurar TURN no Render.</p></main><script>
-const CALL_ID='''+json.dumps(call.id)+''',MODE='''+json.dumps(call.mode)+''',IS_CALLER='''+json.dumps(user.id==call.caller_id)+''',HOME_URL='''+home_url_json+''',ICE_SERVERS='''+ice_servers_json+''',FORCE_TURN='''+json.dumps(force_turn)+''';
-let pc=null,stream=null,cameraStream=null,audioTransceiver=null,videoTransceiver=null,timer=null,muted=false,cam=false,frontCamera=true,endedLocally=false,tonePlayed=false,polling=false,remoteReady=false,pendingIce=[];
-let iceRestartAttempted=false;
-const $=id=>document.getElementById(id);
-function playHangupTone(){if(tonePlayed)return;tonePlayed=true;try{const C=window.AudioContext||window.webkitAudioContext;if(!C)return;const c=new C(),o=c.createOscillator(),g=c.createGain();o.type='sine';o.frequency.value=425;g.gain.setValueAtTime(.0001,c.currentTime);g.gain.exponentialRampToValueAtTime(.12,c.currentTime+.03);g.gain.setValueAtTime(.12,c.currentTime+.22);g.gain.exponentialRampToValueAtTime(.0001,c.currentTime+.42);o.connect(g);g.connect(c.destination);o.start();o.stop(c.currentTime+.44);o.onended=()=>c.close()}catch(e){}}
-async function api(url,opts={}){const r=await fetch(url,{credentials:'same-origin',cache:'no-store',...opts,headers:{'Content-Type':'application/json',...(opts.headers||{})}});let d={};try{d=await r.json()}catch(e){}if(!r.ok)throw Error(d.error||d.msg||('Pedido recusado (HTTP '+r.status+').'));return d}
-async function send(type,payload){return api('/api/aeron/private-calls/'+CALL_ID+'/signals',{method:'POST',body:JSON.stringify({type,payload})})}
-async function addRemoteIce(candidate){if(!candidate)return;if(!remoteReady||!pc||!pc.remoteDescription){pendingIce.push(candidate);return}try{await pc.addIceCandidate(candidate)}catch(e){console.warn('ICE candidate rejeitado:',e)}}
-async function flushRemoteIce(){if(!pc||!pc.remoteDescription)return;remoteReady=true;const queue=pendingIce.splice(0);for(const candidate of queue){try{await pc.addIceCandidate(candidate)}catch(e){console.warn('ICE pendente rejeitado:',e)}}}
-async function handleSignal(signal){if(signal.type==='offer'){if(!pc)throw Error('A ligação ainda não está preparada.');await pc.setRemoteDescription(signal.payload);await flushRemoteIce();const answer=await pc.createAnswer();await pc.setLocalDescription(answer);await send('answer',pc.localDescription)}else if(signal.type==='answer'){if(pc&&pc.signalingState!=='stable'){await pc.setRemoteDescription(signal.payload);await flushRemoteIce()}}else if(signal.type==='ice'){await addRemoteIce(signal.payload)}}
-function attachRemoteTrack(track, incomingStream=null){
-  if(!track)return;
-  if(track.kind==='video'){
-    const video=$('remote');
-    video.autoplay=true;video.playsInline=true;video.muted=true;
-    video.setAttribute('autoplay','');video.setAttribute('playsinline','');
-    let target=incomingStream;
-    if(!target){
-      if(!window.aeronRemoteVideoStream)window.aeronRemoteVideoStream=new MediaStream();
-      target=window.aeronRemoteVideoStream;
-      if(!target.getTracks().some(t=>t.id===track.id))target.addTrack(track);
-    }else{
-      window.aeronRemoteVideoStream=target;
-    }
-    if(video.srcObject!==target)video.srcObject=target;
-    const playVideo=()=>{
-      if(video.srcObject!==target)video.srcObject=target;
-      video.play().then(()=>{
-        $('status').textContent='Vídeo do outro participante recebido.';
-      }).catch(err=>{
-        console.warn('Reprodução do vídeo remoto bloqueada:',err);
-        $('status').textContent='O vídeo chegou, mas o navegador bloqueou a reprodução. Toca na área do vídeo para iniciar.';
-      });
-    };
-    track.addEventListener('unmute',playVideo);
-    track.addEventListener('ended',()=>console.info('AERON: faixa de vídeo remoto terminada.'));
-    if(track.readyState==='live' && !track.muted)playVideo();
-    else video.play().catch(()=>{});
-  }else if(track.kind==='audio'){
-    if(!window.aeronRemoteAudioStream)window.aeronRemoteAudioStream=new MediaStream();
-    const target=window.aeronRemoteAudioStream;
-    if(!target.getTracks().some(t=>t.id===track.id))target.addTrack(track);
-    const audio=$('remote-audio');audio.autoplay=true;audio.playsInline=true;audio.muted=false;audio.volume=1;
-    audio.setAttribute('autoplay','');
-    if(audio.srcObject!==target)audio.srcObject=target;
-    const playAudio=()=>audio.play().then(()=>{$('enable-audio').textContent='🔊 Som ativo';}).catch(err=>{
-      console.warn('Reprodução automática do áudio bloqueada:',err);
-      $('status').textContent='O áudio chegou. Toca em “Ativar som” para permitir a reprodução.';
-      $('enable-audio').style.display='inline-block';
-    });
-    track.addEventListener('unmute',playAudio);
-    if(track.readyState==='live' && !track.muted)playAudio();
-    else playAudio();
-  }
-}
-async function setup(){
-  try{
-    if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw Error('O navegador não disponibiliza acesso aos dispositivos multimédia. Abre a AERON por HTTPS num navegador atualizado.');
-    const rtcConfig={iceServers:ICE_SERVERS,iceCandidatePoolSize:4};
-    if(FORCE_TURN){rtcConfig.iceTransportPolicy='relay';console.info('AERON: modo de teste TURN-only ativo.');}
-    pc=new RTCPeerConnection(rtcConfig);
-    pc.onicecandidateerror=e=>console.warn('AERON ICE candidate error:',e.errorCode,e.errorText||'',e.url||'');
-    stream=new MediaStream();
-    audioTransceiver=pc.addTransceiver('audio',{direction:'sendrecv'});
-    videoTransceiver=pc.addTransceiver('video',{direction:'sendrecv'});
-    let mediaWarning='';
-    pc.ontrack=e=>{
-      console.info('AERON WebRTC: faixa remota recebida',e.track.kind,e.track.id,'streams:',e.streams?.length||0);
-      attachRemoteTrack(e.track,e.streams&&e.streams[0]?e.streams[0]:null);
-    };
-    const audioConstraints={echoCancellation:true,noiseSuppression:true,autoGainControl:true};
-    if(MODE==='video'){
-      // Uma só captura inicial reduz problemas de permissões e sincroniza as faixas A/V.
-      try{
-        const initial=await navigator.mediaDevices.getUserMedia({audio:audioConstraints,video:{facingMode:{ideal:'user'}}});
-        const micTrack=initial.getAudioTracks()[0];
-        const videoTrack=initial.getVideoTracks()[0];
-        if(micTrack){micTrack.enabled=true;stream.addTrack(micTrack);await audioTransceiver.sender.replaceTrack(micTrack);}
-        if(videoTrack){videoTrack.enabled=true;cameraStream=new MediaStream([videoTrack]);await videoTransceiver.sender.replaceTrack(videoTrack);cam=true;$('camera').textContent='📷 Desligar câmara';$('switch-camera').style.display='inline-block';}
-      }catch(combinedError){
-        console.warn('Captura conjunta A/V indisponível; a tentar dispositivos em separado:',combinedError);
-        try{
-          const mic=await navigator.mediaDevices.getUserMedia({audio:audioConstraints,video:false});
-          const micTrack=mic.getAudioTracks()[0];
-          if(micTrack){micTrack.enabled=true;stream.addTrack(micTrack);await audioTransceiver.sender.replaceTrack(micTrack);}
-        }catch(micError){
-          console.warn('Microfone indisponível:',micError);
-          mediaWarning=micError.name==='NotAllowedError'?'Permite o acesso ao microfone nas definições do navegador.':'Não foi encontrado um microfone. Podes receber a chamada, mas não conseguirás falar.';
-        }
-        try{
-          cameraStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'user'}},audio:false});
-          const videoTrack=cameraStream.getVideoTracks()[0];
-          if(videoTrack){videoTrack.enabled=true;await videoTransceiver.sender.replaceTrack(videoTrack);cam=true;$('camera').textContent='📷 Desligar câmara';$('switch-camera').style.display='inline-block';}
-        }catch(cameraError){
-          console.warn('Câmara indisponível:',cameraError);
-          mediaWarning+=(mediaWarning?' ':'')+(cameraError.name==='NotAllowedError'?'Permite o acesso à câmara no navegador.':'Não foi encontrada uma câmara. Podes ativá-la mais tarde.');
-        }
-      }
-    }else{
-      try{
-        const mic=await navigator.mediaDevices.getUserMedia({audio:audioConstraints,video:false});
-        const micTrack=mic.getAudioTracks()[0];
-        if(micTrack){micTrack.enabled=true;stream.addTrack(micTrack);await audioTransceiver.sender.replaceTrack(micTrack);}
-      }catch(mediaError){
-        console.warn('Microfone indisponível:',mediaError);
-        mediaWarning=mediaError.name==='NotAllowedError'?'Permite o acesso ao microfone nas definições do navegador.':'Não foi encontrado um microfone. Podes receber a chamada, mas não conseguirás falar.';
-      }
-    }
-    $('local').srcObject=new MediaStream([...stream.getAudioTracks(),...(cameraStream?cameraStream.getVideoTracks():[])]);
-    $('local').muted=true;$('local').play().catch(()=>{});
-    pc.onicecandidate=e=>{if(e.candidate)send('ice',e.candidate.toJSON()).catch(err=>console.warn('Falha ao enviar ICE:',err));};
-    pc.onconnectionstatechange=()=>{
-      if(!pc)return;const state=pc.connectionState;
-      if(state==='connected')$('status').textContent='Ligação estabelecida · '+(MODE==='video'?'vídeo':'voz')+(mediaWarning?' · '+mediaWarning:'');
-      else if(state==='connecting')$('status').textContent='A estabelecer ligação…';
-      else if(state==='failed')$('status').textContent='A ligação falhou. Verifica a rede. Algumas redes exigem um servidor TURN.';
-      else if(state==='disconnected')$('status').textContent='Ligação interrompida. A tentar recuperar…';
-    };
-    pc.oniceconnectionstatechange=async()=>{
-      if(!pc)return;
-      const state=pc.iceConnectionState;
-      if(state==='checking')$('status').textContent='A procurar uma ligação entre os dispositivos…';
-      else if(state==='connected'||state==='completed'){
-        $('status').textContent=FORCE_TURN?'Ligação de rede estabelecida (teste TURN).':'Ligação de rede estabelecida.';
-        pc.getStats().then(stats=>{
-          let pair=null;
-          stats.forEach(report=>{if(report.type==='candidate-pair'&&(report.selected||report.nominated)&&report.state==='succeeded')pair=report;});
-          if(!pair)return;
-          const local=stats.get(pair.localCandidateId),remote=stats.get(pair.remoteCandidateId);
-          const viaRelay=!!(local&&local.candidateType==='relay'||remote&&remote.candidateType==='relay');
-          console.info('AERON ICE caminho selecionado:',viaRelay?'TURN/RELAY':'direto',{
-            localCandidateType:local&&local.candidateType,remoteCandidateType:remote&&remote.candidateType,
-            protocol:local&&local.protocol,relayProtocol:local&&local.relayProtocol
-          });
-          $('status').textContent=viaRelay?'Ligação estabelecida através do TURN.':'Ligação estabelecida diretamente (sem relay TURN).';
-        }).catch(err=>console.warn('AERON: não foi possível ler o caminho ICE:',err));
-      }
-      else if(state==='disconnected')$('status').textContent='Ligação interrompida. A tentar recuperar…';
-      else if(state==='failed'){
-        $('status').textContent='A ligação direta falhou. A tentar uma renegociação automática…';
-        // Só o iniciador reinicia a negociação para evitar ofertas simultâneas.
-        if(IS_CALLER&&!iceRestartAttempted){
-          iceRestartAttempted=true;
-          try{
-            pc.restartIce();
-            const renewedOffer=await pc.createOffer({iceRestart:true});
-            await pc.setLocalDescription(renewedOffer);
-            await send('offer',pc.localDescription);
-            $('status').textContent='A tentar restabelecer a chamada…';
-          }catch(restartError){
-            console.warn('AERON: falha na renegociação ICE:',restartError);
-            $('status').textContent='Não foi possível estabelecer ligação. Esta rede poderá exigir TURN.';
-          }
-        }else if(!IS_CALLER){
-          $('status').textContent='A ligação direta falhou. A aguardar uma tentativa de recuperação…';
-        }
-      }
-    };
-    pc.onicecandidateerror=e=>{
-      console.warn('AERON ICE candidate error:',e.errorCode,e.errorText);
-    };
-    if(IS_CALLER){
-      const offer=await pc.createOffer();
-      await pc.setLocalDescription(offer);
-      await send('offer',pc.localDescription);
-    }
-    $('status').textContent=mediaWarning||'A aguardar ligação…';
-    timer=setInterval(poll,700);
-    await poll();
-  }catch(e){
-    $('status').textContent='Não foi possível iniciar a chamada: '+(e.name==='NotFoundError'?'Não foi encontrado um microfone ou uma câmara compatível. Verifica os dispositivos ligados.':e.message);
-    console.error(e);
-  }
-}
-async function poll(){if(polling||!pc)return;polling=true;try{const d=await api('/api/aeron/private-calls/'+CALL_ID+'/signals');if(d.status_call==='ended'||d.status_call==='declined'){if(!endedLocally){playHangupTone();$('status').textContent=d.status_call==='declined'?'Chamada recusada.':'Chamada acabada.'}await cleanup(false);if(!endedLocally){endedLocally=true;setTimeout(()=>location.replace(HOME_URL),1800)}return}if(d.status_call==='active')$('status').textContent='Em chamada';for(const signal of (d.signals||[]))await handleSignal(signal)}catch(e){$('status').textContent='Problema na ligação: '+e.message;console.warn(e)}finally{polling=false}}
-$('enable-audio').onclick=async()=>{try{const a=$('remote-audio');a.muted=false;a.volume=1;if(!a.srcObject)throw Error('Ainda não chegou áudio do outro participante. Aguarda alguns segundos e tenta novamente.');await a.play();$('enable-audio').textContent='🔊 Som ativo';$('status').textContent='Som ativado.'}catch(e){$('status').textContent='Não foi possível ativar o som: '+e.message}};
-$('mute').onclick=async()=>{try{if(!pc||!audioTransceiver)throw Error('A chamada ainda não está pronta.');let track=stream&&stream.getAudioTracks()[0];if(!track){const mic=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});track=mic.getAudioTracks()[0];if(!track)throw Error('O navegador não encontrou um microfone.');stream=stream||new MediaStream();stream.addTrack(track);await audioTransceiver.sender.replaceTrack(track);const localTracks=[...stream.getAudioTracks(),...(cameraStream?cameraStream.getVideoTracks():[])];$('local').srcObject=new MediaStream(localTracks)}muted=!muted;track.enabled=!muted;$('mute').textContent=muted?'🔊 Ativar microfone':'🎙️ Mutar';$('status').textContent=muted?'Microfone desligado.':'Microfone ativo.'}catch(e){const msg=e.name==='NotAllowedError'?'O acesso ao microfone foi bloqueado. Permite-o nas definições do navegador.':e.message;$('status').textContent=msg;alert(msg)}};
-$('camera').onclick=async()=>{try{if(!pc||!videoTransceiver)throw Error('A chamada ainda não está pronta.');if(!cam){cameraStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:frontCamera?'user':'environment'},audio:false});const track=cameraStream.getVideoTracks()[0];if(!track)throw Error('O navegador não encontrou uma câmara disponível.');await videoTransceiver.sender.replaceTrack(track);$('local').srcObject=new MediaStream([...(stream?stream.getAudioTracks():[]),track]);cam=true;$('switch-camera').style.display='inline-block'}else{await videoTransceiver.sender.replaceTrack(null);if(cameraStream)cameraStream.getTracks().forEach(track=>track.stop());cameraStream=null;$('local').srcObject=new MediaStream(stream?stream.getAudioTracks():[]);cam=false;$('switch-camera').style.display='none'}$('camera').textContent=cam?'📷 Desligar câmara':'📷 Ligar câmara'}catch(e){const msg=e.name==='NotFoundError'?'Não foi encontrada uma câmara. Liga uma câmara e tenta novamente.':e.name==='NotAllowedError'?'O acesso à câmara foi bloqueado. Permite-o nas definições do navegador.':e.message;$('status').textContent=msg;alert(msg)}};
-$('switch-camera').onclick=async()=>{if(!cam)return;try{frontCamera=!frontCamera;const replacement=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:frontCamera?'user':'environment'}},audio:false});const track=replacement.getVideoTracks()[0];if(!track)throw Error('Não foi possível trocar de câmara.');await videoTransceiver.sender.replaceTrack(track);if(cameraStream)cameraStream.getTracks().forEach(t=>t.stop());cameraStream=replacement;$('local').srcObject=new MediaStream([...(stream?stream.getAudioTracks():[]),track]);$('status').textContent=frontCamera?'Câmara frontal ativa.':'Câmara traseira ativa.'}catch(e){frontCamera=!frontCamera;$('status').textContent='Não foi possível trocar de câmara: '+e.message}};
-async function cleanup(callEnd=true){if(timer){clearInterval(timer);timer=null}if(callEnd){endedLocally=true;await api('/api/aeron/private-calls/'+CALL_ID+'/end',{method:'POST',body:'{}'}).catch(()=>{});playHangupTone()}if(pc){pc.onicecandidate=null;pc.close();pc=null}if(stream)stream.getTracks().forEach(track=>track.stop());if(cameraStream)cameraStream.getTracks().forEach(track=>track.stop());stream=null;cameraStream=null;window.aeronRemoteVideoStream=null;window.aeronRemoteAudioStream=null;$('local').srcObject=null;$('remote').srcObject=null;$('remote-audio').srcObject=null}
-$('end').onclick=()=>cleanup(true).then(()=>{$('status').textContent='Chamada acabada.';setTimeout(()=>location.replace(HOME_URL),1800)});
-window.addEventListener('beforeunload',()=>{if(pc)pc.close();if(stream)stream.getTracks().forEach(track=>track.stop());if(cameraStream)cameraStream.getTracks().forEach(track=>track.stop())});setup();
-</script></html>''')
+    user = _aeron_current_user()
+    if not user:
+        return redirect("/login")
+    call = db.session.get(AeronPrivateCall, call_id)
+    if not call or user.id not in (call.caller_id, call.callee_id):
+        return "Chamada não encontrada.", 404
+    peer_id = call.callee_id if user.id == call.caller_id else call.caller_id
+    peer = db.session.get(User, peer_id)
+    peer_name = str(getattr(peer, "username", "Outro participante") or "Outro participante")
+    return render_template_string(r'''<!doctype html>
+<html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>AERON · Chamada</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;min-height:100%;background:#080d18;color:#eef4ff;font:15px Arial,sans-serif}body{min-height:100vh;min-height:100dvh;padding:env(safe-area-inset-top) 12px env(safe-area-inset-bottom);display:grid;place-items:center}.card{width:min(980px,100%);background:#101d30;border:1px solid #806d3b;border-radius:20px;padding:clamp(14px,3vw,26px);text-align:center;box-shadow:0 20px 70px #0008}.brand{color:#e7c96d;font-size:12px;letter-spacing:3px;font-weight:800}.muted{color:#a9bad1;line-height:1.5}.status{background:#0a1627;border:1px solid #304762;border-radius:12px;padding:11px;overflow-wrap:anywhere}.stage{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:16px 0}.video-wrap{position:relative;min-width:0;background:#020617;border:1px solid #293d59;border-radius:15px;overflow:hidden;min-height:190px}.video{width:100%;height:clamp(190px,42vh,440px);object-fit:cover;background:#020617}.video-label{position:absolute;left:10px;bottom:10px;background:#07101dcc;padding:6px 9px;border-radius:8px;font-size:12px}.controls{display:flex;justify-content:center;gap:8px;flex-wrap:wrap}.btn{border:1px solid #425976;border-radius:12px;padding:13px 16px;min-height:46px;cursor:pointer;background:#263b59;color:white;font-weight:700}.gold{background:#e4c46a;color:#111827;border-color:#e4c46a}.red{background:#a92d36;border-color:#e05b64}.btn:disabled{opacity:.55;cursor:not-allowed}@media(max-width:620px){body{padding:env(safe-area-inset-top) 7px env(safe-area-inset-bottom)}.card{padding:13px 9px;border-radius:15px}.stage{grid-template-columns:1fr;gap:8px;margin:10px 0}.video-wrap{min-height:145px}.video{height:clamp(145px,29vh,260px)}.btn{flex:1 1 calc(50% - 8px);padding:12px 8px;font-size:13px}.btn.red{flex-basis:100%}}
+</style></head><body><main class="card"><div class="brand">A E R O N · PRIVATE CONNECTION</div><h1 id="heading">📞 Chamada AERON</h1><p id="status" class="muted status" role="status" aria-live="polite">A preparar chamada com {{ peer_name }}…</p>
+<div class="stage"><div class="video-wrap"><video id="remote-video" class="video" autoplay playsinline></video><span class="video-label">Outro participante</span></div><div class="video-wrap"><video id="local-video" class="video" autoplay playsinline muted></video><span class="video-label">A tua câmara</span></div></div>
+<div class="controls"><button id="enable-audio" class="btn gold">🔊 Ativar som</button><button id="mute" class="btn">🎙️ Mutar</button><button id="camera" class="btn">📷 Ligar câmara</button><button id="end" class="btn red">☎️ Desligar chamada</button></div><p class="muted">Permite o acesso ao microfone e à câmara. Mantém esta página aberta durante a chamada.</p></main>
+<script type="module">
+import {Room,RoomEvent,Track} from 'https://cdn.jsdelivr.net/npm/livekit-client@2.15.6/dist/livekit-client.esm.mjs';
+const CALL_ID={{ call_id|tojson }}, MODE={{ mode|tojson }}, HOME_URL={{ home_url|tojson }};
+const $=id=>document.getElementById(id);let room=null,localAudio=null,localVideo=null,muted=false,cameraOn=false,finished=false;
+async function api(url,opts={}){const r=await fetch(url,{credentials:'same-origin',cache:'no-store',...opts,headers:{'Content-Type':'application/json',...(opts.headers||{})}});let d={};try{d=await r.json()}catch(e){}if(!r.ok)throw Error(d.error||d.msg||('Pedido recusado ('+r.status+').'));return d}
+function status(s){$('status').textContent=s}
+function attach(track,el){if(!track||!el)return;track.attach(el);el.autoplay=true;el.playsInline=true;if(el.tagName==='VIDEO')el.muted=(el.id==='local-video');const p=el.play();if(p&&p.catch)p.catch(()=>status('A ligação está ativa. Toca em “Ativar som” para permitir o áudio.'))}
+function onTrackSubscribed(track){if(track.kind===Track.Kind.Video)attach(track,$('remote-video'));else if(track.kind===Track.Kind.Audio){const el=document.createElement('audio');el.autoplay=true;el.playsInline=true;el.dataset.livekitAudio='1';document.body.appendChild(el);attach(track,el)}}
+function onTrackUnsubscribed(track){track.detach().forEach(el=>{if(el.dataset&&el.dataset.livekitAudio)el.remove()})}
+async function connect(){try{let callInfo=null;while(!finished){callInfo=await api('/api/aeron/private-calls/'+encodeURIComponent(CALL_ID)+'/status');if(callInfo.call_status==='declined'||callInfo.call_status==='ended'){status(callInfo.call_status==='declined'?'Chamada recusada.':'Chamada acabada.');finished=true;setTimeout(()=>location.replace(HOME_URL),1500);return}if(callInfo.call_status==='active')break;status('A aguardar que o outro participante aceite…');await new Promise(resolve=>setTimeout(resolve,1200))}if(finished)return;const info=await api('/api/aeron/private-calls/'+encodeURIComponent(CALL_ID)+'/livekit-token',{method:'POST',body:'{}'});room=new Room({adaptiveStream:true,dynacast:true});room.on(RoomEvent.TrackSubscribed,onTrackSubscribed);room.on(RoomEvent.TrackUnsubscribed,onTrackUnsubscribed);room.on(RoomEvent.Disconnected,()=>{if(!finished)status('Ligação interrompida. A tentar recuperar…')});room.on(RoomEvent.Reconnecting,()=>status('A recuperar ligação…'));room.on(RoomEvent.Reconnected,()=>status('Ligação restabelecida.'));
+await room.connect(info.url,info.token,{autoSubscribe:true});status('Ligação estabelecida · '+(MODE==='video'?'vídeo':'voz'));
+try{localAudio=await room.localParticipant.setMicrophoneEnabled(true);status('Microfone ativo. '+(MODE==='video'?'A preparar vídeo…':''));}catch(e){console.warn(e);status('Ligado, mas não foi possível ativar o microfone: '+e.message)}
+if(MODE==='video'){try{await room.localParticipant.setCameraEnabled(true);cameraOn=true;$('camera').textContent='📷 Desligar câmara';const pubs=room.localParticipant.videoTrackPublications;for(const p of pubs.values())if(p.track)attach(p.track,$('local-video'));}catch(e){console.warn(e);status('Ligado. Permite o acesso à câmara para enviar vídeo.')}}
+for(const p of room.remoteParticipants.values())for(const pub of p.trackPublications.values())if(pub.track)onTrackSubscribed(pub.track);
+}catch(e){console.error('AERON LiveKit:',e);status('Não foi possível iniciar a chamada: '+e.message+'. Confirma as credenciais LiveKit e as permissões do dispositivo.')}}
+roomEventPoll();async function roomEventPoll(){try{const d=await api('/api/aeron/private-calls/'+encodeURIComponent(CALL_ID)+'/status');if(d.call_status==='ended'||d.call_status==='declined'){status(d.call_status==='declined'?'Chamada recusada.':'Chamada acabada.');await finish(false);setTimeout(()=>location.replace(HOME_URL),1600);return}}catch(e){}if(!finished)setTimeout(roomEventPoll,1500)}
+$('mute').onclick=async()=>{try{if(!room)throw Error('A chamada ainda não está ligada.');muted=!muted;await room.localParticipant.setMicrophoneEnabled(!muted);$('mute').textContent=muted?'🔊 Ativar microfone':'🎙️ Mutar';status(muted?'Microfone desligado.':'Microfone ativo.')}catch(e){status(e.message)}};
+$('camera').onclick=async()=>{try{if(!room)throw Error('A chamada ainda não está ligada.');cameraOn=!cameraOn;await room.localParticipant.setCameraEnabled(cameraOn);$('camera').textContent=cameraOn?'📷 Desligar câmara':'📷 Ligar câmara';if(!cameraOn)$('local-video').srcObject=null;else{for(const p of room.localParticipant.videoTrackPublications.values())if(p.track)attach(p.track,$('local-video'))}}catch(e){cameraOn=!cameraOn;status('Não foi possível alterar a câmara: '+e.message)}};
+$('enable-audio').onclick=async()=>{try{if(room)await room.startAudio();for(const el of document.querySelectorAll('audio'))await el.play();$('enable-audio').textContent='🔊 Som ativo';status('Som ativado.')}catch(e){status('Toca novamente para ativar o som: '+e.message)}};
+async function finish(notify=true){if(finished)return;finished=true;if(notify)await api('/api/aeron/private-calls/'+encodeURIComponent(CALL_ID)+'/end',{method:'POST',body:'{}'}).catch(()=>{});if(room){try{await room.disconnect()}catch(e){}}room=null}
+$('end').onclick=async()=>{status('A terminar chamada…');await finish(true);status('Chamada acabada.');setTimeout(()=>location.replace(HOME_URL),1400)};
+window.addEventListener('pagehide',()=>{if(room)room.disconnect()});connect();
+</script></body></html>''', call_id=call.id, mode=call.mode, home_url=_aeron_home_url(), peer_name=peer_name)
 
 
 
