@@ -14,3 +14,4 @@ Flask-Mail
 deep-translator
 groq
 openai
+livekit-api
