@@ -34088,10 +34088,15 @@ def aeron_voice_rooms_page():
     if not user: return redirect("/login")
     turn_urls = [x.strip() for x in (os.environ.get("AERON_TURN_URLS") or os.environ.get("AERON_TURN_URL") or "").split(",") if x.strip()]
     ice_servers = [
+        # STUN oficial do Metered, além de alternativas públicas.
+        {"urls": "stun:stun.relay.metered.ca:80"},
         {"urls": "stun:stun.l.google.com:19302"},
         {"urls": "stun:stun.cloudflare.com:3478"},
         {"urls": "stun:global.stun.twilio.com:3478"}
     ]
+    # Modo de diagnóstico: definir AERON_FORCE_TURN=1 no Render força
+    # candidatos relay apenas nesta página de chamadas privadas.
+    force_turn = (os.environ.get("AERON_FORCE_TURN") or "").strip().lower() in ("1", "true", "yes", "on")
     turn_user = (os.environ.get("AERON_TURN_USERNAME") or "").strip()
     turn_credential = os.environ.get("AERON_TURN_CREDENTIAL") or ""
     if turn_urls and turn_user and turn_credential:
@@ -34234,7 +34239,7 @@ def aeron_private_call_page(call_id):
         ice_servers.append({"urls": turn_urls, "username": turn_user, "credential": turn_credential})
     ice_servers_json = json.dumps(ice_servers)
     return render_template_string(r'''<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Chamada AERON</title><style>*{box-sizing:border-box}html{min-height:100%;background:#080d18}body{margin:0;background:radial-gradient(ellipse at top,#142844 0%,#080d18 62%);color:#eef4ff;font:15px Arial,sans-serif;min-height:100vh;min-height:100dvh;padding:env(safe-area-inset-top) 12px env(safe-area-inset-bottom);display:flex;align-items:center;justify-content:center}.card{width:min(980px,100%);min-height:min(760px,calc(100dvh - 24px));background:rgba(16,29,48,.96);border:1px solid #806d3b;border-radius:22px;padding:clamp(14px,3vw,26px);text-align:center;display:flex;flex-direction:column;justify-content:center;box-shadow:0 20px 70px #0008}.brand{color:#e7c96d;font-size:12px;letter-spacing:3px;font-weight:800}.card h1{font-size:clamp(23px,5vw,34px);margin:9px 0}.muted{color:#a9bad1;line-height:1.55}.stage{position:relative;width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:18px auto;min-height:180px}.video-wrap{position:relative;min-width:0;background:#020617;border:1px solid #293d59;border-radius:16px;overflow:hidden;min-height:180px;display:grid;place-items:center}.video{display:block;width:100%;height:clamp(180px,42vh,440px);max-height:440px;background:#020617;object-fit:cover}.video-label{position:absolute;left:10px;bottom:10px;background:#07101dcc;color:#eaf1fb;padding:6px 9px;border-radius:8px;font-size:12px;z-index:2}.controls{display:flex;justify-content:center;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0}.btn{border:1px solid #425976;border-radius:13px;padding:13px 17px;min-height:46px;cursor:pointer;background:#263b59;color:white;font-weight:700;font-size:14px}.btn:active{transform:scale(.98)}.red{background:#a92d36;border-color:#e05b64}.gold{background:#e4c46a;color:#111827;border-color:#e4c46a}.help{font-size:12px;max-width:620px;margin:8px auto 0}.status{background:#0a1627;border:1px solid #304762;border-radius:12px;padding:11px 13px;overflow-wrap:anywhere}button:focus-visible{outline:3px solid #e4c46a;outline-offset:3px}@media(max-width:620px){body{padding:env(safe-area-inset-top) 8px env(safe-area-inset-bottom)}.card{min-height:calc(100dvh - 16px);border-radius:16px;padding:14px 10px}.stage{grid-template-columns:1fr;gap:9px;margin:12px auto}.video-wrap{min-height:150px}.video{height:clamp(150px,30vh,270px);max-height:270px}.controls{gap:7px}.btn{flex:1 1 calc(50% - 8px);padding:12px 9px;font-size:13px}.btn.red{flex-basis:100%}.help{font-size:11px}}@media(max-height:520px) and (orientation:landscape){.card{min-height:unset}.stage{grid-template-columns:repeat(2,minmax(0,1fr));margin:8px auto}.video-wrap{min-height:120px}.video{height:38vh;min-height:120px}.card h1{font-size:22px;margin:4px}}</style><main class="card"><div class="brand">A E R O N · PRIVATE CONNECTION</div><h1 id="heading">📞 Chamada AERON</h1><p id="status" class="muted status" role="status" aria-live="polite">A preparar ligação com '''+str(escape(peer.username))+'''…</p><div class="stage"><div class="video-wrap"><video id="remote" class="video" autoplay playsinline muted controls></video><span class="video-label">Outro participante</span></div><div class="video-wrap"><video id="local" class="video" autoplay playsinline muted></video><span class="video-label">A tua câmara</span></div></div><audio id="remote-audio" autoplay playsinline></audio><div class="controls"><button id="enable-audio" class="btn gold">🔊 Ativar som</button><button id="mute" class="btn">🎙️ Mutar</button><button id="camera" class="btn">📷 Ligar câmara</button><button id="switch-camera" class="btn" style="display:none">🔄 Trocar câmara</button><button id="end" class="btn red">☎️ Desligar chamada</button></div><p class="muted help">Mantém esta página aberta. Permite o acesso ao microfone e à câmara nas definições do navegador. Para redes restritivas poderá ser necessário configurar TURN no Render.</p></main><script>
-const CALL_ID='''+json.dumps(call.id)+''',MODE='''+json.dumps(call.mode)+''',IS_CALLER='''+json.dumps(user.id==call.caller_id)+''',HOME_URL='''+home_url_json+''',ICE_SERVERS='''+ice_servers_json+''';
+const CALL_ID='''+json.dumps(call.id)+''',MODE='''+json.dumps(call.mode)+''',IS_CALLER='''+json.dumps(user.id==call.caller_id)+''',HOME_URL='''+home_url_json+''',ICE_SERVERS='''+ice_servers_json+''',FORCE_TURN='''+json.dumps(force_turn)+''';
 let pc=null,stream=null,cameraStream=null,audioTransceiver=null,videoTransceiver=null,timer=null,muted=false,cam=false,frontCamera=true,endedLocally=false,tonePlayed=false,polling=false,remoteReady=false,pendingIce=[];
 let iceRestartAttempted=false;
 const $=id=>document.getElementById(id);
@@ -34292,7 +34297,10 @@ function attachRemoteTrack(track, incomingStream=null){
 async function setup(){
   try{
     if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw Error('O navegador não disponibiliza acesso aos dispositivos multimédia. Abre a AERON por HTTPS num navegador atualizado.');
-    pc=new RTCPeerConnection({iceServers:ICE_SERVERS,iceCandidatePoolSize:4});
+    const rtcConfig={iceServers:ICE_SERVERS,iceCandidatePoolSize:4};
+    if(FORCE_TURN){rtcConfig.iceTransportPolicy='relay';console.info('AERON: modo de teste TURN-only ativo.');}
+    pc=new RTCPeerConnection(rtcConfig);
+    pc.onicecandidateerror=e=>console.warn('AERON ICE candidate error:',e.errorCode,e.errorText||'',e.url||'');
     stream=new MediaStream();
     audioTransceiver=pc.addTransceiver('audio',{direction:'sendrecv'});
     videoTransceiver=pc.addTransceiver('video',{direction:'sendrecv'});
@@ -34353,7 +34361,21 @@ async function setup(){
       if(!pc)return;
       const state=pc.iceConnectionState;
       if(state==='checking')$('status').textContent='A procurar uma ligação entre os dispositivos…';
-      else if(state==='connected'||state==='completed')$('status').textContent='Ligação de rede estabelecida.';
+      else if(state==='connected'||state==='completed'){
+        $('status').textContent=FORCE_TURN?'Ligação de rede estabelecida (teste TURN).':'Ligação de rede estabelecida.';
+        pc.getStats().then(stats=>{
+          let pair=null;
+          stats.forEach(report=>{if(report.type==='candidate-pair'&&(report.selected||report.nominated)&&report.state==='succeeded')pair=report;});
+          if(!pair)return;
+          const local=stats.get(pair.localCandidateId),remote=stats.get(pair.remoteCandidateId);
+          const viaRelay=!!(local&&local.candidateType==='relay'||remote&&remote.candidateType==='relay');
+          console.info('AERON ICE caminho selecionado:',viaRelay?'TURN/RELAY':'direto',{
+            localCandidateType:local&&local.candidateType,remoteCandidateType:remote&&remote.candidateType,
+            protocol:local&&local.protocol,relayProtocol:local&&local.relayProtocol
+          });
+          $('status').textContent=viaRelay?'Ligação estabelecida através do TURN.':'Ligação estabelecida diretamente (sem relay TURN).';
+        }).catch(err=>console.warn('AERON: não foi possível ler o caminho ICE:',err));
+      }
       else if(state==='disconnected')$('status').textContent='Ligação interrompida. A tentar recuperar…';
       else if(state==='failed'){
         $('status').textContent='A ligação direta falhou. A tentar uma renegociação automática…';
