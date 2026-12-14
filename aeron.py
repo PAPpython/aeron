@@ -29647,8 +29647,8 @@ def aeron_auto_hub():
 <header class="top"><div class="brand"><img src="/static/LOGO/AERON.png" alt="AERON"><div><h1>AERON AUTO</h1><div class="muted">Garagem · Clubes · Grupos · Marketplace · Notícias</div></div></div><a class="back" href="{{ auto_home_url }}">← Voltar à AERON</a></header>
 <section class="hero"><h2>O teu mundo automóvel começa aqui.</h2><p class="muted">Mostra os carros que tens, guarda os que desejas, encontra peças e participa em clubes automóveis.</p></section>
 <nav class="tabs"><button class="active" data-tab="garage">🚘 A minha garagem</button><button data-tab="wishlist">☆ Lista de desejos</button><button data-tab="clubs">♧ Clubes</button><button data-tab="groups">👥 Grupos</button><button data-tab="market">🛒 Marketplace</button><button data-tab="news">📰 Notícias</button></nav>
-<section id="panel-garage" class="panel active"><div class="grid"><div class="card"><h3>Adicionar à garagem</h3><form id="garage-form"><div class="formgrid"><label>Marca<input class="field" name="make" required maxlength="80"></label><label>Modelo<input class="field" name="model" required maxlength="100"></label><label>Ano<input class="field" name="year" type="number" min="1886" max="2100"></label><label>Versão<input class="field" name="version" maxlength="120"></label></div><label>Imagem (link)<input class="field" name="photo_url" type="url" placeholder="https://..."></label><label>Ou escolher ficheiro<input class="field" name="photo_file" type="file" accept="image/png,image/jpeg,image/webp,image/gif"></label><label>Descrição<textarea class="field" name="description" rows="3"></textarea></label><button class="btn">Guardar carro</button></form></div><div class="card"><h3>A tua coleção</h3><p class="muted">Os carros que adicionares podem aparecer no teu perfil, conforme a tua opção de privacidade.</p><button class="btn" onclick="loadGarage()">Atualizar garagem</button></div></div><div id="garage-list" class="grid" style="margin-top:15px"></div></section>
-<section id="panel-wishlist" class="panel"><div class="card"><h3>Adicionar um carro desejado</h3><form id="wish-form"><div class="formgrid"><label>Marca<input class="field" name="make" required></label><label>Modelo<input class="field" name="model" required></label><label>Ano<input class="field" name="year" type="number" min="1886" max="2100"></label><label>Imagem (link)<input class="field" name="photo_url" type="url"></label><label>Ou escolher ficheiro<input class="field" name="photo_file" type="file" accept="image/png,image/jpeg,image/webp,image/gif"></label></div><label>Notas<textarea class="field" name="description" rows="2"></textarea></label><button class="btn">Adicionar à lista</button></form></div><div id="wish-list" class="grid" style="margin-top:15px"></div></section>
+<section id="panel-garage" class="panel active"><div class="grid"><div class="card"><h3>Adicionar à garagem</h3><form id="garage-form"><div class="formgrid"><label>Marca<input class="field" name="make" required maxlength="80"></label><label>Modelo<input class="field" name="model" required maxlength="100"></label><label>Ano<input class="field" name="year" type="number" min="1886" max="2100"></label><label>Versão<input class="field" name="version" maxlength="120"></label></div><label>Imagem (link)<input class="field" name="photo_url" type="url" placeholder="https://..."></label><label>Ou escolher ficheiro<input class="field" name="photo_file" type="file" accept="image/png,image/jpeg,image/webp,image/gif"></label><label>Descrição<textarea class="field" name="description" rows="3"></textarea></label><button class="btn">Guardar carro</button></form></div><div class="card"><h3>A tua coleção</h3><p class="muted">Os carros que adicionares podem aparecer no teu perfil, conforme a tua opção de privacidade.</p><button class="btn" onclick="loadGarage()">Atualizar garagem</button></div></div><div id="garage-list" class="grid" style="margin-top:15px"></div><div id="garage-edit-panel" style="display:none;margin-top:18px"></div></section>
+<section id="panel-wishlist" class="panel"><div class="card"><h3>Adicionar um carro desejado</h3><form id="wish-form"><div class="formgrid"><label>Marca<input class="field" name="make" required></label><label>Modelo<input class="field" name="model" required></label><label>Ano<input class="field" name="year" type="number" min="1886" max="2100"></label><label>Imagem (link)<input class="field" name="photo_url" type="url"></label><label>Ou escolher ficheiro<input class="field" name="photo_file" type="file" accept="image/png,image/jpeg,image/webp,image/gif"></label></div><label>Notas<textarea class="field" name="description" rows="2"></textarea></label><button class="btn">Adicionar à lista</button></form></div><div id="wish-list" class="grid" style="margin-top:15px"></div><div id="wishlist-edit-panel" style="display:none;margin-top:18px"></div></section>
 <section id="panel-clubs" class="panel">
 <div class="card"><div class="actions" style="justify-content:space-between;align-items:center"><div><h3>Clubes automóveis</h3><p class="muted">Comunidades por marca e estilo automóvel.</p></div><button class="btn" type="button" onclick="document.getElementById('create-club-form').style.display='block'">＋ Criar clube</button></div>
 <form id="create-club-form" style="display:none;margin-top:14px"><div class="formgrid"><label>Nome<input class="field" name="name" required minlength="3" maxlength="120"></label><label>Categoria / tema<input class="field" name="category" maxlength="60" placeholder="BMW, Honda, JDM..."></label></div><label>Descrição e regras<textarea class="field" name="description" rows="3" required minlength="10" maxlength="3000"></textarea></label><label>Visibilidade<select class="field" name="visibility"><option value="public">Público</option><option value="private">Privado</option></select></label><label>Imagem (link)<input class="field" name="image_url" type="url"></label><label>Ou escolher ficheiro<input class="field" name="image_file" type="file" accept="image/png,image/jpeg,image/webp,image/gif"></label><div class="actions"><button class="btn">Criar clube</button><button class="btn danger" type="button" onclick="document.getElementById('create-club-form').style.display='none'">Cancelar</button></div></form></div>
@@ -29668,7 +29668,57 @@ document.querySelectorAll('[data-tab]').forEach(b=>b.addEventListener('click',()
 function cardVehicle(v,collection){const img=v.photo_url||'';return `<article class="card">${img?`<img class="item-img" src="${esc(img)}" alt="${esc(v.make)} ${esc(v.model)}" loading="lazy">`:`<div class="item-img" style="display:grid;place-items:center;color:#7890ad">Imagem não disponível</div>`}<h3>${esc(v.make)} ${esc(v.model)}</h3><span class="tag">${esc(v.year||'Ano não indicado')}</span> ${v.version?`<span class="tag">${esc(v.version)}</span>`:''}<p class="muted">${esc(v.description||'')}</p><div class="actions"><button class="btn" onclick="editVehicle(${v.id},'${collection}')">✏️ Alterar</button><button class="btn danger" onclick="deleteVehicle(${v.id},'${collection}')">Remover</button></div></article>`}
 async function loadGarage(){const box=document.getElementById('garage-list');box.innerHTML='<div class="empty">A carregar a garagem...</div>';try{const d=await api('/api/garage?collection=owned');box.innerHTML=d.items.length?d.items.map(v=>cardVehicle(v,'owned')).join(''):'<div class="empty">Ainda não adicionaste carros à tua garagem.</div>'}catch(e){box.innerHTML='<div class="empty">'+esc(e.message)+'</div>'}}
 async function loadWishlist(){const box=document.getElementById('wish-list');box.innerHTML='<div class="empty">A carregar a lista de desejos...</div>';try{const d=await api('/api/garage?collection=wishlist');box.innerHTML=d.items.length?d.items.map(v=>cardVehicle(v,'wishlist')).join(''):'<div class="empty">A tua lista de desejos está vazia.</div>'}catch(e){box.innerHTML='<div class="empty">'+esc(e.message)+'</div>'}}
-async function editVehicle(id,collection){try{const d=await api('/api/garage?collection='+encodeURIComponent(collection));const v=d.items.find(x=>Number(x.id)===Number(id));if(!v)throw new Error('Veículo não encontrado.');const make=prompt('Marca:',v.make||'');if(make===null)return;const model=prompt('Modelo:',v.model||'');if(model===null)return;const year=prompt('Ano:',v.year??'');if(year===null)return;const version=prompt('Versão:',v.version||'');if(version===null)return;const description=prompt('Descrição / notas:',v.description||'');if(description===null)return;let photo_url=prompt('URL da fotografia (deixa vazio para remover):',v.photo_url||'');if(photo_url===null)return;if(confirm('Queres selecionar e carregar uma nova fotografia do teu dispositivo?')){const picker=document.createElement('input');picker.type='file';picker.accept='image/png,image/jpeg,image/webp,image/gif';const file=await new Promise(resolve=>{picker.onchange=()=>resolve(picker.files&&picker.files[0]?picker.files[0]:null);picker.addEventListener('cancel',()=>resolve(null),{once:true});picker.click()});if(file)photo_url=await uploadAutoImage(file)}await api('/api/garage/'+id,{method:'PATCH',body:JSON.stringify({make,model,year,version,description,photo_url})});collection==='owned'?loadGarage():loadWishlist();alert('Veículo atualizado com sucesso.')}catch(e){alert(e.message)}}
+async function editVehicle(id,collection){
+  const panelId=collection==='owned'?'garage-edit-panel':'wishlist-edit-panel';
+  const panel=document.getElementById(panelId);
+  try{
+    const d=await api('/api/garage?collection='+encodeURIComponent(collection));
+    const v=d.items.find(x=>Number(x.id)===Number(id));
+    if(!v)throw new Error('Veículo não encontrado.');
+    document.getElementById('garage-edit-panel').style.display='none';
+    document.getElementById('wishlist-edit-panel').style.display='none';
+    panel.innerHTML=`<div class="card" style="border-color:#d5b45e;box-shadow:0 12px 35px #0005">
+      <div class="actions" style="justify-content:space-between;align-items:center;margin-bottom:12px">
+        <div><h3 style="margin:0">✏️ Editar automóvel</h3><p class="muted" style="margin:5px 0 0">Altera os dados e guarda as modificações.</p></div>
+        <button class="btn danger" type="button" id="cancel-vehicle-edit">Fechar ✕</button>
+      </div>
+      <form id="vehicle-edit-form">
+        <div class="formgrid">
+          <label>Marca<input class="field" name="make" required maxlength="80" value="${esc(v.make||'')}"></label>
+          <label>Modelo<input class="field" name="model" required maxlength="100" value="${esc(v.model||'')}"></label>
+          <label>Ano<input class="field" name="year" type="number" min="1886" max="2100" value="${esc(v.year??'')}"></label>
+          <label>Versão<input class="field" name="version" maxlength="120" value="${esc(v.version||'')}"></label>
+        </div>
+        <label>Imagem (link)<input class="field" name="photo_url" type="url" placeholder="https://..." value="${esc(v.photo_url||'')}"></label>
+        <label>Ou escolher uma nova fotografia<input class="field" name="photo_file" type="file" accept="image/png,image/jpeg,image/webp,image/gif"></label>
+        <label>Descrição / notas<textarea class="field" name="description" rows="3">${esc(v.description||'')}</textarea></label>
+        <div class="actions"><button class="btn" type="submit">Guardar alterações</button><button class="btn danger" type="button" id="cancel-vehicle-edit-bottom">Cancelar</button></div>
+        <p class="muted" id="vehicle-edit-status" role="status" aria-live="polite"></p>
+      </form>
+    </div>`;
+    panel.style.display='block';
+    const close=()=>{panel.style.display='none';panel.innerHTML=''};
+    panel.querySelector('#cancel-vehicle-edit').addEventListener('click',close);
+    panel.querySelector('#cancel-vehicle-edit-bottom').addEventListener('click',close);
+    panel.querySelector('#vehicle-edit-form').addEventListener('submit',async e=>{
+      e.preventDefault();
+      const form=e.currentTarget, status=panel.querySelector('#vehicle-edit-status');
+      const submit=form.querySelector('button[type="submit"]');
+      submit.disabled=true;status.textContent='A guardar alterações…';
+      try{
+        const data=await formDataWithUploadedImage(form,'photo_file','photo_url');
+        await api('/api/garage/'+id,{method:'PATCH',body:JSON.stringify({
+          make:data.make,model:data.model,year:data.year,version:data.version,
+          description:data.description,photo_url:data.photo_url
+        })});
+        status.textContent='Automóvel atualizado com sucesso.';
+        if(collection==='owned')await loadGarage();else await loadWishlist();
+        setTimeout(close,650);
+      }catch(err){status.textContent=err.message;submit.disabled=false;}
+    });
+    panel.scrollIntoView({behavior:'smooth',block:'center'});
+  }catch(e){alert(e.message)}
+}
 async function deleteVehicle(id,collection){if(!confirm('Queres remover este veículo?'))return;await api('/api/garage/'+id,{method:'DELETE'});collection==='owned'?loadGarage():loadWishlist()}
 async function submitVehicle(form,collection){const data=await formDataWithUploadedImage(form,'photo_file','photo_url');data.collection=collection;/* Sem imagem automática ambígua: usar apenas ficheiro carregado ou URL indicado pelo utilizador. */const d=await api('/api/garage',{method:'POST',body:JSON.stringify(data)});form.reset();collection==='owned'?loadGarage():loadWishlist()}
 document.getElementById('garage-form').addEventListener('submit',e=>{e.preventDefault();submitVehicle(e.target,'owned').catch(x=>alert(x.message))});document.getElementById('wish-form').addEventListener('submit',e=>{e.preventDefault();submitVehicle(e.target,'wishlist').catch(x=>alert(x.message))});
@@ -34099,11 +34149,84 @@ async function send(type,payload){return api('/api/aeron/private-calls/'+CALL_ID
 async function addRemoteIce(candidate){if(!candidate)return;if(!remoteReady||!pc||!pc.remoteDescription){pendingIce.push(candidate);return}try{await pc.addIceCandidate(candidate)}catch(e){console.warn('ICE candidate rejeitado:',e)}}
 async function flushRemoteIce(){if(!pc||!pc.remoteDescription)return;remoteReady=true;const queue=pendingIce.splice(0);for(const candidate of queue){try{await pc.addIceCandidate(candidate)}catch(e){console.warn('ICE pendente rejeitado:',e)}}}
 async function handleSignal(signal){if(signal.type==='offer'){if(!pc)throw Error('A ligação ainda não está preparada.');await pc.setRemoteDescription(signal.payload);await flushRemoteIce();const answer=await pc.createAnswer();await pc.setLocalDescription(answer);await send('answer',pc.localDescription)}else if(signal.type==='answer'){if(pc&&pc.signalingState!=='stable'){await pc.setRemoteDescription(signal.payload);await flushRemoteIce()}}else if(signal.type==='ice'){await addRemoteIce(signal.payload)}}
-async function setup(){try{if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw Error('O navegador não disponibiliza acesso aos dispositivos multimédia. Abre a AERON por HTTPS num navegador atualizado.');pc=new RTCPeerConnection({iceServers:ICE_SERVERS,iceCandidatePoolSize:4});stream=new MediaStream();audioTransceiver=pc.addTransceiver('audio',{direction:'sendrecv'});videoTransceiver=pc.addTransceiver('video',{direction:'sendrecv'});let mediaWarning='';try{const mic=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});for(const track of mic.getAudioTracks()){track.enabled=true;stream.addTrack(track);await audioTransceiver.sender.replaceTrack(track);}}catch(mediaError){console.warn('Microfone indisponível:',mediaError);mediaWarning=mediaError.name==='NotAllowedError'?'Permite o acesso ao microfone nas definições do navegador.':'Não foi encontrado um microfone. Podes continuar a receber a chamada, mas não conseguirás falar.';}if(MODE==='video'){try{cameraStream=await navigator.mediaDevices.getUserMedia({video:true,audio:false});const track=cameraStream.getVideoTracks()[0];if(track){track.enabled=true;await videoTransceiver.sender.replaceTrack(track);cam=true;$('camera').textContent='📷 Desligar câmara';}}catch(cameraError){console.warn('Câmara indisponível:',cameraError);mediaWarning+=(mediaWarning?' ':'')+(cameraError.name==='NotAllowedError'?'Permite o acesso à câmara no navegador.':'Não foi encontrada uma câmara. Podes ativá-la mais tarde se estiver disponível.');}}$('local').srcObject=new MediaStream([...stream.getAudioTracks(),...(cameraStream?cameraStream.getVideoTracks():[])]);pc.onicecandidate=e=>{if(e.candidate)send('ice',e.candidate.toJSON()).catch(err=>console.warn('Falha ao enviar ICE:',err))};pc.ontrack=e=>{const remote=$('remote'),remoteAudio=$('remote-audio');let remoteStream=(e.streams&&e.streams[0])?e.streams[0]:null;if(!remoteStream){if(!window.aeronRemoteStream)window.aeronRemoteStream=new MediaStream();remoteStream=window.aeronRemoteStream;if(!remoteStream.getTracks().some(track=>track.id===e.track.id))remoteStream.addTrack(e.track)}remote.autoplay=true;remote.playsInline=true;remote.muted=true;remoteAudio.autoplay=true;remoteAudio.playsInline=true;if(remote.srcObject!==remoteStream)remote.srcObject=remoteStream;if(remoteAudio.srcObject!==remoteStream)remoteAudio.srcObject=remoteStream;remote.play().catch(()=>{});remoteAudio.play().then(()=>{$('enable-audio').textContent='🔊 Som ativo'}).catch(()=>{$('status').textContent='Ligação recebida. Toca em “Ativar som” para ouvir.';$('enable-audio').style.display='inline-block'});e.track.onunmute=()=>{remote.play().catch(()=>{});remoteAudio.play().catch(()=>{})}};pc.onconnectionstatechange=()=>{const state=pc.connectionState;if(state==='connected')$('status').textContent='Ligação estabelecida · '+(MODE==='video'?'vídeo':'voz')+(mediaWarning?' · '+mediaWarning:'');else if(state==='connecting')$('status').textContent='A estabelecer ligação…';else if(state==='failed')$('status').textContent='A ligação falhou. Verifica a rede. Algumas redes exigem um servidor TURN.';else if(state==='disconnected')$('status').textContent='Ligação interrompida. A tentar recuperar…'};pc.oniceconnectionstatechange=()=>{if(pc.iceConnectionState==='failed')$('status').textContent='Não foi possível estabelecer ligação direta entre estas redes. Algumas redes exigem TURN.'};if(IS_CALLER){const offer=await pc.createOffer();await pc.setLocalDescription(offer);await send('offer',pc.localDescription)}$('status').textContent=mediaWarning||'A aguardar ligação…';timer=setInterval(poll,700);await poll()}catch(e){$('status').textContent='Não foi possível iniciar a chamada: '+(e.name==='NotFoundError'?'Não foi encontrado um microfone ou uma câmara compatível. Verifica os dispositivos ligados.':e.message);console.error(e)}}
+function attachRemoteTrack(track){
+  if(!track)return;
+  if(track.kind==='video'){
+    if(!window.aeronRemoteVideoStream)window.aeronRemoteVideoStream=new MediaStream();
+    const target=window.aeronRemoteVideoStream;
+    if(!target.getTracks().some(t=>t.id===track.id))target.addTrack(track);
+    const video=$('remote');video.autoplay=true;video.playsInline=true;video.muted=true;
+    if(video.srcObject!==target)video.srcObject=target;
+    const playVideo=()=>video.play().catch(err=>console.warn('Reprodução do vídeo remoto bloqueada:',err));
+    track.onunmute=playVideo;playVideo();
+  }else if(track.kind==='audio'){
+    if(!window.aeronRemoteAudioStream)window.aeronRemoteAudioStream=new MediaStream();
+    const target=window.aeronRemoteAudioStream;
+    if(!target.getTracks().some(t=>t.id===track.id))target.addTrack(track);
+    const audio=$('remote-audio');audio.autoplay=true;audio.playsInline=true;audio.muted=false;audio.volume=1;
+    if(audio.srcObject!==target)audio.srcObject=target;
+    const playAudio=()=>audio.play().then(()=>{$('enable-audio').textContent='🔊 Som ativo';}).catch(err=>{
+      console.warn('Reprodução automática do áudio bloqueada:',err);
+      $('status').textContent='O áudio chegou. Toca em “Ativar som” para permitir a reprodução.';
+      $('enable-audio').style.display='inline-block';
+    });
+    track.onunmute=playAudio;playAudio();
+  }
+}
+async function setup(){
+  try{
+    if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw Error('O navegador não disponibiliza acesso aos dispositivos multimédia. Abre a AERON por HTTPS num navegador atualizado.');
+    pc=new RTCPeerConnection({iceServers:ICE_SERVERS,iceCandidatePoolSize:4});
+    stream=new MediaStream();
+    audioTransceiver=pc.addTransceiver('audio',{direction:'sendrecv'});
+    videoTransceiver=pc.addTransceiver('video',{direction:'sendrecv'});
+    let mediaWarning='';
+    try{
+      const mic=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});
+      const micTrack=mic.getAudioTracks()[0];
+      if(micTrack){micTrack.enabled=true;stream.addTrack(micTrack);await audioTransceiver.sender.replaceTrack(micTrack);}
+    }catch(mediaError){
+      console.warn('Microfone indisponível:',mediaError);
+      mediaWarning=mediaError.name==='NotAllowedError'?'Permite o acesso ao microfone nas definições do navegador.':'Não foi encontrado um microfone. Podes receber a chamada, mas não conseguirás falar.';
+    }
+    if(MODE==='video'){
+      try{
+        cameraStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user'},audio:false});
+        const track=cameraStream.getVideoTracks()[0];
+        if(track){track.enabled=true;await videoTransceiver.sender.replaceTrack(track);cam=true;$('camera').textContent='📷 Desligar câmara';}
+      }catch(cameraError){
+        console.warn('Câmara indisponível:',cameraError);
+        mediaWarning+=(mediaWarning?' ':'')+(cameraError.name==='NotAllowedError'?'Permite o acesso à câmara no navegador.':'Não foi encontrada uma câmara. Podes ativá-la mais tarde.');
+      }
+    }
+    $('local').srcObject=new MediaStream([...stream.getAudioTracks(),...(cameraStream?cameraStream.getVideoTracks():[])]);
+    pc.onicecandidate=e=>{if(e.candidate)send('ice',e.candidate.toJSON()).catch(err=>console.warn('Falha ao enviar ICE:',err));};
+    pc.ontrack=e=>attachRemoteTrack(e.track);
+    pc.onconnectionstatechange=()=>{
+      if(!pc)return;const state=pc.connectionState;
+      if(state==='connected')$('status').textContent='Ligação estabelecida · '+(MODE==='video'?'vídeo':'voz')+(mediaWarning?' · '+mediaWarning:'');
+      else if(state==='connecting')$('status').textContent='A estabelecer ligação…';
+      else if(state==='failed')$('status').textContent='A ligação falhou. Verifica a rede. Algumas redes exigem um servidor TURN.';
+      else if(state==='disconnected')$('status').textContent='Ligação interrompida. A tentar recuperar…';
+    };
+    pc.oniceconnectionstatechange=()=>{if(pc&&pc.iceConnectionState==='failed')$('status').textContent='Não foi possível estabelecer ligação direta entre estas redes. Poderá ser necessário configurar TURN no servidor.';};
+    if(IS_CALLER){
+      const offer=await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      await send('offer',pc.localDescription);
+    }
+    $('status').textContent=mediaWarning||'A aguardar ligação…';
+    timer=setInterval(poll,700);
+    await poll();
+  }catch(e){
+    $('status').textContent='Não foi possível iniciar a chamada: '+(e.name==='NotFoundError'?'Não foi encontrado um microfone ou uma câmara compatível. Verifica os dispositivos ligados.':e.message);
+    console.error(e);
+  }
+}
 async function poll(){if(polling||!pc)return;polling=true;try{const d=await api('/api/aeron/private-calls/'+CALL_ID+'/signals');if(d.status_call==='ended'||d.status_call==='declined'){if(!endedLocally){playHangupTone();$('status').textContent=d.status_call==='declined'?'Chamada recusada.':'Chamada acabada.'}await cleanup(false);if(!endedLocally){endedLocally=true;setTimeout(()=>location.replace(HOME_URL),1800)}return}if(d.status_call==='active')$('status').textContent='Em chamada';for(const signal of (d.signals||[]))await handleSignal(signal)}catch(e){$('status').textContent='Problema na ligação: '+e.message;console.warn(e)}finally{polling=false}}
-$('enable-audio').onclick=async()=>{try{const a=$('remote-audio');if(!a.srcObject)throw Error('Ainda não chegou áudio do outro participante.');await a.play();$('enable-audio').textContent='🔊 Som ativo';$('status').textContent='Som ativado.'}catch(e){$('status').textContent='Não foi possível ativar o som: '+e.message}};$('mute').onclick=()=>{if(!stream||!stream.getAudioTracks().length){$('status').textContent='Não foi encontrado um microfone. Liga um microfone e atualiza a página.';return}muted=!muted;stream.getAudioTracks().forEach(track=>track.enabled=!muted);$('mute').textContent=muted?'🔊 Ativar microfone':'🎙️ Mutar'};
+$('enable-audio').onclick=async()=>{try{const a=$('remote-audio');a.muted=false;a.volume=1;if(!a.srcObject)throw Error('Ainda não chegou áudio do outro participante. Aguarda alguns segundos e tenta novamente.');await a.play();$('enable-audio').textContent='🔊 Som ativo';$('status').textContent='Som ativado.'}catch(e){$('status').textContent='Não foi possível ativar o som: '+e.message}};$('mute').onclick=()=>{if(!stream||!stream.getAudioTracks().length){$('status').textContent='Não foi encontrado um microfone. Liga um microfone e atualiza a página.';return}muted=!muted;stream.getAudioTracks().forEach(track=>track.enabled=!muted);$('mute').textContent=muted?'🔊 Ativar microfone':'🎙️ Mutar'};
 $('camera').onclick=async()=>{try{if(!pc||!videoTransceiver)throw Error('A chamada ainda não está pronta.');if(!cam){cameraStream=await navigator.mediaDevices.getUserMedia({video:true,audio:false});const track=cameraStream.getVideoTracks()[0];if(!track)throw Error('O navegador não encontrou uma câmara disponível.');await videoTransceiver.sender.replaceTrack(track);$('local').srcObject=new MediaStream([...(stream?stream.getAudioTracks():[]),track]);cam=true}else{await videoTransceiver.sender.replaceTrack(null);if(cameraStream)cameraStream.getTracks().forEach(track=>track.stop());cameraStream=null;$('local').srcObject=new MediaStream(stream?stream.getAudioTracks():[]);cam=false}$('camera').textContent=cam?'📷 Desligar câmara':'📷 Ligar câmara'}catch(e){const msg=e.name==='NotFoundError'?'Não foi encontrada uma câmara. Liga uma câmara e tenta novamente.':e.name==='NotAllowedError'?'O acesso à câmara foi bloqueado. Permite-o nas definições do navegador.':e.message;$('status').textContent=msg;alert(msg)}};
-async function cleanup(callEnd=true){if(timer){clearInterval(timer);timer=null}if(callEnd){endedLocally=true;await api('/api/aeron/private-calls/'+CALL_ID+'/end',{method:'POST',body:'{}'}).catch(()=>{});playHangupTone()}if(pc){pc.onicecandidate=null;pc.close();pc=null}if(stream)stream.getTracks().forEach(track=>track.stop());if(cameraStream)cameraStream.getTracks().forEach(track=>track.stop());stream=null;cameraStream=null;$('local').srcObject=null;$('remote').srcObject=null;$('remote-audio').srcObject=null}
+async function cleanup(callEnd=true){if(timer){clearInterval(timer);timer=null}if(callEnd){endedLocally=true;await api('/api/aeron/private-calls/'+CALL_ID+'/end',{method:'POST',body:'{}'}).catch(()=>{});playHangupTone()}if(pc){pc.onicecandidate=null;pc.close();pc=null}if(stream)stream.getTracks().forEach(track=>track.stop());if(cameraStream)cameraStream.getTracks().forEach(track=>track.stop());stream=null;cameraStream=null;window.aeronRemoteVideoStream=null;window.aeronRemoteAudioStream=null;$('local').srcObject=null;$('remote').srcObject=null;$('remote-audio').srcObject=null}
 $('end').onclick=()=>cleanup(true).then(()=>{$('status').textContent='Chamada acabada.';setTimeout(()=>location.replace(HOME_URL),1800)});
 window.addEventListener('beforeunload',()=>{if(pc)pc.close();if(stream)stream.getTracks().forEach(track=>track.stop());if(cameraStream)cameraStream.getTracks().forEach(track=>track.stop())});setup();
 </script></html>''')
