@@ -298,9 +298,10 @@ app.config["AERON_FORCE_HTTPS"] = (
 )
 app.config["SESSION_REFRESH_EACH_REQUEST"] = True
 app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(hours=12)
+# Uploads de vídeo podem chegar a 100 MiB; reservar 20 MiB para o multipart/form-data.
 app.config["MAX_CONTENT_LENGTH"] = min(
-    int(os.environ.get("AERON_MAX_UPLOAD_BYTES", 25 * 1024 * 1024)),
-    25 * 1024 * 1024
+    int(os.environ.get("AERON_MAX_UPLOAD_BYTES", 120 * 1024 * 1024)),
+    120 * 1024 * 1024
 )
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
@@ -21878,6 +21879,25 @@ def aeron_mobile_home():
                 color: #e2e8f0;
             }
 
+            /* AERON composer: responsive media controls for mobile, desktop and Tkinter */
+            #create-section .create-card,
+            #create-section .create-actions { min-width:0; width:100%; }
+            #create-section .create-actions { display:flex; flex-wrap:wrap; gap:9px; align-items:center; }
+            #create-section .image-label { display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:10px 13px;border:1px solid #526987;border-radius:11px;background:#1a2c45;color:#f5d77e;font-weight:700;cursor:pointer;touch-action:manipulation; }
+            #create-section #post-video-preview,
+            #create-section #post-selected-video-previews video { display:block;width:100%;max-width:100%;max-height: min(58vh,520px);object-fit:contain;background:#020617;border-radius:12px; }
+            #create-section #post-selected-video-previews > div { min-width:0;width:100%; }
+            #create-section #post-text { width:100%;max-width:100%; }
+            @media(max-width:700px){
+              #create-section { padding-left:8px!important;padding-right:8px!important; }
+              #create-section .create-card { padding:12px!important; }
+              #create-section .create-actions { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px; }
+              #create-section .create-actions .image-label { width:100%;min-width:0;min-height:48px;padding:9px 6px;font-size:13px;white-space:normal;text-align:center; }
+              #create-section #post-record-video,#create-section #post-pause-video,#create-section #post-stop-video,#create-section #post-delete-video { grid-column:span 1; }
+              #create-section #publish-button { grid-column:1/-1;width:100%;min-height:50px; }
+              #create-section #post-video-preview,#create-section #post-selected-video-previews video { max-height:42vh; }
+              #create-section #post-selected-video-previews { grid-template-columns:minmax(0,1fr)!important; }
+            }
             .post-image {
                 width: 100%;
                 max-height: 440px;
@@ -22322,18 +22342,18 @@ def aeron_mobile_home():
                     </div>
                     <div class="create-actions">
 
-                        <button type="button" class="image-label" onclick="document.getElementById('post-image').click()">📷 Adicionar imagens</button>
-                        <input id="post-image" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
-                        <button type="button" class="image-label" onclick="document.getElementById('post-files').click()">📎 Anexar ficheiros/documentos</button>
-                        <input id="post-files" type="file" accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip,.rar" multiple hidden>
-                        <button type="button" class="image-label" id="post-add-videos" onclick="document.getElementById('post-videos').click()">🎬 Adicionar vídeos</button>
-                        <input id="post-videos" type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov" multiple hidden>
+                        <label class="image-label" for="post-image">📷 Adicionar imagens</label>
+                        <input id="post-image" type="file" accept="image/png,image/jpeg,image/webp" multiple style="position:absolute;width:1px;height:1px;opacity:0.001;overflow:hidden">
+                        <label class="image-label" for="post-files">📎 Anexar ficheiros/documentos</label>
+                        <input id="post-files" type="file" accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip,.rar" multiple style="position:absolute;width:1px;height:1px;opacity:0.001;overflow:hidden">
+                        <label class="image-label" id="post-add-videos" for="post-videos">🎬 Adicionar vídeos</label>
+                        <input id="post-videos" type="file" accept="video/*,.mp4,.webm,.mov" multiple style="position:absolute;width:1px;height:1px;opacity:0.001;overflow:hidden">
                         <button type="button" class="image-label" id="post-record-video" onclick="iniciarGravacaoVideoPost()">🔴 Gravar vídeo</button>
                         <button type="button" class="image-label" id="post-pause-video" onclick="pausarRetomarGravacaoVideoPost()" disabled>⏸ Pausar</button>
                         <button type="button" class="image-label" id="post-stop-video" onclick="pararGravacaoVideoPost()" disabled>⏹ Parar gravação</button>
                         <button type="button" class="image-label" id="post-delete-video" onclick="apagarGravacaoVideoPost()" disabled>🗑 Apagar vídeo</button>
                         <video id="post-video-preview" controls playsinline muted style="display:none;width:100%;max-height:360px;border-radius:12px;margin-top:10px;background:#050914"></video>
-                        <div id="post-selected-video-previews" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:10px;margin-top:10px"></div>
+                        <div id="post-selected-video-previews" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:10px;margin-top:10px;width:100%;min-width:0"></div>
                         <p id="post-video-record-status" style="font-size:12px;color:#9eafc7" aria-live="polite"></p>
                         <button
                             class="publish-button"
@@ -23743,7 +23763,7 @@ def aeron_mobile_home():
                     urlsVideoRenderizadas.add(url);
                     const video = document.createElement("video");
                     video.controls = true; video.playsInline = true; video.preload = "metadata";
-                    video.src = url; video.style.cssText = "display:block;width:100%;max-height:460px;margin:12px 0;border-radius:13px;background:#050914;object-fit:contain";
+                    video.src = url; video.style.cssText = "display:block;width:100%;max-width:100%;height:auto;max-height:min(72vh,720px);margin:12px 0;border-radius:13px;background:#050914;object-fit:contain";
                     video.setAttribute("aria-label", "Vídeo da publicação");
                     video.onerror = () => { video.style.display = "none"; console.warn("AERON: não foi possível carregar o vídeo da publicação", url); };
                     card.appendChild(video);
@@ -34283,7 +34303,7 @@ def aeron_private_call_page(call_id):
     return render_template_string(r'''<!doctype html>
 <html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>AERON · Chamada</title>
 <style>
-*{box-sizing:border-box}html,body{margin:0;min-height:100%;background:#080d18;color:#eef4ff;font:15px Arial,sans-serif}body{min-height:100vh;min-height:100dvh;padding:env(safe-area-inset-top) 12px env(safe-area-inset-bottom);display:grid;place-items:center}.card{width:min(980px,100%);background:#101d30;border:1px solid #806d3b;border-radius:20px;padding:clamp(14px,3vw,26px);text-align:center;box-shadow:0 20px 70px #0008}.brand{color:#e7c96d;font-size:12px;letter-spacing:3px;font-weight:800}.muted{color:#a9bad1;line-height:1.5}.status{background:#0a1627;border:1px solid #304762;border-radius:12px;padding:11px;overflow-wrap:anywhere}.stage{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:16px 0}.video-wrap{position:relative;min-width:0;background:#020617;border:1px solid #293d59;border-radius:15px;overflow:hidden;min-height:190px}.video{display:block;width:100%;height:clamp(190px,42vh,440px);object-fit:cover;background:#020617}.video-label{position:absolute;left:10px;bottom:10px;background:#07101dcc;padding:6px 9px;border-radius:8px;font-size:12px}.controls{display:flex;justify-content:center;gap:8px;flex-wrap:wrap}.btn{border:1px solid #425976;border-radius:12px;padding:13px 16px;min-height:46px;cursor:pointer;background:#263b59;color:white;font-weight:700}.gold{background:#e4c46a;color:#111827;border-color:#e4c46a}.red{background:#a92d36;border-color:#e05b64}.btn:disabled{opacity:.55;cursor:not-allowed}@media(max-width:620px){body{display:block;padding:calc(env(safe-area-inset-top) + 8px) 7px calc(env(safe-area-inset-bottom) + 12px)}.card{width:100%;min-height:calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 20px);padding:14px 9px;border-radius:15px;display:flex;flex-direction:column;justify-content:flex-start}.card h1{font-size:21px;margin:10px 0}.stage{display:block;position:relative;margin:12px 0;min-height:0}.stage .video-wrap:first-child{width:100%;height:64dvh;min-height:360px;max-height:720px;border-radius:14px}.stage .video-wrap:first-child .video{width:100%;height:100%;min-height:0;object-fit:contain}.stage .video-wrap:nth-child(2){position:absolute;right:10px;bottom:10px;width:29%;height:20%;min-height:105px;max-height:165px;border:2px solid #e4c46a;border-radius:12px;box-shadow:0 6px 22px #000b}.stage .video-wrap:nth-child(2) .video{width:100%;height:100%;object-fit:cover}.stage .video-label{left:6px;bottom:6px;padding:4px 6px;font-size:10px}.controls{gap:7px}.btn{flex:1 1 calc(50% - 8px);padding:12px 8px;font-size:13px}.btn.red{flex-basis:100%}}
+*{box-sizing:border-box}html,body{margin:0;min-height:100%;background:#080d18;color:#eef4ff;font:15px Arial,sans-serif}body{min-height:100vh;min-height:100dvh;padding:env(safe-area-inset-top) 12px env(safe-area-inset-bottom);display:grid;place-items:center}.card{width:min(1440px,100%);min-height:min(92dvh,1100px);background:#101d30;border:1px solid #806d3b;border-radius:20px;padding:clamp(18px,3vw,34px);text-align:center;box-shadow:0 20px 70px #0008}.card h1{font-size:clamp(25px,3vw,38px)}.brand{color:#e7c96d;font-size:12px;letter-spacing:3px;font-weight:800}.muted{color:#a9bad1;line-height:1.5}.status{background:#0a1627;border:1px solid #304762;border-radius:12px;padding:11px;overflow-wrap:anywhere}.stage{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:16px 0}.video-wrap{position:relative;min-width:0;background:#020617;border:1px solid #293d59;border-radius:15px;overflow:hidden;min-height:190px}.video{display:block;width:100%;height:clamp(300px,62vh,760px);object-fit:contain;background:#020617}#remote-video,#local-video{transform:scaleX(-1)}.video-label{position:absolute;left:10px;bottom:10px;background:#07101dcc;padding:6px 9px;border-radius:8px;font-size:12px}.controls{display:flex;justify-content:center;gap:8px;flex-wrap:wrap}.btn{border:1px solid #425976;border-radius:12px;padding:13px 16px;min-height:46px;cursor:pointer;background:#263b59;color:white;font-weight:700}.gold{background:#e4c46a;color:#111827;border-color:#e4c46a}.red{background:#a92d36;border-color:#e05b64}.btn:disabled{opacity:.55;cursor:not-allowed}@media(max-width:620px){body{display:block;padding:calc(env(safe-area-inset-top) + 5px) 5px calc(env(safe-area-inset-bottom) + 8px)}.card{width:100%;min-height:calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 12px);padding:12px 8px;border-radius:13px;display:flex;flex-direction:column;justify-content:flex-start}.card h1{font-size:21px;margin:8px 0}.brand{font-size:10px;letter-spacing:2px}.stage{display:block;position:relative;margin:10px 0;min-height:0;flex:1}.stage .video-wrap:first-child{width:100%;height:72dvh;min-height:420px;max-height:820px;border-radius:14px}.stage .video-wrap:first-child .video{width:100%;height:100%;min-height:0;object-fit:contain}.stage .video-wrap:nth-child(2){position:absolute;right:9px;bottom:9px;width:31%;height:22%;min-height:115px;max-height:190px;border:2px solid #e4c46a;border-radius:12px;box-shadow:0 6px 22px #000b}.stage .video-wrap:nth-child(2) .video{width:100%;height:100%;object-fit:cover}.stage .video-label{left:6px;bottom:6px;padding:4px 6px;font-size:10px}.controls{gap:7px}.btn{flex:1 1 calc(50% - 8px);padding:12px 8px;font-size:13px}.btn.red{flex-basis:100%}}
 </style></head><body><main class="card"><div class="brand">A E R O N · PRIVATE CONNECTION</div><h1 id="heading">📞 Chamada AERON</h1><p id="status" class="muted status" role="status" aria-live="polite">A preparar chamada com {{ peer_name }}…</p>
 <div class="stage"><div class="video-wrap"><video id="remote-video" class="video" autoplay playsinline></video><span class="video-label">Outro participante</span></div><div class="video-wrap"><video id="local-video" class="video" autoplay playsinline muted></video><span class="video-label">A tua câmara</span></div></div>
 <div class="controls"><button id="enable-audio" class="btn gold">🔊 Ativar som</button><button id="mute" class="btn">🎙️ Mutar</button><button id="camera" class="btn">📷 Ligar câmara</button><button id="end" class="btn red">☎️ Desligar chamada</button></div><p class="muted">Permite o acesso ao microfone e à câmara. Mantém esta página aberta durante a chamada.</p></main>
