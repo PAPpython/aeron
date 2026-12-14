@@ -21887,6 +21887,14 @@ def aeron_mobile_home():
             #create-section .create-actions { min-width:0; width:100%; }
             #create-section .create-actions { display:flex; flex-wrap:wrap; gap:9px; align-items:center; }
             #create-section .image-label { display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:10px 13px;border:1px solid #526987;border-radius:11px;background:#1a2c45;color:#f5d77e;font-weight:700;cursor:pointer;touch-action:manipulation; }
+            #create-section .video-file-picker{position:relative;overflow:hidden;isolation:isolate}
+            #create-section .video-file-picker input[type=file]{position:absolute!important;inset:0!important;width:100%!important;height:100%!important;opacity:0!important;cursor:pointer!important;z-index:5!important;font-size:100px!important}
+            #create-section #post-video-preview{display:none;width:100%;max-width:100%;height:auto;min-height:220px;max-height:min(62vh,560px);object-fit:contain;background:#020617;border:1px solid #526987;border-radius:12px}
+            #create-section #post-selected-video-previews{display:flex;flex-wrap:wrap;gap:8px;width:100%;min-width:0}
+            #create-section .selected-video-chip{display:flex;align-items:center;gap:7px;max-width:100%;padding:7px 10px;border:1px solid #526987;border-radius:9px;background:#14243a;color:#e5edf8;font-size:12px}
+            #create-section .selected-video-chip button{border:0;border-radius:7px;padding:5px 8px;background:#7f1d1d;color:white;cursor:pointer}
+            #create-section .selected-video-chip.active{border-color:#e4c46a;background:#26344a}
+
             #create-section #post-video-preview,
             #create-section #post-selected-video-previews video { display:block;width:100%;max-width:100%;max-height: min(58vh,520px);object-fit:contain;background:#020617;border-radius:12px; }
             #create-section #post-selected-video-previews > div { min-width:0;width:100%; }
@@ -22349,8 +22357,9 @@ def aeron_mobile_home():
                         <input id="post-image" type="file" accept="image/png,image/jpeg,image/webp" multiple style="position:absolute;width:1px;height:1px;opacity:0.001;overflow:hidden">
                         <label class="image-label" for="post-files">📎 Anexar ficheiros/documentos</label>
                         <input id="post-files" type="file" accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip,.rar" multiple style="position:absolute;width:1px;height:1px;opacity:0.001;overflow:hidden">
-                        <label class="image-label" id="post-add-videos" for="post-videos">🎬 Adicionar vídeos</label>
-                        <input id="post-videos" type="file" accept="video/*" multiple style="position:absolute;width:1px;height:1px;opacity:0.001;overflow:hidden">
+                        <label class="image-label video-file-picker" id="post-add-videos">🎬 Adicionar vídeos
+                            <input id="post-videos" type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.m4v,.mov,.webm" multiple>
+                        </label>
                         <button type="button" class="image-label" id="post-record-video" onclick="iniciarGravacaoVideoPost()">🔴 Gravar vídeo</button>
                         <button type="button" class="image-label" id="post-pause-video" onclick="pausarRetomarGravacaoVideoPost()" disabled>⏸ Pausar</button>
                         <button type="button" class="image-label" id="post-stop-video" onclick="pararGravacaoVideoPost()" disabled>⏹ Parar gravação</button>
@@ -24138,7 +24147,9 @@ def aeron_mobile_home():
             let postVideoChunks = [];
             let postRecordedVideo = null;
             let postVideoPreviewUrl = null;
+            let postSelectedVideos = [];
             let postSelectedVideoUrls = [];
+            let postSelectedVideoIndex = 0;
             let postVideoIsPaused = false;
             let postVideoIsRecording = false;
             let formatacaoPost = [];
@@ -24162,7 +24173,7 @@ def aeron_mobile_home():
             async function iniciarGravacaoVideoPost() {
                 const status = document.getElementById("post-video-record-status");
                 const preview = document.getElementById("post-video-preview");
-                if (Array.from(postVideos.files || []).length + (postRecordedVideo ? 1 : 0) >= 3) {
+                if (postSelectedVideos.length + (postRecordedVideo ? 1 : 0) >= 3) {
                     if (status) status.textContent = "Já atingiste o limite de 3 vídeos por publicação. Remove um vídeo antes de gravar outro.";
                     return;
                 }
@@ -24187,7 +24198,7 @@ def aeron_mobile_home():
                         const blob = new Blob(postVideoChunks, {type:postVideoRecorder?.mimeType || "video/webm"});
                         if (blob.size) {
                             const ext = blob.type.includes("mp4") ? "mp4" : "webm";
-                            if (Array.from(postVideos.files || []).length >= 3) {
+                            if (postSelectedVideos.length >= 3) {
                                 if (status) status.textContent = "Já atingiste o limite de 3 vídeos por publicação. Remove um vídeo anexado antes de gravar outro.";
                                 postRecordedVideo = null;
                                 postVideoStream?.getTracks().forEach(track => track.stop());
@@ -24413,42 +24424,136 @@ def aeron_mobile_home():
                 if (files.length > 10) { alert("Podes anexar no máximo 10 documentos/ficheiros."); this.value = ""; }
                 atualizarListaAnexos();
             });
-            postVideos.addEventListener("change", function() {
-                const files = Array.from(this.files || []);
-                let invalid = "";
-                if (files.length + (postRecordedVideo ? 1 : 0) > 3) invalid = "Podes anexar no máximo 3 vídeos por publicação, incluindo os gravados.";
-                for (const file of files) {
-                    if (!/^video\/(mp4|webm|quicktime)$/i.test(file.type) && !/\.(mp4|webm|mov)$/i.test(file.name)) { invalid = "Formato de vídeo não permitido. Escolhe MP4, WebM ou MOV."; break; }
-                    if (file.size > 100 * 1024 * 1024) { invalid = "Cada vídeo pode ter no máximo 100 MB."; break; }
+            function obterExtensaoVideo(file) {
+                return (String(file && file.name || "").split(".").pop() || "").toLowerCase();
+            }
+
+            function ehVideoAceite(file) {
+                // Android/iOS nem sempre preenchem file.type; a extensão é a validação principal.
+                const ext = obterExtensaoVideo(file);
+                return ["mp4", "m4v", "mov", "webm"].includes(ext);
+            }
+
+            function limparPreviewVideoSelecionado() {
+                const preview = document.getElementById("post-video-preview");
+                if (!preview) return;
+                preview.pause();
+                preview.srcObject = null;
+                preview.removeAttribute("src");
+                preview.load();
+                preview.style.display = "none";
+            }
+
+            function mostrarVideoSelecionado(index) {
+                if (!postSelectedVideos.length) return;
+                postSelectedVideoIndex = Math.max(0, Math.min(index, postSelectedVideos.length - 1));
+                const file = postSelectedVideos[postSelectedVideoIndex];
+                const preview = document.getElementById("post-video-preview");
+                if (!preview) return;
+
+                if (postVideoPreviewUrl) {
+                    URL.revokeObjectURL(postVideoPreviewUrl);
+                    postVideoPreviewUrl = null;
                 }
-                if (invalid) { alert(invalid); this.value = ""; }
+                limparPreviewVideoSelecionado();
+                postVideoPreviewUrl = URL.createObjectURL(file);
+                preview.src = postVideoPreviewUrl;
+                preview.controls = true;
+                preview.muted = false;
+                preview.playsInline = true;
+                preview.preload = "metadata";
+                preview.style.display = "block";
+                preview.load();
+
+                const status = document.getElementById("post-video-record-status");
+                if (status) {
+                    const mb = (file.size / (1024 * 1024)).toFixed(1);
+                    status.textContent = "Vídeo " + (postSelectedVideoIndex + 1) + "/" +
+                        postSelectedVideos.length + ": " + file.name + " (" + mb +
+                        " MB). Pré-visualiza abaixo antes de publicar.";
+                }
                 renderizarPreviewsVideosAnexados();
-                atualizarListaAnexos();
-                const state = document.getElementById("post-video-record-status");
-                if (state) state.textContent = invalid ? invalid : (files.length ? files.length + " vídeo(s) pronto(s) para pré-visualizar e publicar." : "");
+            }
+
+            postVideos.addEventListener("change", function() {
+                const incoming = Array.from(this.files || []);
+                const status = document.getElementById("post-video-record-status");
+                let error = "";
+
+                if (incoming.length + (postRecordedVideo ? 1 : 0) + postSelectedVideos.length > 3) {
+                    error = "Podes anexar no máximo 3 vídeos por publicação.";
+                } else {
+                    for (const file of incoming) {
+                        if (!ehVideoAceite(file)) {
+                            error = "Formato não reconhecido. Escolhe um vídeo MP4, M4V, MOV ou WebM.";
+                            break;
+                        }
+                        if (!file.size || file.size > 100 * 1024 * 1024) {
+                            error = !file.size ? "O ficheiro selecionado está vazio ou não pode ser lido." :
+                                "Cada vídeo pode ter no máximo 100 MB.";
+                            break;
+                        }
+                    }
+                }
+
+                if (error) {
+                    if (status) status.textContent = error;
+                    alert(error);
+                    this.value = "";
+                    return;
+                }
+
+                // Preserve previously selected files even if the user opens the picker again.
+                incoming.forEach(file => {
+                    const duplicate = postSelectedVideos.some(old =>
+                        old.name === file.name && old.size === file.size && old.lastModified === file.lastModified
+                    );
+                    if (!duplicate) postSelectedVideos.push(file);
+                });
+                this.value = "";
+
+                if (postSelectedVideos.length) {
+                    mostrarVideoSelecionado(postSelectedVideos.length - incoming.length);
+                    atualizarListaAnexos();
+                } else if (status) {
+                    status.textContent = "Não foi selecionado nenhum vídeo.";
+                }
             });
 
             function renderizarPreviewsVideosAnexados() {
                 const box = document.getElementById("post-selected-video-previews");
                 if (!box) return;
-                postSelectedVideoUrls.forEach(url => URL.revokeObjectURL(url));
-                postSelectedVideoUrls = [];
                 box.innerHTML = "";
-                Array.from(postVideos.files || []).forEach((file, index) => {
-                    const url = URL.createObjectURL(file);
-                    postSelectedVideoUrls.push(url);
-                    const wrap = document.createElement("div");
-                    wrap.style.cssText = "min-width:0;padding:8px;border:1px solid #334b6b;border-radius:12px;background:#0b1728";
-                    const player = document.createElement("video");
-                    player.controls = true; player.playsInline = true; player.preload = "auto";
-                    player.setAttribute("playsinline", ""); player.setAttribute("webkit-playsinline", "");
-                    player.src = url; player.style.cssText = "display:block;width:100%;max-height:min(58vh,520px);min-height:180px;border-radius:8px;background:#050914;object-fit:contain";
-                    player.addEventListener("loadedmetadata", () => { if (!Number.isFinite(player.duration)) label.textContent = file.name; }, {once:true});
-                    const label = document.createElement("div");
-                    label.textContent = file.name;
-                    label.style.cssText = "font-size:12px;color:#cbd5e1;overflow-wrap:anywhere;margin-top:7px";
-                    wrap.append(player, label);
-                    box.appendChild(wrap);
+                postSelectedVideos.forEach((file, index) => {
+                    const chip = document.createElement("div");
+                    chip.className = "selected-video-chip" + (index === postSelectedVideoIndex ? " active" : "");
+                    const name = document.createElement("span");
+                    name.textContent = "🎬 " + file.name;
+                    name.style.cssText = "overflow-wrap:anywhere;min-width:0";
+                    const view = document.createElement("button");
+                    view.type = "button";
+                    view.textContent = "Ver";
+                    view.addEventListener("click", () => mostrarVideoSelecionado(index));
+                    const remove = document.createElement("button");
+                    remove.type = "button";
+                    remove.textContent = "✕";
+                    remove.title = "Remover vídeo";
+                    remove.addEventListener("click", () => {
+                        postSelectedVideos.splice(index, 1);
+                        if (!postSelectedVideos.length) {
+                            limparPreviewVideoSelecionado();
+                            if (postVideoPreviewUrl) URL.revokeObjectURL(postVideoPreviewUrl);
+                            postVideoPreviewUrl = null;
+                            const status = document.getElementById("post-video-record-status");
+                            if (status) status.textContent = "Vídeo anexado removido.";
+                        } else {
+                            mostrarVideoSelecionado(Math.min(index, postSelectedVideos.length - 1));
+                        }
+                        atualizarListaAnexos();
+                        atualizarBotoesGravacaoVideoPost();
+                    });
+                    chip.append(name, view, remove);
+                    box.appendChild(chip);
                 });
             }
 
@@ -24456,7 +24561,7 @@ def aeron_mobile_home():
                 const items = [
                     ...Array.from(postImage.files || []).map(f => "🖼 " + f.name),
                     ...Array.from(postFiles.files || []).map(f => "📎 " + f.name),
-                    ...Array.from(postVideos.files || []).map(f => "🎬 " + f.name),
+                    ...postSelectedVideos.map(f => "🎬 " + f.name),
                     ...(postRecordedVideo ? ["🎥 " + postRecordedVideo.name] : [])
                 ];
                 document.getElementById("post-attachments-list").textContent = items.join(" · ");
@@ -24468,6 +24573,10 @@ def aeron_mobile_home():
                 postImage.value = "";
                 if (postFiles) postFiles.value = "";
                 if (postVideos) postVideos.value = "";
+                postSelectedVideos = [];
+                postSelectedVideoIndex = 0;
+                if (postVideoPreviewUrl) { URL.revokeObjectURL(postVideoPreviewUrl); postVideoPreviewUrl = null; }
+                limparPreviewVideoSelecionado();
                 postSelectedVideoUrls.forEach(url => URL.revokeObjectURL(url));
                 postSelectedVideoUrls = [];
                 const selectedVideoPreviews = document.getElementById("post-selected-video-previews");
@@ -24508,7 +24617,7 @@ def aeron_mobile_home():
                 const temConteudoAnexado =
                     Array.from(postImage.files || []).length > 0 ||
                     Array.from(postFiles.files || []).length > 0 ||
-                    Array.from(postVideos.files || []).length > 0 ||
+                    postSelectedVideos.length > 0 ||
                     !!postRecordedVideo;
 
                 if (!texto && !temConteudoAnexado) {
@@ -24550,7 +24659,7 @@ def aeron_mobile_home():
 
                     Array.from(postImage.files || []).forEach(file => form.append("imagem", file));
                     Array.from(postFiles.files || []).forEach(file => form.append("ficheiros", file));
-                    Array.from(postVideos.files || []).forEach(file => form.append("videos", file));
+                    postSelectedVideos.forEach(file => form.append("videos", file, file.name));
                     if (postRecordedVideo) form.append("videos", postRecordedVideo, postRecordedVideo.name);
 
                     const response = await fetch("/posts", {
