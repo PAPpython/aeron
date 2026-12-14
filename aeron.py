@@ -22322,12 +22322,12 @@ def aeron_mobile_home():
                     </div>
                     <div class="create-actions">
 
-                        <label class="image-label" for="post-image">📷 Adicionar imagens</label>
+                        <button type="button" class="image-label" onclick="document.getElementById('post-image').click()">📷 Adicionar imagens</button>
                         <input id="post-image" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
-                        <label class="image-label" for="post-files">📎 Anexar ficheiros/documentos</label>
+                        <button type="button" class="image-label" onclick="document.getElementById('post-files').click()">📎 Anexar ficheiros/documentos</button>
                         <input id="post-files" type="file" accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip,.rar" multiple hidden>
-                        <label class="image-label" for="post-videos">🎬 Adicionar vídeos</label>
-                        <input id="post-videos" type="file" accept="video/mp4,video/webm,video/quicktime" multiple hidden>
+                        <button type="button" class="image-label" id="post-add-videos" onclick="document.getElementById('post-videos').click()">🎬 Adicionar vídeos</button>
+                        <input id="post-videos" type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov" multiple hidden>
                         <button type="button" class="image-label" id="post-record-video" onclick="iniciarGravacaoVideoPost()">🔴 Gravar vídeo</button>
                         <button type="button" class="image-label" id="post-pause-video" onclick="pausarRetomarGravacaoVideoPost()" disabled>⏸ Pausar</button>
                         <button type="button" class="image-label" id="post-stop-video" onclick="pararGravacaoVideoPost()" disabled>⏹ Parar gravação</button>
@@ -24392,13 +24392,17 @@ def aeron_mobile_home():
             });
             postVideos.addEventListener("change", function() {
                 const files = Array.from(this.files || []);
-                if (files.length + (postRecordedVideo ? 1 : 0) > 3) { alert("Podes anexar no máximo 3 vídeos por publicação, incluindo os gravados."); this.value = ""; renderizarPreviewsVideosAnexados(); atualizarListaAnexos(); return; }
+                let invalid = "";
+                if (files.length + (postRecordedVideo ? 1 : 0) > 3) invalid = "Podes anexar no máximo 3 vídeos por publicação, incluindo os gravados.";
                 for (const file of files) {
-                    if (!/^video\/(mp4|webm|quicktime)$/i.test(file.type) && !/\.(mp4|webm|mov)$/i.test(file.name)) { alert("Formato de vídeo não permitido."); this.value = ""; break; }
-                    if (file.size > 100 * 1024 * 1024) { alert("Cada vídeo pode ter no máximo 100 MB."); this.value = ""; break; }
+                    if (!/^video\/(mp4|webm|quicktime)$/i.test(file.type) && !/\.(mp4|webm|mov)$/i.test(file.name)) { invalid = "Formato de vídeo não permitido. Escolhe MP4, WebM ou MOV."; break; }
+                    if (file.size > 100 * 1024 * 1024) { invalid = "Cada vídeo pode ter no máximo 100 MB."; break; }
                 }
+                if (invalid) { alert(invalid); this.value = ""; }
                 renderizarPreviewsVideosAnexados();
                 atualizarListaAnexos();
+                const state = document.getElementById("post-video-record-status");
+                if (state) state.textContent = invalid ? invalid : (files.length ? files.length + " vídeo(s) pronto(s) para pré-visualizar e publicar." : "");
             });
 
             function renderizarPreviewsVideosAnexados() {
@@ -24501,7 +24505,8 @@ def aeron_mobile_home():
 
                 button.disabled = true;
                 button.textContent = "A PUBLICAR...";
-                mensagem.textContent = "";
+                mensagem.style.color = "#9eafc7";
+                mensagem.textContent = "A carregar anexos e a publicar…";
 
                 try {
 
@@ -34278,7 +34283,7 @@ def aeron_private_call_page(call_id):
     return render_template_string(r'''<!doctype html>
 <html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>AERON · Chamada</title>
 <style>
-*{box-sizing:border-box}html,body{margin:0;min-height:100%;background:#080d18;color:#eef4ff;font:15px Arial,sans-serif}body{min-height:100vh;min-height:100dvh;padding:env(safe-area-inset-top) 12px env(safe-area-inset-bottom);display:grid;place-items:center}.card{width:min(980px,100%);background:#101d30;border:1px solid #806d3b;border-radius:20px;padding:clamp(14px,3vw,26px);text-align:center;box-shadow:0 20px 70px #0008}.brand{color:#e7c96d;font-size:12px;letter-spacing:3px;font-weight:800}.muted{color:#a9bad1;line-height:1.5}.status{background:#0a1627;border:1px solid #304762;border-radius:12px;padding:11px;overflow-wrap:anywhere}.stage{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:16px 0}.video-wrap{position:relative;min-width:0;background:#020617;border:1px solid #293d59;border-radius:15px;overflow:hidden;min-height:190px}.video{width:100%;height:clamp(190px,42vh,440px);object-fit:cover;background:#020617}.video-label{position:absolute;left:10px;bottom:10px;background:#07101dcc;padding:6px 9px;border-radius:8px;font-size:12px}.controls{display:flex;justify-content:center;gap:8px;flex-wrap:wrap}.btn{border:1px solid #425976;border-radius:12px;padding:13px 16px;min-height:46px;cursor:pointer;background:#263b59;color:white;font-weight:700}.gold{background:#e4c46a;color:#111827;border-color:#e4c46a}.red{background:#a92d36;border-color:#e05b64}.btn:disabled{opacity:.55;cursor:not-allowed}@media(max-width:620px){body{padding:env(safe-area-inset-top) 7px env(safe-area-inset-bottom)}.card{padding:13px 9px;border-radius:15px}.stage{grid-template-columns:1fr;gap:8px;margin:10px 0}.video-wrap{min-height:145px}.video{height:clamp(145px,29vh,260px)}.btn{flex:1 1 calc(50% - 8px);padding:12px 8px;font-size:13px}.btn.red{flex-basis:100%}}
+*{box-sizing:border-box}html,body{margin:0;min-height:100%;background:#080d18;color:#eef4ff;font:15px Arial,sans-serif}body{min-height:100vh;min-height:100dvh;padding:env(safe-area-inset-top) 12px env(safe-area-inset-bottom);display:grid;place-items:center}.card{width:min(980px,100%);background:#101d30;border:1px solid #806d3b;border-radius:20px;padding:clamp(14px,3vw,26px);text-align:center;box-shadow:0 20px 70px #0008}.brand{color:#e7c96d;font-size:12px;letter-spacing:3px;font-weight:800}.muted{color:#a9bad1;line-height:1.5}.status{background:#0a1627;border:1px solid #304762;border-radius:12px;padding:11px;overflow-wrap:anywhere}.stage{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:16px 0}.video-wrap{position:relative;min-width:0;background:#020617;border:1px solid #293d59;border-radius:15px;overflow:hidden;min-height:190px}.video{display:block;width:100%;height:clamp(190px,42vh,440px);object-fit:cover;background:#020617}.video-label{position:absolute;left:10px;bottom:10px;background:#07101dcc;padding:6px 9px;border-radius:8px;font-size:12px}.controls{display:flex;justify-content:center;gap:8px;flex-wrap:wrap}.btn{border:1px solid #425976;border-radius:12px;padding:13px 16px;min-height:46px;cursor:pointer;background:#263b59;color:white;font-weight:700}.gold{background:#e4c46a;color:#111827;border-color:#e4c46a}.red{background:#a92d36;border-color:#e05b64}.btn:disabled{opacity:.55;cursor:not-allowed}@media(max-width:620px){body{display:block;padding:calc(env(safe-area-inset-top) + 8px) 7px calc(env(safe-area-inset-bottom) + 12px)}.card{width:100%;min-height:calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 20px);padding:14px 9px;border-radius:15px;display:flex;flex-direction:column;justify-content:flex-start}.card h1{font-size:21px;margin:10px 0}.stage{display:block;position:relative;margin:12px 0;min-height:0}.stage .video-wrap:first-child{width:100%;height:64dvh;min-height:360px;max-height:720px;border-radius:14px}.stage .video-wrap:first-child .video{width:100%;height:100%;min-height:0;object-fit:contain}.stage .video-wrap:nth-child(2){position:absolute;right:10px;bottom:10px;width:29%;height:20%;min-height:105px;max-height:165px;border:2px solid #e4c46a;border-radius:12px;box-shadow:0 6px 22px #000b}.stage .video-wrap:nth-child(2) .video{width:100%;height:100%;object-fit:cover}.stage .video-label{left:6px;bottom:6px;padding:4px 6px;font-size:10px}.controls{gap:7px}.btn{flex:1 1 calc(50% - 8px);padding:12px 8px;font-size:13px}.btn.red{flex-basis:100%}}
 </style></head><body><main class="card"><div class="brand">A E R O N · PRIVATE CONNECTION</div><h1 id="heading">📞 Chamada AERON</h1><p id="status" class="muted status" role="status" aria-live="polite">A preparar chamada com {{ peer_name }}…</p>
 <div class="stage"><div class="video-wrap"><video id="remote-video" class="video" autoplay playsinline></video><span class="video-label">Outro participante</span></div><div class="video-wrap"><video id="local-video" class="video" autoplay playsinline muted></video><span class="video-label">A tua câmara</span></div></div>
 <div class="controls"><button id="enable-audio" class="btn gold">🔊 Ativar som</button><button id="mute" class="btn">🎙️ Mutar</button><button id="camera" class="btn">📷 Ligar câmara</button><button id="end" class="btn red">☎️ Desligar chamada</button></div><p class="muted">Permite o acesso ao microfone e à câmara. Mantém esta página aberta durante a chamada.</p></main>
