@@ -2649,6 +2649,32 @@ class AERONPublicFeedback(db.Model):
 # ================= CRIAR TABELAS =================
 with app.app_context():
     db.create_all()
+
+    # MIGRAÇÃO AUTOMÁTICA: garante a coluna choice no PostgreSQL/SQLite.
+    # db.create_all() não altera tabelas que já existiam; por isso verificamos
+    # a estrutura e acrescentamos apenas a coluna em falta, sem apagar opiniões.
+    try:
+        _feedback_inspector = inspect(db.engine)
+        if _feedback_inspector.has_table("aeron_public_feedback"):
+            _feedback_columns = {
+                coluna["name"]
+                for coluna in _feedback_inspector.get_columns("aeron_public_feedback")
+            }
+            if "choice" not in _feedback_columns:
+                with db.engine.begin() as _feedback_connection:
+                    _feedback_connection.execute(text(
+                        "ALTER TABLE aeron_public_feedback "
+                        "ADD COLUMN choice VARCHAR(80) NOT NULL DEFAULT 'Sem resposta'"
+                    ))
+                app.logger.info(
+                    "[AERON] Migração concluída: coluna choice adicionada a aeron_public_feedback."
+                )
+    except Exception:
+        app.logger.exception(
+            "[AERON] Falha ao migrar a coluna choice de aeron_public_feedback."
+        )
+        raise
+
     try:
         # Migração aditiva para desafios de titularidade já existentes.
         _insp_identity = inspect(db.engine)
