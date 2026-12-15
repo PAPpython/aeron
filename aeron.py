@@ -10235,7 +10235,7 @@ def aeron_admin_manage_sponsors():
 def aeron_desktop_switch_account():
     if not mobile_user_atual():
         return redirect("/mobile" if request.path.startswith("/mobile/") else ("/pc" if request.path.startswith("/pc/") else "/web"))
-    return render_template_string(r'''<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Trocar de conta</title><body style="background:#080d18;color:#edf4ff;font-family:Arial;padding:30px"><main style="max-width:460px;margin:8vh auto;background:#101d30;border:1px solid #36547a;border-radius:18px;padding:24px"><img src="/static/LOGO/AERON.png" style="width:65px"><h1>Trocar de conta</h1><p style="color:#9eafc7">Escolhe ou introduz o nome de utilizador e volta a autenticar-te. Por segurança, as palavras-passe nunca ficam guardadas neste dispositivo.</p><form id="switch-form"><label>Contas usadas neste dispositivo<select id="switch-saved-account" style="display:block;width:100%;padding:12px;margin:8px 0;background:#081322;color:white;border:1px solid #475569;border-radius:8px"><option value="">Escolher uma conta guardada...</option></select></label><label>Utilizador ou email<input id="switch-user" required autocomplete="username" style="display:block;width:100%;padding:12px;margin:8px 0;background:#081322;color:white;border:1px solid #475569;border-radius:8px"></label><label>Palavra-passe<input id="switch-pass" type="password" required autocomplete="current-password" style="display:block;width:100%;padding:12px;margin:8px 0;background:#081322;color:white;border:1px solid #475569;border-radius:8px"></label><label><input id="switch-remember" type="checkbox" checked> Manter sessão iniciada</label><button style="width:100%;padding:13px;margin-top:14px;background:#d7b85f;border:0;border-radius:9px;font-weight:900">Entrar nesta conta</button></form><p id="switch-error" style="color:#ffaaaa"></p><a href="/web/home" style="color:#e7c96d">Cancelar</a></main><script>(function(){const select=document.getElementById('switch-saved-account');try{const list=JSON.parse(localStorage.getItem('aeron_saved_accounts')||'[]');for(const name of list){const o=document.createElement('option');o.value=name;o.textContent=name;select.appendChild(o)}}catch(e){}select.addEventListener('change',()=>{document.getElementById('switch-user').value=select.value})})();document.getElementById('switch-form').addEventListener('submit',async e=>{e.preventDefault();const out=document.getElementById('switch-error');try{const r=await fetch('/login',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:document.getElementById('switch-user').value,password:document.getElementById('switch-pass').value,remember_me:document.getElementById('switch-remember').checked,platform:'AERON '+(location.pathname.startsWith('/mobile/')?'Mobile':(location.pathname.startsWith('/pc/')?'Tkinter':'Desktop'))+' · Troca de conta'})});const d=await r.json();if(!r.ok||d.status!=='ok')throw new Error(d.msg||'Não foi possível iniciar sessão.');try{const list=JSON.parse(localStorage.getItem('aeron_saved_accounts')||'[]');const name=String(d.username||document.getElementById('switch-user').value).trim();localStorage.setItem('aeron_saved_accounts',JSON.stringify([name,...list.filter(x=>String(x).toLowerCase()!==name.toLowerCase())].slice(0,5)))}catch(e){}location.href='/web/home'}catch(x){out.textContent=x.message}});</script></body></html>''')
+    return render_template_string(r'''<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Trocar de conta</title><body style="background:#080d18;color:#edf4ff;font-family:Arial;padding:30px"><main style="max-width:460px;margin:8vh auto;background:#101d30;border:1px solid #36547a;border-radius:18px;padding:24px"><img src="/static/LOGO/AERON.png" style="width:65px"><h1>Trocar de conta</h1><p style="color:#9eafc7">Escolhe ou introduz o nome de utilizador e volta a autenticar-te. Por segurança, as palavras-passe nunca ficam guardadas neste dispositivo.</p><form id="switch-form"><label>Contas usadas neste dispositivo<select id="switch-saved-account" style="display:block;width:100%;padding:12px;margin:8px 0;background:#081322;color:white;border:1px solid #475569;border-radius:8px"><option value="">Escolher uma conta guardada...</option></select></label><label>Utilizador ou email<input id="switch-user" required autocomplete="username" style="display:block;width:100%;padding:12px;margin:8px 0;background:#081322;color:white;border:1px solid #475569;border-radius:8px"></label><label>Palavra-passe<input id="switch-pass" type="password" required autocomplete="current-password" style="display:block;width:100%;padding:12px;margin:8px 0;background:#081322;color:white;border:1px solid #475569;border-radius:8px"></label><label><input id="switch-remember" type="checkbox" checked> Manter sessão iniciada</label><button style="width:100%;padding:13px;margin-top:14px;background:#d7b85f;border:0;border-radius:9px;font-weight:900">Entrar nesta conta</button></form><p id="switch-error" style="color:#ffaaaa"></p><a id="switch-cancel" href="/web/home" style="color:#e7c96d">Cancelar</a></main><script>(function(){const select=document.getElementById('switch-saved-account');try{const list=JSON.parse(localStorage.getItem('aeron_saved_accounts')||'[]');for(const name of list){const o=document.createElement('option');o.value=name;o.textContent=name;select.appendChild(o)}}catch(e){}select.addEventListener('change',()=>{document.getElementById('switch-user').value=select.value})})();const aeronHome=location.pathname.startsWith('/mobile/')?'/mobile/home':(location.pathname.startsWith('/pc/')?'/pc/home':'/web/home');document.getElementById('switch-cancel').href=aeronHome;document.getElementById('switch-form').addEventListener('submit',async e=>{e.preventDefault();const out=document.getElementById('switch-error');try{const r=await fetch('/login',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:document.getElementById('switch-user').value,password:document.getElementById('switch-pass').value,remember_me:document.getElementById('switch-remember').checked,platform:'AERON '+(location.pathname.startsWith('/mobile/')?'Mobile':(location.pathname.startsWith('/pc/')?'Tkinter':'Desktop'))+' · Troca de conta'})});const d=await r.json();if(!r.ok||d.status!=='ok')throw new Error(d.msg||'Não foi possível iniciar sessão.');try{const list=JSON.parse(localStorage.getItem('aeron_saved_accounts')||'[]');const name=String(d.username||document.getElementById('switch-user').value).trim();localStorage.setItem('aeron_saved_accounts',JSON.stringify([name,...list.filter(x=>String(x).toLowerCase()!==name.toLowerCase())].slice(0,5)))}catch(e){}location.href=aeronHome}catch(x){out.textContent=x.message}});</script></body></html>''')
 
 @app.route("/admin/tickets")
 
@@ -29851,66 +29851,56 @@ def _aeron_security_headers(response):
         response.headers["Pragma"] = "no-cache"
     return response
 
-
 @app.after_request
 def _aeron_restore_interface_links(response):
+    """Preserva os endereços públicos corretos para cada interface AERON.
+
+    O modo interno "tkinter" representa a aplicação PC, mas os seus URLs
+    públicos usam sempre o prefixo /pc (nunca /tkinter).
+    """
     mode = _aeron_current_ui_mode()
-
-    home = {
-        "mobile": "/mobile/home",
-        "tkinter": "/pc/home",
-        "desktop": "/web/home"
-    }[mode]
-
-    switch_account = {
-        "mobile": "/mobile/switch-account",
-        "tkinter": "/pc/switch-account",
-        "desktop": "/web/switch-account"
-    }[mode]
-
-    logout = {
-        "mobile": "/mobile/logout",
-        "tkinter": "/pc/logout",
-        "desktop": "/web/logout"
-    }[mode]
-
-    profile_prefix = {
-        "mobile": "/mobile/profile/",
-        "tkinter": "/pc/profile/",
-        "desktop": "/web/profile/"
-    }[mode]
+    routes = {
+        "mobile": {
+            "home": "/mobile/home",
+            "switch": "/mobile/switch-account",
+            "logout": "/mobile/logout",
+            "profile": "/mobile/profile/",
+        },
+        "tkinter": {
+            "home": "/pc/home",
+            "switch": "/pc/switch-account",
+            "logout": "/pc/logout",
+            "profile": "/pc/profile/",
+        },
+        "desktop": {
+            "home": "/web/home",
+            "switch": "/web/switch-account",
+            "logout": "/web/logout",
+            "profile": "/web/profile/",
+        },
+    }
+    current = routes[mode]
 
     if response.mimetype == "text/html" and response.status_code == 200:
         try:
             body = response.get_data(as_text=True)
-
-            body = body.replace('href="/web/home"', f'href="{home}"')
-            body = body.replace("href='/web/home'", f"href='{home}'")
-
-            body = body.replace('href="/web/switch-account"', f'href="{switch_account}"')
-            body = body.replace("href='/web/switch-account'", f"href='{switch_account}'")
-
-            body = body.replace('href="/web/logout"', f'href="{logout}"')
-            body = body.replace("href='/web/logout'", f"href='{logout}'")
-
-            body = body.replace("location.href='/web/home'", f"location.href='{home}'")
-            body = body.replace('location.href = "/web/home"', f'location.href = "{home}"')
-
-            body = body.replace('href="/web/profile/', f'href="{profile_prefix}')
-            body = body.replace("href='/web/profile/", f"href='{profile_prefix}")
-
-            body = body.replace('"/web/profile/" +', f'"{profile_prefix}" +')
-            body = body.replace("'/web/profile/' +", f"'{profile_prefix}' +")
-
+            # Links absolutos/relativos antigos que apontavam sempre para web.
+            body = body.replace('href="/web/home"', f'href="{current["home"]}"')
+            body = body.replace("href='/web/home'", f"href='{current['home']}'")
+            body = body.replace('href="/web/switch-account"', f'href="{current["switch"]}"')
+            body = body.replace("href='/web/switch-account'", f"href='{current['switch']}'")
+            body = body.replace('href="/web/logout"', f'href="{current["logout"]}"')
+            body = body.replace("href='/web/logout'", f"href='{current['logout']}'")
+            body = body.replace("location.href='/web/home'", f"location.href='{current['home']}'")
+            body = body.replace('location.href = "/web/home"', f'location.href = "{current["home"]}"')
+            body = body.replace('href="/web/profile/', f'href="{current["profile"]}')
+            body = body.replace("href='/web/profile/", f"href='{current['profile']}")
+            body = body.replace('"/web/profile/" +', f'"{current["profile"]}" +')
+            body = body.replace("'/web/profile/' +", f"'{current['profile']}' +")
             response.set_data(body)
-
         except Exception:
-            app.logger.exception(
-                "Não foi possível preservar o modo de navegação AERON."
-            )
-
+            app.logger.exception("Não foi possível preservar o modo de navegação AERON.")
     return response
-
 
 def _aeron_auto_user():
     """Utilizador ativo autenticado pela sessão Flask normal."""
@@ -35574,4 +35564,3 @@ app.after_request_funcs.setdefault(None, []).insert(0, _aeron_page_transition_lo
 
 # ============================================================================
 # Rotas oficiais: /mobile, /web e /pc. Não são registadas rotas antigas.
-
