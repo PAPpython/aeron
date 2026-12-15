@@ -23189,31 +23189,17 @@ def aeron_mobile_home():
 
                     <div class="profile-field-label">Tecnologias, plataformas e serviços</div>
 
-                    <p style="line-height:2;color:#cbd5e1">
+                   <p style="line-height:2;color:#cbd5e1">
                         Python · Flask · SQLAlchemy · SQLite<br>
                         HTML · CSS · JavaScript<br>
-                        AndroidIDE · Tkinter / CustomTkinter<br>
-                        <a href="https://cloudinary.com/" target="_blank" rel="noopener noreferrer">Cloudinary</a> ·
-                        <a href="https://render.com/" target="_blank" rel="noopener noreferrer">Render</a> ·
-                        <a href="https://uptimerobot.com/" target="_blank" rel="noopener noreferrer">UptimeRobot</a><br>
-                        <a href="https://github.com/PAPpython/aeron" target="_blank" rel="noopener noreferrer">GitHub</a> ·
-                        <a href="https://livekit.io/" target="_blank" rel="noopener noreferrer">LiveKit</a> ·
-                        <a href="https://groq.com/" target="_blank" rel="noopener noreferrer">Groq</a><br>
-                        <a href="https://developers.google.com/identity" target="_blank" rel="noopener noreferrer">Google OAuth</a> ·
-                        <a href="https://developers.google.com/gmail/api" target="_blank" rel="noopener noreferrer">Gmail API</a> ·
-                        <a href="https://cloud.google.com/" target="_blank" rel="noopener noreferrer">Google Cloud</a><br>
-                        <a href="https://www.jsdelivr.com/" target="_blank" rel="noopener noreferrer">jsDelivr CDN</a> ·
-                        Chart.js · QRCode.js · jsQR<br>
-                        <a href="https://gemini.google.com/" target="_blank" rel="noopener noreferrer">Google Gemini</a> ·
-                        <a href="https://www.microsoft.com/microsoft-365/powerpoint" target="_blank" rel="noopener noreferrer">Microsoft PowerPoint</a><br>
-                        <a href="https://maps.google.com/" target="_blank" rel="noopener noreferrer">Google Maps</a> ·
-                        <a href="https://news.google.com/" target="_blank" rel="noopener noreferrer">Google News</a> ·
-                        <a href="https://commons.wikimedia.org/" target="_blank" rel="noopener noreferrer">Wikimedia Commons</a><br>
-                        <a href="https://www.whatsapp.com/" target="_blank" rel="noopener noreferrer">WhatsApp</a> ·
-                        <a href="https://www.instagram.com/" target="_blank" rel="noopener noreferrer">Instagram</a> ·
-                        <a href="https://www.tiktok.com/" target="_blank" rel="noopener noreferrer">TikTok</a> ·
-                        <a href="https://www.magnific.com/" target="_blank" rel="noopener noreferrer">Magnific</a><br>
-                        Criador de PDF integrado na AERON (Python, sem serviço externo)
+                        AndroidIDE · Tkinter · CustomTkinter<br>
+                        Cloudinary · Render · UptimeRobot<br>
+                        GitHub · LiveKit · Groq<br>
+                        Google OAuth · Gmail API · Google Cloud<br>
+                        jsDelivr CDN · Chart.js · QRCode.js · jsQR<br>
+                        Google Gemini · Microsoft PowerPoint<br>
+                        Google Maps · Google News ·
+                        WhatsApp · Instagram · TikTok · Discord
                     </p>
 
                     <hr style="border:0;border-top:1px solid #263247;margin:22px 0">
