@@ -2639,7 +2639,10 @@ class AERONPublicFeedback(db.Model):
     __tablename__ = "aeron_public_feedback"
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(80), nullable=False)
-    choice = db.Column(db.String(80), nullable=False)
+    # category é mantida por compatibilidade com a estrutura antiga da tabela
+    # PostgreSQL; choice é o campo usado atualmente pela página pública.
+    category = db.Column(db.String(80), nullable=False, default="Sem resposta")
+    choice = db.Column(db.String(80), nullable=False, default="Sem resposta")
     rating = db.Column(db.Integer, nullable=False)
     message = db.Column(db.String(1500), nullable=False)
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, index=True)
@@ -2650,9 +2653,10 @@ class AERONPublicFeedback(db.Model):
 with app.app_context():
     db.create_all()
 
-    # MIGRAÇÃO AUTOMÁTICA: garante a coluna choice no PostgreSQL/SQLite.
-    # db.create_all() não altera tabelas que já existiam; por isso verificamos
-    # a estrutura e acrescentamos apenas a coluna em falta, sem apagar opiniões.
+    # MIGRAÇÃO AUTOMÁTICA: mantém compatibilidade com versões antigas da tabela.
+    # A tabela PostgreSQL pode ter a coluna category (NOT NULL) da versão antiga
+    # e a coluna choice da versão atual. As duas são preenchidas para evitar
+    # erros de INSERT sem apagar as opiniões já guardadas.
     try:
         _feedback_inspector = inspect(db.engine)
         if _feedback_inspector.has_table("aeron_public_feedback"):
@@ -2660,18 +2664,23 @@ with app.app_context():
                 coluna["name"]
                 for coluna in _feedback_inspector.get_columns("aeron_public_feedback")
             }
-            if "choice" not in _feedback_columns:
-                with db.engine.begin() as _feedback_connection:
+            with db.engine.begin() as _feedback_connection:
+                if "category" not in _feedback_columns:
+                    _feedback_connection.execute(text(
+                        "ALTER TABLE aeron_public_feedback "
+                        "ADD COLUMN category VARCHAR(80) NOT NULL DEFAULT 'Sem resposta'"
+                    ))
+                if "choice" not in _feedback_columns:
                     _feedback_connection.execute(text(
                         "ALTER TABLE aeron_public_feedback "
                         "ADD COLUMN choice VARCHAR(80) NOT NULL DEFAULT 'Sem resposta'"
                     ))
-                app.logger.info(
-                    "[AERON] Migração concluída: coluna choice adicionada a aeron_public_feedback."
-                )
+            app.logger.info(
+                "[AERON] Estrutura de aeron_public_feedback verificada/migrada."
+            )
     except Exception:
         app.logger.exception(
-            "[AERON] Falha ao migrar a coluna choice de aeron_public_feedback."
+            "[AERON] Falha ao migrar a tabela aeron_public_feedback."
         )
         raise
 
@@ -3221,7 +3230,7 @@ def aeron_public_feedback_api():
             return jsonify({"feedback": [{
                 "id": row.id,
                 "name": row.name,
-                "choice": row.choice,
+                "choice": row.choice or row.category or "Sem resposta",
                 "rating": int(row.rating),
                 "message": row.message,
                 "created_at": row.created_at.strftime("%d/%m/%Y") if row.created_at else ""
@@ -3251,7 +3260,11 @@ def aeron_public_feedback_api():
             return jsonify({"error": "Escreve uma mensagem com pelo menos 3 caracteres."}), 400
 
         row = AERONPublicFeedback(
-            name=name, choice=choice, rating=rating, message=message
+            name=name,
+            category=choice,  # coluna obrigatória herdada da tabela PostgreSQL antiga
+            choice=choice,
+            rating=rating,
+            message=message
         )
         db.session.add(row)
         db.session.commit()
