@@ -2634,6 +2634,18 @@ class UserProfileExtra(db.Model):
 
 
 
+class AERONPublicFeedback(db.Model):
+    """Opiniões públicas enviadas através do site institucional AERON."""
+    __tablename__ = "aeron_public_feedback"
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(80), nullable=False)
+    choice = db.Column(db.String(80), nullable=False)
+    rating = db.Column(db.Integer, nullable=False)
+    message = db.Column(db.String(1500), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, index=True)
+
+
+
 # ================= CRIAR TABELAS =================
 with app.app_context():
     db.create_all()
@@ -3171,6 +3183,54 @@ def friend_zone_bloqueados_ids(user_id):
     return ids
 
 
+@app.route("/api/public-feedback", methods=["GET", "POST"])
+def aeron_public_feedback_api():
+    """Guarda e apresenta avaliações públicas do projeto AERON."""
+    if request.method == "GET":
+        rows = AERONPublicFeedback.query.order_by(
+            AERONPublicFeedback.created_at.desc(), AERONPublicFeedback.id.desc()
+        ).limit(30).all()
+        return jsonify({"feedback": [{
+            "name": row.name,
+            "choice": row.choice,
+            "rating": int(row.rating),
+            "message": row.message,
+            "created_at": row.created_at.strftime("%d/%m/%Y") if row.created_at else ""
+        } for row in rows]})
+
+    data = request.get_json(silent=True) or {}
+    name = re.sub(r"\s+", " ", str(data.get("name") or "")).strip()[:80]
+    choice = str(data.get("choice") or "").strip()[:80]
+    message = str(data.get("message") or "").strip()[:1500]
+    try:
+        rating = int(data.get("rating"))
+    except (TypeError, ValueError):
+        rating = 0
+    allowed_choices = {
+        "Amei a marca", "Gostei dos carros", "Gostei do design",
+        "Gostei do conceito", "Mudava algumas coisas", "Tenho outra sugestão",
+        "Pode melhorar", "Não gostei"
+    }
+    if not name or len(name) < 2:
+        return jsonify({"error": "Indica o teu nome (pelo menos 2 caracteres)."}), 400
+    if choice not in allowed_choices:
+        return jsonify({"error": "Seleciona uma das opções de opinião."}), 400
+    if rating < 1 or rating > 5:
+        return jsonify({"error": "Seleciona uma avaliação entre 1 e 5 estrelas."}), 400
+    if not message or len(message) < 3:
+        return jsonify({"error": "Escreve uma mensagem com pelo menos 3 caracteres."}), 400
+
+    row = AERONPublicFeedback(name=name, choice=choice, rating=rating, message=message)
+    try:
+        db.session.add(row)
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Não foi possível guardar o feedback público AERON.")
+        return jsonify({"error": "Não foi possível guardar o feedback. Tenta novamente."}), 500
+    return jsonify({"ok": True, "message": "Obrigado! A tua opinião foi publicada."}), 201
+
+
 # ================= ROTAS PÁGINAS =================
 @app.route("/")
 
@@ -3236,7 +3296,15 @@ main{min-width:0}.hero{min-height:690px;padding:70px clamp(25px,7vw,100px);displ
 .download-actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:12px}.download-actions .btn{margin:0;min-height:48px}.download-actions .btn:hover{filter:brightness(1.12);transform:translateY(-1px)}
 section.content{padding:75px clamp(25px,7vw,100px);border-bottom:1px solid #1e2d43}.content h2{font-size:clamp(28px,4vw,48px);margin:10px 0 22px;color:#f2d77e}.content h3{color:#e5c76b;letter-spacing:2px;font-size:12px}.content p,.content li{line-height:1.9;color:#c4cfdd}.content p{max-width:950px}.split{display:grid;grid-template-columns:1fr 1fr;gap:35px;align-items:center}.split img{width:100%;max-height:440px;object-fit:contain;border-radius:16px;background:#0b1423}.gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:18px}.gallery-card{margin:0;background:#101b2c;border:1px solid #263b58;border-radius:14px;overflow:hidden}.gallery-card img{width:100%;height:220px;object-fit:contain;background:#070d18}.gallery-card figcaption{padding:12px;color:#d9c477;font-size:12px}
 .feedback{background:linear-gradient(145deg,#13243b,#080f1c);border:1px solid #334b6b;border-radius:18px;padding:25px;max-width:760px}.feedback input,.feedback textarea{width:100%;padding:13px;margin:7px 0 14px;border:1px solid #435b7b;border-radius:9px;background:#07101e;color:white;font:inherit}.feedback button{border:0;cursor:pointer}
+.feedback-stars{display:flex;flex-direction:row-reverse;justify-content:flex-end;gap:5px;margin:9px 0 16px}.feedback-stars input{position:absolute;opacity:0;width:1px;height:1px}.feedback-stars label{font-size:34px;line-height:1;color:#53647b;cursor:pointer;transition:color .15s}.feedback-stars label:hover,.feedback-stars label:hover~label,.feedback-stars input:checked~label{color:#f2cc62}.feedback-stars input:focus-visible+label{outline:2px solid #fff;outline-offset:3px;border-radius:4px}.feedback-list{max-width:900px;margin:28px 0 0}.feedback-list h3{margin-bottom:16px}.feedback-review{padding:18px;margin:12px 0;background:#0d192b;border:1px solid #2b405e;border-radius:14px}.feedback-review-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.feedback-review-name{font-weight:900;color:#f1d77e}.feedback-review-stars{color:#f2cc62;letter-spacing:2px}.feedback-review-choice{display:inline-block;margin-top:8px;padding:5px 9px;border-radius:20px;background:#1a2c45;color:#d8c477;font-size:12px}.feedback-review p{margin:10px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}.feedback-empty{color:#9aa9bd;padding:18px;border:1px dashed #435b7b;border-radius:12px}
 footer{padding:45px 25px;text-align:center;color:#9aa9bd;line-height:1.9}footer img{width:90px;height:90px;object-fit:contain}
+/* Botão flutuante para regressar ao início depois de visitar as secções inferiores. */
+#aeron-back-to-top{position:fixed;right:24px;bottom:24px;z-index:1000;display:inline-flex;align-items:center;gap:9px;padding:12px 16px;border:1px solid #d6b65b;border-radius:999px;background:rgba(16,27,44,.96);color:#f2d77e;font:800 13px Arial,sans-serif;box-shadow:0 8px 26px #0008;cursor:pointer;opacity:0;visibility:hidden;transform:translateY(12px);transition:opacity .22s ease,transform .22s ease,visibility .22s ease,background .2s ease}
+#aeron-back-to-top.aeron-top-visible{opacity:1;visibility:visible;transform:translateY(0)}
+#aeron-back-to-top:hover{background:#d7b85f;color:#101827}
+#aeron-back-to-top .aeron-top-arrow{font-size:20px;line-height:1}
+@media(max-width:520px){#aeron-back-to-top{right:15px;bottom:15px;padding:11px 14px;font-size:12px;box-shadow:0 6px 20px #0009}}
+@media(prefers-reduced-motion:reduce){#aeron-back-to-top{transition:none}}
 @media(max-width:1050px){aside{position:relative;align-items:center;flex-wrap:wrap;gap:10px;padding:12px 16px}.brand img{width:38px;height:38px}.site-nav{order:3;flex:1 1 100%;overflow-x:auto;flex-wrap:nowrap;padding-bottom:3px}.site-nav a{white-space:nowrap;padding:9px 10px}.top-actions{margin-left:auto}.hero{min-height:560px;padding:55px 25px}.split{grid-template-columns:1fr}.content{padding:55px 24px}}@media(max-width:520px){aside{align-items:flex-start}.top-actions{gap:6px}.login,.register-top{font-size:11px;padding:9px 10px}.site-nav{gap:2px}.site-nav a{font-size:11px}}
 </style></head><body><div class="shell">
 <aside><a class="brand" href="/"><img src="/static/LOGO/AERON.png" alt="AERON">AERON</a>
@@ -3272,11 +3340,67 @@ footer{padding:45px 25px;text-align:center;color:#9aa9bd;line-height:1.9}footer 
 <p>Enquanto outras marcas competem por atenção, a AERON procura afirmar-se através de uma identidade própria. Não segue tendências: procura antecipar o futuro que imagina.</p>
 <p><strong>Onde a estrada encontra o céu, e a velocidade ganha alma.</strong></p></section>
 <section class="content" id="feedback"><h3>A TUA OPINIÃO CONTA</h3><h2>O que achas do nosso projeto?</h2><p>O teu feedback ajuda a melhorar os próximos desenvolvimentos da marca.</p>
-<form class="feedback" id="aeron-feedback-form"><label for="feedback-name">Nome</label><input id="feedback-name" name="name" maxlength="80" required placeholder="O teu nome"><label for="feedback-choice">A tua opinião</label><select id="feedback-choice" name="choice" required><option value="">Seleciona uma opção</option><option>Amei a marca</option><option>Gostei dos carros</option><option>Mudava algumas coisas</option><option>Tenho outra sugestão</option></select><label for="feedback-message">Mensagem</label><textarea id="feedback-message" name="message" rows="5" maxlength="1500" required placeholder="Partilha a tua opinião sobre a AERON..."></textarea><button class="btn" type="submit">Enviar feedback</button><a class="btn alt" href="https://api.whatsapp.com/send/?phone=351930653530&text&type=phone_number&app_absent=0" target="_blank" rel="noopener">Contactar pelo WhatsApp</a><p id="feedback-status" class="muted" aria-live="polite">Ao enviar, será aberta uma conversa WhatsApp com a tua mensagem pronta a enviar.</p></form></section>
+<form class="feedback" id="aeron-feedback-form"><label for="feedback-name">Nome</label><input id="feedback-name" name="name" maxlength="80" required minlength="2" placeholder="O teu nome"><label for="feedback-choice">O que achaste da AERON?</label><select id="feedback-choice" name="choice" required><option value="">Seleciona uma opção</option><option>Amei a marca</option><option>Gostei dos carros</option><option>Gostei do design</option><option>Gostei do conceito</option><option>Mudava algumas coisas</option><option>Tenho outra sugestão</option><option>Pode melhorar</option><option>Não gostei</option></select><label>Que avaliação dás ao projeto?</label><div class="feedback-stars" role="radiogroup" aria-label="Avaliação de uma a cinco estrelas"><input type="radio" id="feedback-star-5" name="rating" value="5" required><label for="feedback-star-5" title="5 estrelas" aria-label="5 estrelas">★</label><input type="radio" id="feedback-star-4" name="rating" value="4"><label for="feedback-star-4" title="4 estrelas" aria-label="4 estrelas">★</label><input type="radio" id="feedback-star-3" name="rating" value="3"><label for="feedback-star-3" title="3 estrelas" aria-label="3 estrelas">★</label><input type="radio" id="feedback-star-2" name="rating" value="2"><label for="feedback-star-2" title="2 estrelas" aria-label="2 estrelas">★</label><input type="radio" id="feedback-star-1" name="rating" value="1"><label for="feedback-star-1" title="1 estrela" aria-label="1 estrela">★</label></div><label for="feedback-message">Mensagem</label><textarea id="feedback-message" name="message" rows="5" maxlength="1500" required minlength="3" placeholder="Partilha a tua opinião sobre a AERON..."></textarea><button class="btn" type="submit">Enviar feedback</button><a class="btn alt" href="https://api.whatsapp.com/send/?phone=351930653530&text&type=phone_number&app_absent=0" target="_blank" rel="noopener">Contactar pelo WhatsApp</a><p id="feedback-status" class="muted" aria-live="polite">A tua avaliação será publicada abaixo depois de a enviares.</p></form><div class="feedback-list" id="aeron-feedback-list"><h3>OPINIÕES DA COMUNIDADE</h3><div id="aeron-feedback-items" aria-live="polite"><p class="feedback-empty">A carregar opiniões...</p></div></div></section>
 <footer><img src="/static/LOGO/AERON.png" alt="AERON"><p><strong>AERON — MASTERING PERFORMANCE</strong><br>Projeto conceptual criado por Rúben Cordeiro · 01/07/2024</p>
 <p><a href="/web/terms">Termos e Condições</a> · <a href="/web/community-rules">Regras da Comunidade</a> · <a href="/web/ai-terms">Regras e Termos AI</a></p>
-<p>“AERON é liberdade em estado puro.”</p></footer></main></div><script>
-(function(){const f=document.getElementById('aeron-feedback-form');if(!f)return;f.addEventListener('submit',function(e){e.preventDefault();const name=document.getElementById('feedback-name').value.trim();const choice=document.getElementById('feedback-choice').value;const message=document.getElementById('feedback-message').value.trim();if(!name||!choice||!message)return;const body='Feedback AERON\n\nNome: '+name+'\nOpinião: '+choice+'\nMensagem: '+message;const url='https://api.whatsapp.com/send/?phone=351930653530&text='+encodeURIComponent(body)+'&type=phone_number&app_absent=0';window.open(url,'_blank','noopener');document.getElementById('feedback-status').textContent='A conversa WhatsApp foi preparada. Confirma o envio na aplicação.';});})();
+<p>“AERON é liberdade em estado puro.”</p></footer></main></div>
+<button id="aeron-back-to-top" type="button" aria-label="Voltar ao início" title="Voltar ao início"><span class="aeron-top-arrow" aria-hidden="true">↑</span><span>Início</span></button>
+<script>
+(function(){
+ const topButton=document.getElementById('aeron-back-to-top');
+ if(!topButton)return;
+ let ticking=false;
+ function updateTopButton(){
+   const shouldShow=window.scrollY>420;
+   topButton.classList.toggle('aeron-top-visible',shouldShow);
+   ticking=false;
+ }
+ window.addEventListener('scroll',function(){
+   if(!ticking){window.requestAnimationFrame(updateTopButton);ticking=true;}
+ },{passive:true});
+ updateTopButton();
+ topButton.addEventListener('click',function(){
+   window.scrollTo({top:0,behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
+ });
+})();
+(function(){
+ const form=document.getElementById('aeron-feedback-form');
+ const list=document.getElementById('aeron-feedback-items');
+ const status=document.getElementById('feedback-status');
+ if(!form||!list)return;
+ function renderFeedback(items){
+   list.replaceChildren();
+   if(!items||!items.length){const empty=document.createElement('p');empty.className='feedback-empty';empty.textContent='Ainda não existem opiniões. Sê o primeiro a partilhar a tua!';list.appendChild(empty);return;}
+   items.forEach(item=>{
+     const card=document.createElement('article');card.className='feedback-review';
+     const head=document.createElement('div');head.className='feedback-review-head';
+     const name=document.createElement('span');name.className='feedback-review-name';name.textContent=item.name;
+     const stars=document.createElement('span');stars.className='feedback-review-stars';stars.textContent='★'.repeat(Math.max(0,Math.min(5,Number(item.rating)||0)) )+'☆'.repeat(5-Math.max(0,Math.min(5,Number(item.rating)||0)));
+     head.append(name,stars);card.appendChild(head);
+     const choice=document.createElement('span');choice.className='feedback-review-choice';choice.textContent=item.choice;card.appendChild(choice);
+     const message=document.createElement('p');message.textContent=item.message;card.appendChild(message);
+     if(item.created_at){const date=document.createElement('small');date.className='muted';date.textContent=item.created_at;card.appendChild(date);}
+     list.appendChild(card);
+   });
+ }
+ async function loadFeedback(){
+   try{const response=await fetch('/api/public-feedback',{headers:{'Accept':'application/json'}});if(!response.ok)throw new Error('Não foi possível carregar as opiniões.');const data=await response.json();renderFeedback(data.feedback||[]);}
+   catch(error){list.textContent='Não foi possível carregar as opiniões neste momento.';}
+ }
+ form.addEventListener('submit',async function(event){
+   event.preventDefault();if(!form.reportValidity())return;
+   const submit=form.querySelector('button[type="submit"]');submit.disabled=true;submit.textContent='A enviar...';
+   const payload={name:form.elements.name.value.trim(),choice:form.elements.choice.value,rating:Number(form.elements.rating.value),message:form.elements.message.value.trim()};
+   try{
+     const response=await fetch('/api/public-feedback',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify(payload)});
+     const result=await response.json();if(!response.ok)throw new Error(result.error||'Não foi possível enviar o feedback.');
+     status.textContent=result.message||'Feedback enviado com sucesso!';form.reset();await loadFeedback();
+     document.getElementById('aeron-feedback-list').scrollIntoView({behavior:'smooth',block:'start'});
+   }catch(error){status.textContent=error.message||'Ocorreu um erro ao enviar o feedback.';}
+   finally{submit.disabled=false;submit.textContent='Enviar feedback';}
+ });
+ loadFeedback();
+})();
 </script></body></html>""",
         hero_image=hero_image, engine_image=engine_image, design_image=design_image, logo_design_image=logo_design_image, gallery_html=gallery_html,
         current_user=current_user, account_avatar=account_avatar, account_profile_url=account_profile_url,
