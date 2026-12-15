@@ -29851,32 +29851,66 @@ def _aeron_security_headers(response):
         response.headers["Pragma"] = "no-cache"
     return response
 
+
 @app.after_request
 def _aeron_restore_interface_links(response):
-    # As páginas administrativas e os perfis partilhados mantêm o contexto
-    # mobile/Tkinter/web em vez de devolverem sempre ao desktop.
     mode = _aeron_current_ui_mode()
-    home = _aeron_home_url()
-    profile_prefix = {"mobile": "/mobile/profile/", "tkinter": "/pc/profile/", "desktop": "/web/profile/"}[mode]
+
+    home = {
+        "mobile": "/mobile/home",
+        "tkinter": "/pc/home",
+        "desktop": "/web/home"
+    }[mode]
+
+    switch_account = {
+        "mobile": "/mobile/switch-account",
+        "tkinter": "/pc/switch-account",
+        "desktop": "/web/switch-account"
+    }[mode]
+
+    logout = {
+        "mobile": "/mobile/logout",
+        "tkinter": "/pc/logout",
+        "desktop": "/web/logout"
+    }[mode]
+
+    profile_prefix = {
+        "mobile": "/mobile/profile/",
+        "tkinter": "/pc/profile/",
+        "desktop": "/web/profile/"
+    }[mode]
+
     if response.mimetype == "text/html" and response.status_code == 200:
         try:
             body = response.get_data(as_text=True)
+
             body = body.replace('href="/web/home"', f'href="{home}"')
-            body = body.replace('href="/web/switch-account"', f'href="/{mode}/switch-account"')
-            body = body.replace("href='/web/switch-account'", f"href='/{mode}/switch-account'")
-            body = body.replace('href="/web/logout"', f'href="/{mode}/logout"')
-            body = body.replace("href='/web/logout'", f"href='/{mode}/logout'")
             body = body.replace("href='/web/home'", f"href='{home}'")
+
+            body = body.replace('href="/web/switch-account"', f'href="{switch_account}"')
+            body = body.replace("href='/web/switch-account'", f"href='{switch_account}'")
+
+            body = body.replace('href="/web/logout"', f'href="{logout}"')
+            body = body.replace("href='/web/logout'", f"href='{logout}'")
+
             body = body.replace("location.href='/web/home'", f"location.href='{home}'")
             body = body.replace('location.href = "/web/home"', f'location.href = "{home}"')
+
             body = body.replace('href="/web/profile/', f'href="{profile_prefix}')
             body = body.replace("href='/web/profile/", f"href='{profile_prefix}")
+
             body = body.replace('"/web/profile/" +', f'"{profile_prefix}" +')
             body = body.replace("'/web/profile/' +", f"'{profile_prefix}' +")
+
             response.set_data(body)
+
         except Exception:
-            app.logger.exception("Não foi possível preservar o modo de navegação AERON.")
+            app.logger.exception(
+                "Não foi possível preservar o modo de navegação AERON."
+            )
+
     return response
+
 
 def _aeron_auto_user():
     """Utilizador ativo autenticado pela sessão Flask normal."""
