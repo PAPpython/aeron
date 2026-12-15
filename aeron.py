@@ -1203,7 +1203,7 @@ def _aeron_current_ui_mode():
 
 def _aeron_home_url():
     mode = _aeron_current_ui_mode()
-    return {"mobile": "/mobile/home", "tkinter": "/app/home", "desktop": "/pc/home"}[mode]
+    return {"mobile": "/mobile/home", "tkinter": "/pc/home", "desktop": "/web/home"}[mode]
 
 def _aeron_admin_profile_is_public(user):
     return bool(
@@ -1215,7 +1215,7 @@ def _aeron_admin_profile_is_public(user):
 def _aeron_profile_url(user):
     if not user:
         return _aeron_home_url()
-    prefix = {"mobile": "/mobile/profile/", "tkinter": "/app/profile/", "desktop": "/pc/profile/"}[_aeron_current_ui_mode()]
+    prefix = {"mobile": "/mobile/profile/", "tkinter": "/pc/profile/", "desktop": "/web/profile/"}[_aeron_current_ui_mode()]
     return prefix + str(_aeron_profile_identifier(user))
 
 
@@ -3179,7 +3179,7 @@ def friend_zone_bloqueados_ids(user_id):
 # ============================================================================
 
 def home():
-    """Site público institucional AERON; o acesso à comunidade fica em /pc."""
+    """Site público institucional AERON; o acesso à comunidade fica em /web."""
     image_dirs = (
         "AERON CAR",
         "AERON DESENHOS",
@@ -3215,8 +3215,8 @@ def home():
     account_avatar = "/avatar/" + os.path.basename(str(getattr(current_user, "avatar", "") or "default.png")) if current_user else ""
     if current_user and str(getattr(current_user, "avatar", "") or "").startswith(("http://", "https://")):
         account_avatar = current_user.avatar
-    account_profile_url = _aeron_profile_url(current_user) if current_user and "_aeron_profile_url" in globals() else "/pc/home"
-    account_open_url = _aeron_home_url() if current_user and "_aeron_home_url" in globals() else "/pc/home"
+    account_profile_url = _aeron_profile_url(current_user) if current_user and "_aeron_profile_url" in globals() else "/web/home"
+    account_open_url = _aeron_home_url() if current_user and "_aeron_home_url" in globals() else "/web/home"
     account_open_label = "ABRIR AERON"
     return render_template_string(r"""<!doctype html>
 <html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -3245,9 +3245,9 @@ footer{padding:45px 25px;text-align:center;color:#9aa9bd;line-height:1.9}footer 
 {% if current_user %}
 <a class="account-chip" href="{{ account_profile_url }}" style="display:flex;align-items:center;gap:9px;padding:7px 10px;border:1px solid #435b7b;border-radius:12px;text-decoration:none;color:#f1d77e;font-weight:800;font-size:12px"><img src="{{ account_avatar }}" alt="Avatar" style="width:34px;height:34px;border-radius:50%;object-fit:cover">{{ current_user.username }}</a>
 <a class="login" href="{{ account_open_url }}" style="text-decoration:none">↗ {{ account_open_label }}</a>
-<details style="position:relative"><summary style="cursor:pointer;list-style:none;padding:10px 13px;border:1px solid #435b7b;border-radius:10px;color:#e7c96d;font-weight:900">⋮</summary><div style="position:absolute;right:0;top:44px;z-index:500;min-width:190px;padding:8px;background:#101d30;border:1px solid #435b7b;border-radius:12px;box-shadow:0 12px 30px #0009"><a href="/pc/switch-account" style="display:block;padding:11px;color:#e7c96d;text-decoration:none">⇄ Trocar de conta</a><a href="/pc/logout" style="display:block;padding:11px;color:#ff9b9b;text-decoration:none">↪ Terminar sessão</a></div></details>
+<details style="position:relative"><summary style="cursor:pointer;list-style:none;padding:10px 13px;border:1px solid #435b7b;border-radius:10px;color:#e7c96d;font-weight:900">⋮</summary><div style="position:absolute;right:0;top:44px;z-index:500;min-width:190px;padding:8px;background:#101d30;border:1px solid #435b7b;border-radius:12px;box-shadow:0 12px 30px #0009"><a href="/web/switch-account" style="display:block;padding:11px;color:#e7c96d;text-decoration:none">⇄ Trocar de conta</a><a href="/web/logout" style="display:block;padding:11px;color:#ff9b9b;text-decoration:none">↪ Terminar sessão</a></div></details>
 {% else %}
-<a class="login" href="/pc">Iniciar sessão →</a><a class="register-top" href="/pc?registar=1">Registar</a>
+<a class="login" href="/web">Iniciar sessão →</a><a class="register-top" href="/web?registar=1">Registar</a>
 {% endif %}
 </div></aside>
 <main><header class="hero" id="inicio"><span class="eyebrow">A ideia do projeto teve início em 01/07/2024</span><h1>AERON</h1><h2>MASTERING PERFORMANCE</h2>
@@ -3274,7 +3274,7 @@ footer{padding:45px 25px;text-align:center;color:#9aa9bd;line-height:1.9}footer 
 <section class="content" id="feedback"><h3>A TUA OPINIÃO CONTA</h3><h2>O que achas do nosso projeto?</h2><p>O teu feedback ajuda a melhorar os próximos desenvolvimentos da marca.</p>
 <form class="feedback" id="aeron-feedback-form"><label for="feedback-name">Nome</label><input id="feedback-name" name="name" maxlength="80" required placeholder="O teu nome"><label for="feedback-choice">A tua opinião</label><select id="feedback-choice" name="choice" required><option value="">Seleciona uma opção</option><option>Amei a marca</option><option>Gostei dos carros</option><option>Mudava algumas coisas</option><option>Tenho outra sugestão</option></select><label for="feedback-message">Mensagem</label><textarea id="feedback-message" name="message" rows="5" maxlength="1500" required placeholder="Partilha a tua opinião sobre a AERON..."></textarea><button class="btn" type="submit">Enviar feedback</button><a class="btn alt" href="https://api.whatsapp.com/send/?phone=351930653530&text&type=phone_number&app_absent=0" target="_blank" rel="noopener">Contactar pelo WhatsApp</a><p id="feedback-status" class="muted" aria-live="polite">Ao enviar, será aberta uma conversa WhatsApp com a tua mensagem pronta a enviar.</p></form></section>
 <footer><img src="/static/LOGO/AERON.png" alt="AERON"><p><strong>AERON — MASTERING PERFORMANCE</strong><br>Projeto conceptual criado por Rúben Cordeiro · 01/07/2024</p>
-<p><a href="/pc/terms">Termos e Condições</a> · <a href="/pc/community-rules">Regras da Comunidade</a> · <a href="/pc/ai-terms">Regras e Termos AI</a></p>
+<p><a href="/web/terms">Termos e Condições</a> · <a href="/web/community-rules">Regras da Comunidade</a> · <a href="/web/ai-terms">Regras e Termos AI</a></p>
 <p>“AERON é liberdade em estado puro.”</p></footer></main></div><script>
 (function(){const f=document.getElementById('aeron-feedback-form');if(!f)return;f.addEventListener('submit',function(e){e.preventDefault();const name=document.getElementById('feedback-name').value.trim();const choice=document.getElementById('feedback-choice').value;const message=document.getElementById('feedback-message').value.trim();if(!name||!choice||!message)return;const body='Feedback AERON\n\nNome: '+name+'\nOpinião: '+choice+'\nMensagem: '+message;const url='https://api.whatsapp.com/send/?phone=351930653530&text='+encodeURIComponent(body)+'&type=phone_number&app_absent=0';window.open(url,'_blank','noopener');document.getElementById('feedback-status').textContent='A conversa WhatsApp foi preparada. Confirma o envio na aplicação.';});})();
 </script></body></html>""",
@@ -3292,7 +3292,7 @@ footer{padding:45px 25px;text-align:center;color:#9aa9bd;line-height:1.9}footer 
 def _aeron_pagina_institucional(titulo, subtitulo, conteudo, pagina_atual):
     'Apresenta uma página institucional autónoma com navegação responsiva.'
     current_user = mobile_user_atual() if "mobile_user_atual" in globals() else None
-    account_open_url = _aeron_home_url() if current_user and "_aeron_home_url" in globals() else "/pc"
+    account_open_url = _aeron_home_url() if current_user and "_aeron_home_url" in globals() else "/web"
     account_open_label = "ABRIR AERON"
     return render_template_string(r'''<!doctype html>
 <html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -3319,7 +3319,7 @@ a{color:inherit}.top{position:sticky;top:0;z-index:20;background:#081222f5;borde
 </style></head><body>
 <header class="top"><nav class="nav"><a class="brand" href="/">AERON</a><div class="links">
 <a href="/">Início</a><a href="/#historia">História</a><a href="/#aeron-one">AERON One</a><a href="/#motor">Motor W16</a><a href="/#galeria">Galeria</a><a href="/#logotipo">Logótipo</a><a href="/#informacao">Informação</a><a href="/escola" class="{{ 'active' if pagina_atual == 'escola' else '' }}">Escola</a><a href="/sobre-mim" class="{{ 'active' if pagina_atual == 'sobre-mim' else '' }}">Sobre Mim</a><a href="/#feedback">Feedback</a>
-</div>{% if current_user %}<a class="open" href="{{ account_open_url }}">{{ account_open_label }}</a>{% else %}<a class="open" href="/pc">Entrar na AERON</a>{% endif %}</nav></header>
+</div>{% if current_user %}<a class="open" href="{{ account_open_url }}">{{ account_open_label }}</a>{% else %}<a class="open" href="/web">Entrar na AERON</a>{% endif %}</nav></header>
 <section class="hero"><div class="wrap"><span class="eyebrow">AERON · Percurso e formação</span><h1>{{ titulo }}</h1><p>{{ subtitulo }}</p></div></section>
 <main class="content">{{ conteudo|safe }}<div class="actions"><a class="btn" href="/">Voltar ao site AERON</a><a class="btn alt" href="/sobre-mim">Sobre Mim</a><a class="btn alt" href="/escola">Escola</a></div></main>
 <footer><strong>AERON — MASTERING PERFORMANCE</strong><br>Projeto criado por Rúben Cordeiro · 01/07/2024</footer></body></html>''',
@@ -3373,7 +3373,7 @@ def aeron_pagina_sobre_mim():
 @app.route("/layout=desktop")
 def aeron_desktop_alias():
     # Alias para quem escreve o exemplo /layout=desktop como caminho.
-    return redirect("/pc")
+    return redirect("/web")
 
 
 @app.route("/site-original")
@@ -3833,7 +3833,7 @@ def aeron_guest_start():
 @app.route("/guest/home")
 def aeron_guest_home():
     if not session.get("aeron_guest"):
-        return redirect("/pc")
+        return redirect("/web")
     return render_template_string(r'''<!doctype html>
 <html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Modo convidado</title>
 <style>*{box-sizing:border-box}body{margin:0;background:#080d18;color:#edf2fa;font-family:Arial,sans-serif}.top{height:68px;padding:0 5vw;display:flex;align-items:center;justify-content:space-between;background:#101827;border-bottom:1px solid #29364b}.brand{color:#e2c15e;font-weight:900;letter-spacing:4px;font-size:24px}.top a,.action{color:#101827;background:#d7b85b;padding:11px 16px;border-radius:10px;text-decoration:none;font-weight:800}.wrap{max-width:1100px;margin:42px auto;padding:0 20px}.hero{padding:36px;border:1px solid #34445d;border-radius:22px;background:linear-gradient(130deg,#142944,#0b1220 70%)}h1{font-size:clamp(28px,5vw,46px);margin:0 0 14px}.muted{color:#9eacc0;line-height:1.7}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px;margin-top:22px}.tile{min-height:145px;padding:19px;border:1px solid #263852;border-radius:15px;background:#101b2c}.tile b{display:block;color:#e5ca78;margin-bottom:9px}.tile p{margin:0;color:#aab8ca;font-size:13px;line-height:1.55}.locked{margin-top:12px;display:inline-block;font-size:10px;letter-spacing:1.5px;color:#b5bdca;background:#080b12;padding:7px 9px;border-radius:7px}.guest-note{margin-top:22px;padding:16px;border:1px solid #8e7536;border-radius:12px;color:#e8d28f;background:#17150e}.actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:20px}.actions a{padding:12px 16px;border-radius:10px;text-decoration:none;font-weight:800}.gold{background:#d7b85b;color:#101827}.outline{border:1px solid #63758e;color:#dbe7f6}.tour-title{margin:30px 0 8px;color:#e5ca78}.small{font-size:12px;color:#91a2b8;line-height:1.6}@media(max-width:600px){.hero{padding:25px}.top{padding:0 16px}}</style></head>
@@ -3843,7 +3843,7 @@ def aeron_guest_home():
 @app.route("/guest/exit")
 def aeron_guest_exit():
     session.clear()
-    return redirect("/pc")
+    return redirect("/web")
 
 
 @app.route("/login", methods=["POST"])
@@ -7814,7 +7814,7 @@ def aeron_restriction_support_ticket():
             message=punishment_data + "\n\nPedido do utilizador:\n" + message
         ))
         db.session.commit()
-        return render_template_string("""<!doctype html><html lang='pt'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><body style='margin:0;min-height:100vh;display:grid;place-items:center;background:#080d18;color:#eef4ff;font:16px Arial'><main style='max-width:520px;padding:32px;background:#111c30;border:1px solid #d6b64e;border-radius:18px;text-align:center'><h1>Pedido enviado</h1><p>O ticket #{{ ticket_id }} foi associado à tua conta AERON e inclui os dados da punição.</p><a style='color:#f5d46d' href='/pc'>Voltar ao início</a></main></body></html>""", ticket_id=ticket.id)
+        return render_template_string("""<!doctype html><html lang='pt'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><body style='margin:0;min-height:100vh;display:grid;place-items:center;background:#080d18;color:#eef4ff;font:16px Arial'><main style='max-width:520px;padding:32px;background:#111c30;border:1px solid #d6b64e;border-radius:18px;text-align:center'><h1>Pedido enviado</h1><p>O ticket #{{ ticket_id }} foi associado à tua conta AERON e inclui os dados da punição.</p><a style='color:#f5d46d' href='/web'>Voltar ao início</a></main></body></html>""", ticket_id=ticket.id)
 
     return render_template_string("""<!doctype html><html lang='pt'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>AERON · Pedido de suporte</title><style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;background:#080d18;color:#eef4ff;font:15px Arial}.card{width:min(620px,100%);padding:30px;background:#111c30;border:1px solid #d6b64e;border-radius:18px}p{color:#cbd5e1;line-height:1.6}textarea{width:100%;min-height:150px;padding:13px;border-radius:10px;background:#091225;color:white;border:1px solid #42516a}button{width:100%;margin-top:14px;padding:14px;border:0;border-radius:10px;background:#e7c96d;font-weight:800;cursor:pointer}</style></head><body><main class='card'><h1>ENVIAR PEDIDO DE SUPORTE</h1><p>O teu pedido será associado à conta <b>{{ username }}</b>. Os dados da punição serão incluídos automaticamente no ticket.</p><form method='post'><input type='hidden' name='token' value='{{ token }}'><textarea name='message' minlength='10' maxlength='5000' required placeholder='Explica por que motivo pretendes contestar a punição...'></textarea><button type='submit'>Enviar pedido</button></form></main></body></html>""", username=user.username, token=token)
 
@@ -7823,7 +7823,7 @@ def _aeron_released_html(event):
     is_ban = event.restriction_type == "ban"
     heading = "DESBANIDO" if is_ban else "SUSPENSÃO ACABADA"
     released_at = event.released_at.strftime("%d/%m/%Y às %H:%M:%S UTC") if event.released_at else "Não disponível"
-    return render_template_string("""<!doctype html><html lang='pt'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>AERON · {{ heading }}</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;background:#080d18;color:#eef4ff;font:16px Arial}.card{width:min(600px,100%);padding:36px;text-align:center;background:#111c30;border:1px solid #22c55e;border-radius:20px;box-shadow:0 20px 70px #0008}h1{color:#86efac;font-size:clamp(28px,5vw,40px)}p{color:#cbd5e1;line-height:1.7}a{display:inline-block;margin-top:18px;padding:13px 20px;border-radius:9px;background:#e7c96d;color:#111827;text-decoration:none;font-weight:900}</style></head><body><main class='card'><img src='/static/LOGO/AERON.png' alt='AERON' style='width:76px;height:76px;object-fit:contain'><h1>{{ heading }}</h1><p>A tua conta já pode iniciar sessão e utilizar o AERON normalmente.</p><p><b>Data e hora da libertação:</b><br>{{ released_at }}</p><a href='/pc'>ENTRAR NO AERON</a></main></body></html>""", heading=heading, released_at=released_at)
+    return render_template_string("""<!doctype html><html lang='pt'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>AERON · {{ heading }}</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;background:#080d18;color:#eef4ff;font:16px Arial}.card{width:min(600px,100%);padding:36px;text-align:center;background:#111c30;border:1px solid #22c55e;border-radius:20px;box-shadow:0 20px 70px #0008}h1{color:#86efac;font-size:clamp(28px,5vw,40px)}p{color:#cbd5e1;line-height:1.7}a{display:inline-block;margin-top:18px;padding:13px 20px;border-radius:9px;background:#e7c96d;color:#111827;text-decoration:none;font-weight:900}</style></head><body><main class='card'><img src='/static/LOGO/AERON.png' alt='AERON' style='width:76px;height:76px;object-fit:contain'><h1>{{ heading }}</h1><p>A tua conta já pode iniciar sessão e utilizar o AERON normalmente.</p><p><b>Data e hora da libertação:</b><br>{{ released_at }}</p><a href='/web'>ENTRAR NO AERON</a></main></body></html>""", heading=heading, released_at=released_at)
 
 
 def _aeron_restriction_html(restriction):
@@ -7839,7 +7839,7 @@ def _aeron_restriction_html(restriction):
     support_token = _aeron_restriction_support_token(user_id, event_id) if user_id else ""
     date_format = lambda value: value.strftime("%d/%m/%Y às %H:%M:%S UTC") if value else "Não disponível"
     return render_template_string(
-        """<!doctype html><html lang='pt'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>AERON · {{ title }}</title><style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(circle at top,#17243a,#070b13 70%);color:#eef4ff;font:16px Arial;padding:20px}.card{max-width:660px;width:100%;padding:32px;border:1px solid #713b45;border-radius:20px;background:#111827;text-align:center;box-shadow:0 20px 70px #0008}.logo{width:70px;height:70px;object-fit:contain}h1{font-size:clamp(28px,5vw,40px);color:#f87171;margin:18px 0 12px}.lead{color:#cbd5e1;line-height:1.6}.details{text-align:left;margin:22px 0;padding:16px;border-radius:12px;background:#0b1424}.details p{margin:9px 0;color:#dbe5f3;line-height:1.5}.reason{padding:12px;border-radius:10px;background:#251d14;color:#fbbf24}.time{font-size:22px;font-weight:900;color:#facc15;margin:22px 0}.note{font-size:14px;color:#94a3b8;line-height:1.6}.actions{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:22px}a{display:inline-block;padding:13px 17px;border-radius:9px;text-decoration:none;font-weight:800}.support{color:#111827;background:#e7c96d}.switch{color:#eef4ff;background:#263d5b}.logout{color:#fff;background:#9f303b}.permanent{color:#fca5a5;font-weight:900}.release{color:#86efac;font-weight:900}</style></head><body><main class='card'><img class='logo' src='/static/LOGO/AERON.png' alt='AERON'><h1>{{ title }}</h1><p class='lead'>{{ 'A tua conta está temporariamente suspensa.' if status == 'suspensa' else 'O acesso a esta conta foi permanentemente bloqueado.' }}</p><section class='details'><p><b>Data e hora da aplicação:</b> {{ applied_at }}</p><p><b>{{ 'Administrador que aplicou' if status == 'banida' or applied_by != 'AERON AI' else 'Aplicada por' }}:</b> {{ applied_by }}</p><p class='reason'><b>Motivo:</b> {{ reason }}</p>{% if status == 'suspensa' %}<p><b>Data e hora exatas de término:</b> {{ until }}</p>{% else %}<p class='permanent'>BANIMENTO PERMANENTE — sem data de término.</p>{% endif %}</section>{% if status == 'suspensa' and remaining > 0 %}<div class='time'>Tempo restante: <span id='countdown'></span></div><p class='note'>Quando o contador chegar a zero, o acesso será reposto automaticamente.</p>{% endif %}<div class='actions'><a class='support' href='/restriction/support?token={{ support_token }}'>ENVIAR PEDIDO DE SUPORTE</a><a class='switch' href='/pc'>TROCAR DE CONTA</a><a class='logout' href='/pc/logout'>TERMINAR SESSÃO</a></div></main>{% if status == 'suspensa' and remaining > 0 %}<script>let left={{ remaining|tojson }};const out=document.getElementById('countdown');function tick(){if(left<=0){out.textContent='Acesso a ser reposto…';location.reload();return;}const d=Math.floor(left/86400),h=Math.floor((left%86400)/3600),m=Math.floor((left%3600)/60),sec=left%60;out.textContent=(d?d+'d ':'')+String(h).padStart(2,'0')+':'+String(m).padStart(2,'0')+':'+String(sec).padStart(2,'0');left--;setTimeout(tick,1000);}tick();</script>{% endif %}</body></html>""",
+        """<!doctype html><html lang='pt'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>AERON · {{ title }}</title><style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(circle at top,#17243a,#070b13 70%);color:#eef4ff;font:16px Arial;padding:20px}.card{max-width:660px;width:100%;padding:32px;border:1px solid #713b45;border-radius:20px;background:#111827;text-align:center;box-shadow:0 20px 70px #0008}.logo{width:70px;height:70px;object-fit:contain}h1{font-size:clamp(28px,5vw,40px);color:#f87171;margin:18px 0 12px}.lead{color:#cbd5e1;line-height:1.6}.details{text-align:left;margin:22px 0;padding:16px;border-radius:12px;background:#0b1424}.details p{margin:9px 0;color:#dbe5f3;line-height:1.5}.reason{padding:12px;border-radius:10px;background:#251d14;color:#fbbf24}.time{font-size:22px;font-weight:900;color:#facc15;margin:22px 0}.note{font-size:14px;color:#94a3b8;line-height:1.6}.actions{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:22px}a{display:inline-block;padding:13px 17px;border-radius:9px;text-decoration:none;font-weight:800}.support{color:#111827;background:#e7c96d}.switch{color:#eef4ff;background:#263d5b}.logout{color:#fff;background:#9f303b}.permanent{color:#fca5a5;font-weight:900}.release{color:#86efac;font-weight:900}</style></head><body><main class='card'><img class='logo' src='/static/LOGO/AERON.png' alt='AERON'><h1>{{ title }}</h1><p class='lead'>{{ 'A tua conta está temporariamente suspensa.' if status == 'suspensa' else 'O acesso a esta conta foi permanentemente bloqueado.' }}</p><section class='details'><p><b>Data e hora da aplicação:</b> {{ applied_at }}</p><p><b>{{ 'Administrador que aplicou' if status == 'banida' or applied_by != 'AERON AI' else 'Aplicada por' }}:</b> {{ applied_by }}</p><p class='reason'><b>Motivo:</b> {{ reason }}</p>{% if status == 'suspensa' %}<p><b>Data e hora exatas de término:</b> {{ until }}</p>{% else %}<p class='permanent'>BANIMENTO PERMANENTE — sem data de término.</p>{% endif %}</section>{% if status == 'suspensa' and remaining > 0 %}<div class='time'>Tempo restante: <span id='countdown'></span></div><p class='note'>Quando o contador chegar a zero, o acesso será reposto automaticamente.</p>{% endif %}<div class='actions'><a class='support' href='/restriction/support?token={{ support_token }}'>ENVIAR PEDIDO DE SUPORTE</a><a class='switch' href='/web'>TROCAR DE CONTA</a><a class='logout' href='/web/logout'>TERMINAR SESSÃO</a></div></main>{% if status == 'suspensa' and remaining > 0 %}<script>let left={{ remaining|tojson }};const out=document.getElementById('countdown');function tick(){if(left<=0){out.textContent='Acesso a ser reposto…';location.reload();return;}const d=Math.floor(left/86400),h=Math.floor((left%86400)/3600),m=Math.floor((left%3600)/60),sec=left%60;out.textContent=(d?d+'d ':'')+String(h).padStart(2,'0')+':'+String(m).padStart(2,'0')+':'+String(sec).padStart(2,'0');left--;setTimeout(tick,1000);}tick();</script>{% endif %}</body></html>""",
         title=title, status=status, reason=reason, remaining=remaining,
         applied_at=date_format(applied_at), applied_by=applied_by,
         until=date_format(until), support_token=support_token,
@@ -8739,7 +8739,7 @@ def aeron_setup_full_reset():
                 app.logger.exception("A base de dados foi reiniciada, mas alguns ficheiros enviados não puderam ser removidos.")
 
         session.clear()
-        return render_template_string(r"""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Novo começo</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#080d18;color:#eef4ff;font:15px Arial;padding:22px}.card{width:min(650px,100%);padding:36px;text-align:center;background:#101d30;border:1px solid #d6ad42;border-radius:22px;box-shadow:0 20px 60px #0008}.logo{width:120px;height:120px;object-fit:contain}.gold{color:#e7c96d}.muted{color:#b4c2d5;line-height:1.8}a{display:inline-block;margin-top:18px;padding:12px 18px;border-radius:10px;background:#d7b85f;color:#101827;text-decoration:none;font-weight:900}</style><main class="card"><img class="logo" src="/static/LOGO/AERON.png" alt="AERON"><h1 class="gold">Um novo começo para a AERON</h1><p class="muted">Foi bom viver esta história, mas será ainda melhor recomeçar.</p><p class="muted">A reposição foi concluída e os dados da base de dados foram apagados. Remove agora a variável <strong>AERON_FULL_RESET_KEY</strong> do Render antes de reabrir o registo.</p><a href="/pc">Voltar ao início</a></main></html>"""), 200
+        return render_template_string(r"""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Novo começo</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#080d18;color:#eef4ff;font:15px Arial;padding:22px}.card{width:min(650px,100%);padding:36px;text-align:center;background:#101d30;border:1px solid #d6ad42;border-radius:22px;box-shadow:0 20px 60px #0008}.logo{width:120px;height:120px;object-fit:contain}.gold{color:#e7c96d}.muted{color:#b4c2d5;line-height:1.8}a{display:inline-block;margin-top:18px;padding:12px 18px;border-radius:10px;background:#d7b85f;color:#101827;text-decoration:none;font-weight:900}</style><main class="card"><img class="logo" src="/static/LOGO/AERON.png" alt="AERON"><h1 class="gold">Um novo começo para a AERON</h1><p class="muted">Foi bom viver esta história, mas será ainda melhor recomeçar.</p><p class="muted">A reposição foi concluída e os dados da base de dados foram apagados. Remove agora a variável <strong>AERON_FULL_RESET_KEY</strong> do Render antes de reabrir o registo.</p><a href="/web">Voltar ao início</a></main></html>"""), 200
     except Exception:
         db.session.rollback()
         app.logger.exception("Falha na reinicialização total da base de dados AERON.")
@@ -8845,8 +8845,8 @@ def ia_status(user_id):
 def login_google():
     if not os.environ.get("GOOGLE_CLIENT_ID") or not os.environ.get("GOOGLE_CLIENT_SECRET"):
         return "O login Google ainda não está configurado. Define GOOGLE_CLIENT_ID e GOOGLE_CLIENT_SECRET nas variáveis de ambiente do Render.", 503
-    next_url = request.args.get("next", "/pc/home")
-    session["google_next"] = next_url if next_url in ("/pc/home", "/app/home", "/mobile/home") else "/pc/home"
+    next_url = request.args.get("next", "/web/home")
+    session["google_next"] = next_url if next_url in ("/web/home", "/pc/home", "/mobile/home") else "/web/home"
     redirect_uri = url_for("google_callback", _external=True)
     return google.authorize_redirect(redirect_uri)
     
@@ -8868,7 +8868,7 @@ def google_callback():
     user = User.query.filter_by(email=email).first()
 
     session_token = None
-    next_url = session.get("google_next", "/pc/home")
+    next_url = session.get("google_next", "/web/home")
 
     if user and user.username:
 
@@ -8877,7 +8877,7 @@ def google_callback():
         session["user_id"] = user.id
         session["security_user"] = user.id
         session["google_next"] = next_url
-        if next_url == "/app/home":
+        if next_url == "/pc/home":
             session["aeron_tkinter_native"] = True
         session.permanent = True
 
@@ -8988,7 +8988,7 @@ body {{
 def google_complete():
     email = session.get("google_pending_email")
     if not email:
-        return redirect("/pc")
+        return redirect("/web")
     if request.method == "POST":
         username = (request.form.get("username") or "").strip().lower()
         password = request.form.get("password") or ""
@@ -9023,11 +9023,11 @@ def google_complete():
             except Exception:
                 db.session.rollback()
                 app.logger.exception("Falha ao enviar boas-vindas à nova conta Google.")
-            next_url = session.get("google_next", "/pc/home")
+            next_url = session.get("google_next", "/web/home")
             session.clear(); session["user_id"] = user.id; session["security_user"] = user.id; session.permanent = True
-            if next_url == "/app/home":
+            if next_url == "/pc/home":
                 session["aeron_tkinter_native"] = True
-            return redirect(next_url if next_url in ("/pc/home", "/app/home", "/mobile/home") else "/pc/home")
+            return redirect(next_url if next_url in ("/web/home", "/pc/home", "/mobile/home") else "/web/home")
     else:
         error = ""
     return f'''<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Concluir registo | AERON</title><body style="margin:0;min-height:100vh;display:grid;place-items:center;background:linear-gradient(135deg,#102d52,#071326,#02040a);font-family:Arial;color:#eef6ff"><form method="post" style="width:min(420px,90vw);padding:32px;background:#0d1b30;border:1px solid #38577b;border-radius:20px;box-shadow:0 25px 80px #0009"><h1 style="color:#a9d2ff">Concluir registo AERON</h1><p>Google confirmou o email <b>{escape(email)}</b>. Escolhe apenas o teu nome de utilizador e uma password para a AERON.</p><label>Nome de utilizador</label><input name="username" required minlength="4" maxlength="15" style="width:100%;padding:13px;margin:8px 0 16px;box-sizing:border-box"><label>Password</label><input name="password" type="password" required minlength="8" maxlength="30" style="width:100%;padding:13px;margin:8px 0 16px;box-sizing:border-box"><p style="color:#ffb4b4">{escape(error)}</p><button style="width:100%;padding:14px;background:#357bc2;color:white;border:0;border-radius:10px;font-weight:bold">REGISTAR NA AERON</button></form></body></html>'''
@@ -10096,7 +10096,7 @@ async function perfilAdmin(tipo){{const out=document.getElementById('admin-profi
 def aeron_admin_form_responses():
     admin = mobile_user_atual()
     if not admin or not _aeron_is_admin(admin):
-        return redirect("/pc" if not admin else "/pc/home")
+        return redirect("/web" if not admin else "/web/home")
     return redirect("/admin/aeron/referrals")
 
 
@@ -10229,13 +10229,13 @@ def aeron_admin_manage_sponsors():
     return jsonify(status="ok", message=f"{label} atribuído a @{target.username}. ID público: {target.public_id}.", public_id=target.public_id)
 
 
-@app.route("/pc/switch-account", methods=["GET"])
+@app.route("/web/switch-account", methods=["GET"])
 @app.route("/mobile/switch-account", methods=["GET"])
-@app.route("/app/switch-account", methods=["GET"])
+@app.route("/pc/switch-account", methods=["GET"])
 def aeron_desktop_switch_account():
     if not mobile_user_atual():
-        return redirect("/mobile" if request.path.startswith("/mobile/") else ("/app" if request.path.startswith("/app/") else "/pc"))
-    return render_template_string(r'''<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Trocar de conta</title><body style="background:#080d18;color:#edf4ff;font-family:Arial;padding:30px"><main style="max-width:460px;margin:8vh auto;background:#101d30;border:1px solid #36547a;border-radius:18px;padding:24px"><img src="/static/LOGO/AERON.png" style="width:65px"><h1>Trocar de conta</h1><p style="color:#9eafc7">Escolhe ou introduz o nome de utilizador e volta a autenticar-te. Por segurança, as palavras-passe nunca ficam guardadas neste dispositivo.</p><form id="switch-form"><label>Contas usadas neste dispositivo<select id="switch-saved-account" style="display:block;width:100%;padding:12px;margin:8px 0;background:#081322;color:white;border:1px solid #475569;border-radius:8px"><option value="">Escolher uma conta guardada...</option></select></label><label>Utilizador ou email<input id="switch-user" required autocomplete="username" style="display:block;width:100%;padding:12px;margin:8px 0;background:#081322;color:white;border:1px solid #475569;border-radius:8px"></label><label>Palavra-passe<input id="switch-pass" type="password" required autocomplete="current-password" style="display:block;width:100%;padding:12px;margin:8px 0;background:#081322;color:white;border:1px solid #475569;border-radius:8px"></label><label><input id="switch-remember" type="checkbox" checked> Manter sessão iniciada</label><button style="width:100%;padding:13px;margin-top:14px;background:#d7b85f;border:0;border-radius:9px;font-weight:900">Entrar nesta conta</button></form><p id="switch-error" style="color:#ffaaaa"></p><a href="/pc/home" style="color:#e7c96d">Cancelar</a></main><script>(function(){const select=document.getElementById('switch-saved-account');try{const list=JSON.parse(localStorage.getItem('aeron_saved_accounts')||'[]');for(const name of list){const o=document.createElement('option');o.value=name;o.textContent=name;select.appendChild(o)}}catch(e){}select.addEventListener('change',()=>{document.getElementById('switch-user').value=select.value})})();document.getElementById('switch-form').addEventListener('submit',async e=>{e.preventDefault();const out=document.getElementById('switch-error');try{const r=await fetch('/login',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:document.getElementById('switch-user').value,password:document.getElementById('switch-pass').value,remember_me:document.getElementById('switch-remember').checked,platform:'AERON '+(location.pathname.startsWith('/mobile/')?'Mobile':(location.pathname.startsWith('/app/')?'Tkinter':'Desktop'))+' · Troca de conta'})});const d=await r.json();if(!r.ok||d.status!=='ok')throw new Error(d.msg||'Não foi possível iniciar sessão.');try{const list=JSON.parse(localStorage.getItem('aeron_saved_accounts')||'[]');const name=String(d.username||document.getElementById('switch-user').value).trim();localStorage.setItem('aeron_saved_accounts',JSON.stringify([name,...list.filter(x=>String(x).toLowerCase()!==name.toLowerCase())].slice(0,5)))}catch(e){}location.href='/pc/home'}catch(x){out.textContent=x.message}});</script></body></html>''')
+        return redirect("/mobile" if request.path.startswith("/mobile/") else ("/pc" if request.path.startswith("/pc/") else "/web"))
+    return render_template_string(r'''<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Trocar de conta</title><body style="background:#080d18;color:#edf4ff;font-family:Arial;padding:30px"><main style="max-width:460px;margin:8vh auto;background:#101d30;border:1px solid #36547a;border-radius:18px;padding:24px"><img src="/static/LOGO/AERON.png" style="width:65px"><h1>Trocar de conta</h1><p style="color:#9eafc7">Escolhe ou introduz o nome de utilizador e volta a autenticar-te. Por segurança, as palavras-passe nunca ficam guardadas neste dispositivo.</p><form id="switch-form"><label>Contas usadas neste dispositivo<select id="switch-saved-account" style="display:block;width:100%;padding:12px;margin:8px 0;background:#081322;color:white;border:1px solid #475569;border-radius:8px"><option value="">Escolher uma conta guardada...</option></select></label><label>Utilizador ou email<input id="switch-user" required autocomplete="username" style="display:block;width:100%;padding:12px;margin:8px 0;background:#081322;color:white;border:1px solid #475569;border-radius:8px"></label><label>Palavra-passe<input id="switch-pass" type="password" required autocomplete="current-password" style="display:block;width:100%;padding:12px;margin:8px 0;background:#081322;color:white;border:1px solid #475569;border-radius:8px"></label><label><input id="switch-remember" type="checkbox" checked> Manter sessão iniciada</label><button style="width:100%;padding:13px;margin-top:14px;background:#d7b85f;border:0;border-radius:9px;font-weight:900">Entrar nesta conta</button></form><p id="switch-error" style="color:#ffaaaa"></p><a href="/web/home" style="color:#e7c96d">Cancelar</a></main><script>(function(){const select=document.getElementById('switch-saved-account');try{const list=JSON.parse(localStorage.getItem('aeron_saved_accounts')||'[]');for(const name of list){const o=document.createElement('option');o.value=name;o.textContent=name;select.appendChild(o)}}catch(e){}select.addEventListener('change',()=>{document.getElementById('switch-user').value=select.value})})();document.getElementById('switch-form').addEventListener('submit',async e=>{e.preventDefault();const out=document.getElementById('switch-error');try{const r=await fetch('/login',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:document.getElementById('switch-user').value,password:document.getElementById('switch-pass').value,remember_me:document.getElementById('switch-remember').checked,platform:'AERON '+(location.pathname.startsWith('/mobile/')?'Mobile':(location.pathname.startsWith('/pc/')?'Tkinter':'Desktop'))+' · Troca de conta'})});const d=await r.json();if(!r.ok||d.status!=='ok')throw new Error(d.msg||'Não foi possível iniciar sessão.');try{const list=JSON.parse(localStorage.getItem('aeron_saved_accounts')||'[]');const name=String(d.username||document.getElementById('switch-user').value).trim();localStorage.setItem('aeron_saved_accounts',JSON.stringify([name,...list.filter(x=>String(x).toLowerCase()!==name.toLowerCase())].slice(0,5)))}catch(e){}location.href='/web/home'}catch(x){out.textContent=x.message}});</script></body></html>''')
 
 @app.route("/admin/tickets")
 
@@ -16588,7 +16588,7 @@ def mobile_register():
         session.pop("session_token", None)
         session["pending_account_setup_id"] = user.id
         registration_client = str(data.get("client") or "mobile").strip().lower()
-        registration_return = {"mobile": "/mobile/", "desktop": "/pc", "tkinter": "/app"}.get(registration_client, "/mobile/")
+        registration_return = {"mobile": "/mobile/", "desktop": "/web", "tkinter": "/pc"}.get(registration_client, "/mobile/")
         session["aeron_registration_return"] = registration_return
         email_sent = True
         try:
@@ -17556,7 +17556,7 @@ def qr_login_authorize(token):
                                     password: password,
                                     data_nascimento: nascimento,
                                     captcha_answer: captchaAnswer,
-                                    client: (location.pathname.startsWith("/app") ? "tkinter" : (location.pathname.startsWith("/pc") || new URLSearchParams(location.search).get("layout") === "desktop" ? "desktop" : "mobile"))
+                                    client: (location.pathname.startsWith("/pc") ? "tkinter" : (location.pathname.startsWith("/web") || new URLSearchParams(location.search).get("layout") === "desktop" ? "desktop" : "mobile"))
                                 })
                             }
                         );
@@ -17637,7 +17637,7 @@ def qr_login_authorize(token):
                 try {
 
                     const response = await fetch(
-                        "/qr-login/approve-web",
+                        "/qr-login/pcrove-web",
                         {
                             method: "POST",
                             credentials: "same-origin",
@@ -17785,7 +17785,7 @@ def qr_login_authorize(token):
 # -----------------------------------------------------
 
 @app.route(
-    "/qr-login/approve",
+    "/qr-login/pcrove",
     methods=["POST"]
 )
 def qr_login_approve():
@@ -18077,7 +18077,7 @@ def qr_login_status(pedido_id):
 # 6.1 CONCLUIR LOGIN QR NO BROWSER DESKTOP / TKINTER
 # -----------------------------------------------------
 
-@app.route("/qr-login/pc-session", methods=["POST"])
+@app.route("/qr-login/web-session", methods=["POST"])
 def qr_login_desktop_session():
     """Cria a sessão Flask do browser após a aprovação do QR no telemóvel."""
     data = request.get_json(silent=True) or {}
@@ -18128,7 +18128,7 @@ def qr_login_desktop_session():
 
         _aeron_notify_login(user, "Entrada autorizada por QR · " + experiencia.upper())
 
-        destino = "/app/home" if experiencia == "app" else "/pc/home"
+        destino = "/pc/home" if experiencia == "app" else "/web/home"
         resposta = jsonify(status="ok", redirect=destino)
         resposta.headers["Cache-Control"] = "no-store, private"
         return resposta, 200
@@ -18177,7 +18177,7 @@ def qr_login_me():
 # -----------------------------------------------------
 
 @app.route(
-    "/qr-login/approve-web",
+    "/qr-login/pcrove-web",
     methods=["POST"]
 )
 def qr_login_approve_web():
@@ -19176,7 +19176,7 @@ def aeron_session_confirm():
     user = mobile_user_atual()
     if not user:
         proximo_destino = request.args.get("next") or request.form.get("next") or ""
-        pagina_login = "/app" if isinstance(proximo_destino, str) and proximo_destino.startswith("/app/") else "/pc"
+        pagina_login = "/pc" if isinstance(proximo_destino, str) and proximo_destino.startswith("/pc/") else "/web"
         session.clear()
         if request.method == "POST":
             return jsonify(status="error", msg="A sessão expirou. Inicia sessão novamente."), 401
@@ -19187,7 +19187,7 @@ def aeron_session_confirm():
     # para /mobile/home durante a confirmação de sessão.
     if (
         not isinstance(destino, str)
-        or not destino.startswith(("/mobile/", "/pc/", "/app/"))
+        or not destino.startswith(("/mobile/", "/web/", "/pc/"))
         or destino.startswith("//")
     ):
         destino = "/mobile/home"
@@ -19228,7 +19228,7 @@ def aeron_mobile():
     user = mobile_user_atual()
 
     if user:
-        return redirect("/pc/home" if request.args.get("layout") == "desktop" else "/mobile/home")
+        return redirect("/web/home" if request.args.get("layout") == "desktop" else "/mobile/home")
 
     if session.get("user_id"):
         session.clear()
@@ -19397,7 +19397,7 @@ def aeron_mobile():
 
     <body>
 
-        <nav class="legal-start-links" aria-label="Documentos AERON"><a href="/pc/terms">Termos e Condições</a><a href="/pc/community-rules">Regras da Comunidade</a><a href="/pc/ai-terms">Regras e Termos AI</a></nav>
+        <nav class="legal-start-links" aria-label="Documentos AERON"><a href="/web/terms">Termos e Condições</a><a href="/web/community-rules">Regras da Comunidade</a><a href="/web/ai-terms">Regras e Termos AI</a></nav>
 
         <main class="container">
 
@@ -19492,7 +19492,7 @@ def aeron_mobile():
             <div class="footer">
                 <span class="footer-project">AERON — MASTERING PERFORMANCE</span>
                 <span class="footer-date">Projeto conceptual criado por Rúben Cordeiro · 01/07/2024</span>
-                <span class="footer-legal"><a href="/pc/terms">Termos e Condições</a> · <a href="/pc/community-rules">Regras da Comunidade</a> · <a href="/pc/ai-terms">Regras e Termos AI</a></span>
+                <span class="footer-legal"><a href="/web/terms">Termos e Condições</a> · <a href="/web/community-rules">Regras da Comunidade</a> · <a href="/web/ai-terms">Regras e Termos AI</a></span>
                 <span class="footer-quote">“AERON é liberdade em estado puro.”</span>
                 <span style="display:block;margin-top:10px">AERON © 2026 · MASTERING PERFORMANCE</span>
             </div>
@@ -19558,7 +19558,7 @@ def aeron_mobile():
                     const response = await fetch("/mobile/register",{
                         method:"POST",credentials:"same-origin",
                         headers:{"Content-Type":"application/json"},
-                        body:JSON.stringify({username,email,password,data_nascimento:nascimento,captcha_answer:captchaAnswer,client: (location.pathname.startsWith("/app") ? "tkinter" : (location.pathname.startsWith("/pc") || new URLSearchParams(location.search).get("layout") === "desktop" ? "desktop" : "mobile")),promo_code:(document.getElementById("register-promo-code")?.value||"").trim()})
+                        body:JSON.stringify({username,email,password,data_nascimento:nascimento,captcha_answer:captchaAnswer,client: (location.pathname.startsWith("/pc") ? "tkinter" : (location.pathname.startsWith("/web") || new URLSearchParams(location.search).get("layout") === "desktop" ? "desktop" : "mobile")),promo_code:(document.getElementById("register-promo-code")?.value||"").trim()})
                     });
                     const data = await response.json();
                     if (!response.ok || data.status !== "ok") {
@@ -19643,7 +19643,7 @@ def aeron_mobile():
                     } catch (storageError) { console.warn("Não foi possível guardar a lista local de contas.", storageError); }
                     document.getElementById("password").value = "";
 
-                    const destino = desktopMode ? "/pc/home" : "/mobile/home";
+                    const destino = desktopMode ? "/web/home" : "/mobile/home";
                     window.location.replace("/session/confirm?next=" + encodeURIComponent(destino));
 
                 } catch (error) {
@@ -19664,7 +19664,7 @@ def aeron_mobile():
     </html>
     """
 
-    public_header = "<header class=\"aeron-public-header\"><a href=\"/mobile/\" class=\"aeron-public-brand\"><img src=\"/static/LOGO/AERON.png\" alt=\"\"><span>AERON</span></a><details class=\"aeron-public-menu\"><summary>⋮</summary><nav><a href=\"/pc/terms\">Termos e Condições</a><a href=\"/pc/community-rules\">Regras da Comunidade</a><a href=\"/pc/ai-terms\">Regras e Termos AI</a><a href=\"/pc/info\">Site Informativo</a></nav></details></header>"
+    public_header = "<header class=\"aeron-public-header\"><a href=\"/mobile/\" class=\"aeron-public-brand\"><img src=\"/static/LOGO/AERON.png\" alt=\"\"><span>AERON</span></a><details class=\"aeron-public-menu\"><summary>⋮</summary><nav><a href=\"/web/terms\">Termos e Condições</a><a href=\"/web/community-rules\">Regras da Comunidade</a><a href=\"/web/ai-terms\">Regras e Termos AI</a><a href=\"/web/info\">Site Informativo</a></nav></details></header>"
     public_css = "<style>.legal-start-links{display:none!important}.aeron-public-header{position:fixed;top:0;left:0;right:0;height:64px;padding:0 18px;display:flex;align-items:center;justify-content:space-between;background:#080f1e;border-bottom:1px solid #293d59;z-index:10000}.aeron-public-brand{display:flex;align-items:center;gap:9px;color:#e3c66e;text-decoration:none;font-weight:900;letter-spacing:3px;font-size:19px}.aeron-public-brand img{width:38px;height:38px;object-fit:contain}.aeron-public-menu{position:relative}.aeron-public-menu summary{list-style:none;cursor:pointer;width:42px;height:42px;display:grid;place-items:center;border:1px solid #344966;border-radius:12px;background:#17243a;color:#f1d77e;font-size:26px}.aeron-public-menu nav{position:absolute;right:0;top:49px;width:min(280px,86vw);padding:8px;background:#111d31;border:1px solid #344966;border-radius:14px;box-shadow:0 18px 50px #000b;display:grid}.aeron-public-menu nav a{padding:13px;color:#e4edf9;text-decoration:none;font-size:13px}body{padding-top:74px!important}@media(min-width:1051px){.aeron-public-header{display:none!important}}</style>"
     html_login = html_login.replace("<body>", "<body>" + public_header + public_css, 1)
     response = app.make_response(
@@ -20074,14 +20074,14 @@ def aeron_liked_posts():
     return jsonify(status="ok", posts=posts)
 
 
-@app.route("/pc/liked-posts", methods=["GET"])
+@app.route("/web/liked-posts", methods=["GET"])
 def aeron_liked_posts_page():
     user = mobile_user_atual()
-    if not user: return redirect("/pc")
+    if not user: return redirect("/web")
     return render_template_string(r"""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Publicações curtidas</title><style>
     *{box-sizing:border-box}body{margin:0;background:#080d18;color:#edf4ff;font:15px Arial;padding:22px}.wrap{max-width:900px;margin:auto}.post{display:flex;gap:14px;align-items:flex-start;background:#101d30;border:1px solid #2b405e;border-radius:15px;padding:16px;margin:14px 0}.avatar{width:48px;height:48px;border-radius:50%;object-fit:cover;border:2px solid #d6b34f;flex:0 0 48px}.main{min-width:0;flex:1}.author{color:#e7c96d;text-decoration:none;font-weight:800}.muted{color:#9eafc7;font-size:12px}.text{white-space:pre-wrap;overflow-wrap:anywhere}.unlike{border:0;border-radius:10px;padding:9px 12px;background:#263d5b;color:white;cursor:pointer;white-space:nowrap}.unlike:hover{background:#b33b58}a{color:#e7c96d}img.post-image{max-width:100%;max-height:420px;object-fit:contain;border-radius:12px;margin:8px 5px 0 0}@media(max-width:560px){body{padding:12px}.post{gap:9px;padding:12px}.avatar{width:40px;height:40px;flex-basis:40px}.unlike{padding:8px;font-size:12px}}
-    </style><main class="wrap"><a href="/pc/home">← Voltar à AERON</a><h1>❤️ Publicações curtidas</h1><div id="posts" class="muted">A carregar...</div></main><script>
-    async function load(){const box=document.getElementById('posts');try{const r=await fetch('/api/aeron/liked-posts',{credentials:'same-origin'});const d=await r.json();if(!r.ok)throw new Error(d.error||'Erro ao carregar');box.innerHTML='';(d.posts||[]).forEach(p=>{const el=document.createElement('article');el.className='post';const avatar=document.createElement('img');avatar.className='avatar';avatar.src=p.autor.avatar||'/static/avatars/default.png';avatar.alt='Avatar';el.appendChild(avatar);const main=document.createElement('div');main.className='main';const a=document.createElement('a');a.className='author';a.href='/pc/profile/'+encodeURIComponent(p.autor.public_id||p.autor.id);a.textContent=(p.autor.nome||p.autor.username)+' (@'+p.autor.username+')';main.appendChild(a);const date=document.createElement('div');date.className='muted';date.textContent=p.data||'';main.appendChild(date);const t=document.createElement('p');t.className='text';t.textContent=p.texto||'';main.appendChild(t);(p.imagens||[]).forEach(u=>{const im=document.createElement('img');im.className='post-image';im.src=u;im.alt='Imagem da publicação';main.appendChild(im)});(p.ficheiros||[]).forEach(f=>{if(/\.(mp4|webm|mov)(?:$|[?#])/i.test(String(f.url||''))||/\.(mp4|webm|mov)$/i.test(String(f.nome||''))){const v=document.createElement('video');v.src=f.url;v.controls=true;v.playsInline=true;v.style.cssText='display:block;width:100%;max-height:420px;margin-top:10px;border-radius:12px;background:#050914';main.appendChild(v)}});el.appendChild(main);const btn=document.createElement('button');btn.className='unlike';btn.textContent='❤️ Retirar gosto';btn.onclick=async()=>{btn.disabled=true;try{const rr=await fetch('/posts/'+encodeURIComponent(p.id)+'/like',{method:'POST',credentials:'same-origin'});const dd=await rr.json();if(!rr.ok)throw new Error(dd.error||'Não foi possível retirar o gosto.');el.remove();if(!box.querySelector('.post'))box.textContent='Ainda não gostaste de nenhuma publicação.'}catch(e){btn.disabled=false;alert(e.message)}};el.appendChild(btn);box.appendChild(el)});if(!box.children.length)box.textContent='Ainda não gostaste de nenhuma publicação.'}catch(e){box.textContent=e.message}}load();</script></html>""")
+    </style><main class="wrap"><a href="/web/home">← Voltar à AERON</a><h1>❤️ Publicações curtidas</h1><div id="posts" class="muted">A carregar...</div></main><script>
+    async function load(){const box=document.getElementById('posts');try{const r=await fetch('/api/aeron/liked-posts',{credentials:'same-origin'});const d=await r.json();if(!r.ok)throw new Error(d.error||'Erro ao carregar');box.innerHTML='';(d.posts||[]).forEach(p=>{const el=document.createElement('article');el.className='post';const avatar=document.createElement('img');avatar.className='avatar';avatar.src=p.autor.avatar||'/static/avatars/default.png';avatar.alt='Avatar';el.appendChild(avatar);const main=document.createElement('div');main.className='main';const a=document.createElement('a');a.className='author';a.href='/web/profile/'+encodeURIComponent(p.autor.public_id||p.autor.id);a.textContent=(p.autor.nome||p.autor.username)+' (@'+p.autor.username+')';main.appendChild(a);const date=document.createElement('div');date.className='muted';date.textContent=p.data||'';main.appendChild(date);const t=document.createElement('p');t.className='text';t.textContent=p.texto||'';main.appendChild(t);(p.imagens||[]).forEach(u=>{const im=document.createElement('img');im.className='post-image';im.src=u;im.alt='Imagem da publicação';main.appendChild(im)});(p.ficheiros||[]).forEach(f=>{if(/\.(mp4|webm|mov)(?:$|[?#])/i.test(String(f.url||''))||/\.(mp4|webm|mov)$/i.test(String(f.nome||''))){const v=document.createElement('video');v.src=f.url;v.controls=true;v.playsInline=true;v.style.cssText='display:block;width:100%;max-height:420px;margin-top:10px;border-radius:12px;background:#050914';main.appendChild(v)}});el.appendChild(main);const btn=document.createElement('button');btn.className='unlike';btn.textContent='❤️ Retirar gosto';btn.onclick=async()=>{btn.disabled=true;try{const rr=await fetch('/posts/'+encodeURIComponent(p.id)+'/like',{method:'POST',credentials:'same-origin'});const dd=await rr.json();if(!rr.ok)throw new Error(dd.error||'Não foi possível retirar o gosto.');el.remove();if(!box.querySelector('.post'))box.textContent='Ainda não gostaste de nenhuma publicação.'}catch(e){btn.disabled=false;alert(e.message)}};el.appendChild(btn);box.appendChild(el)});if(!box.children.length)box.textContent='Ainda não gostaste de nenhuma publicação.'}catch(e){box.textContent=e.message}}load();</script></html>""")
 
 @app.route("/posts/<post_id>/likes", methods=["GET"])
 @app.route("/mobile/posts/<post_id>/likes", methods=["GET"])
@@ -21029,7 +21029,7 @@ def mobile_ai_chat():
 # =====================================================
 
 @app.route("/aeron", methods=["GET"])
-@app.route("/pc", methods=["GET"])
+@app.route("/web", methods=["GET"])
 
 # ============================================================================
 # PÁGINAS DESKTOP E DOCUMENTAÇÃO
@@ -21047,7 +21047,7 @@ def aeron_desktop():
             'const desktopMode = true;'
         )
         login_html = login_html.replace('<title>AERON | Mobile</title>', '<title>AERON</title>')
-        login_html = login_html.replace('href="/login/google?next=/mobile/home"', 'href="/login/google?next=/pc/home"')
+        login_html = login_html.replace('href="/login/google?next=/mobile/home"', 'href="/login/google?next=/web/home"')
         login_html = login_html.replace('Guardar conta neste telemóvel', 'Guardar conta no seu PC')
         login_html = login_html.replace('Queres guardar a tua conta neste telemóvel?', 'Pretende guardar a sua conta neste PC?')
         login_html = login_html.replace('Podes abrir a AERON Web neste telemóvel.', 'Podes abrir a AERON no seu PC.')
@@ -21146,11 +21146,11 @@ def aeron_desktop():
         @media(min-width:761px) and (max-height:760px){body:has(#register-card:not(.hidden))>.container{margin:10px auto!important;padding:12px 20px!important;max-height:calc(100vh - 20px)!important}body:has(#register-card:not(.hidden)) #register-card{padding:12px 20px!important}body:has(#register-card:not(.hidden)) #register-card .description{margin-bottom:8px!important}body:has(#register-card:not(.hidden)) #register-form input{min-height:37px!important;padding:9px 12px!important}body:has(#register-card:not(.hidden)) #register-form .register-rule summary{padding:6px 9px!important}body:has(#register-card:not(.hidden)) #register-form .register-captcha{padding:7px 10px!important;margin:4px 0!important}}
         """
         desktop_nav = """<nav class="desktop-topnav">
-          <a href="/pc/terms">Termos e Condições</a>
-          <a href="/pc/community-rules">Regras da Comunidade</a>
-          <a href="/pc/ai-terms">Regras e Termos AI</a>
-          <a href="/pc/download">Download AERON</a>
-          <a href="/pc/info">Site Informativo</a>
+          <a href="/web/terms">Termos e Condições</a>
+          <a href="/web/community-rules">Regras da Comunidade</a>
+          <a href="/web/ai-terms">Regras e Termos AI</a>
+          <a href="/web/download">Download AERON</a>
+          <a href="/web/info">Site Informativo</a>
         </nav>"""
         desktop_showcase = """<aside class="desktop-showcase aeron-qr-showcase">
           <style>
@@ -21188,7 +21188,7 @@ def aeron_desktop():
     let timer = null;
     let busy = false;
     let stopped = false;
-    const experience = window.location.pathname.startsWith("/app") ? "tkinter" : "desktop";
+    const experience = window.location.pathname.startsWith("/pc") ? "tkinter" : "desktop";
 
     function setStatus(message){ statusBox.textContent = message; }
     function schedule(callback, delay){ clearTimeout(timer); timer = setTimeout(callback, delay); }
@@ -21249,7 +21249,7 @@ def aeron_desktop():
             }
             if (data.status === "ok" && data.session_token) {
                 setStatus("Acesso autorizado. A iniciar sessão...");
-                const finish = await fetch("/qr-login/pc-session", {
+                const finish = await fetch("/qr-login/web-session", {
                     method:"POST", credentials:"same-origin", cache:"no-store",
                     headers:{"Content-Type":"application/json"},
                     body:JSON.stringify({session_token:data.session_token, experience:experience})
@@ -21257,7 +21257,7 @@ def aeron_desktop():
                 const result = await finish.json();
                 if (!finish.ok || result.status !== "ok") throw new Error(result.msg || "Não foi possível iniciar sessão.");
                 stopped = true;
-                window.location.replace(result.redirect || (experience === "tkinter" ? "/app/home" : "/pc/home"));
+                window.location.replace(result.redirect || (experience === "tkinter" ? "/pc/home" : "/web/home"));
                 return;
             }
             throw new Error(data.msg || "Estado do QR Code desconhecido.");
@@ -21285,26 +21285,26 @@ def aeron_desktop():
         response.headers["Cache-Control"] = "no-store, private"
         response.headers["X-AERON-Experience"] = "desktop-login"
         return response
-    return redirect("/pc/home")
+    return redirect("/web/home")
 
 
 
 def aeron_info_page(titulo, subtitulo, conteudo, ativo=""):
     nav = [
-        ("/pc/terms", "Termos e Condições"),
-        ("/pc/community-rules", "Regras da Comunidade"),
-        ("/pc/ai-terms", "Regras e Termos AI"),
-        ("/pc/download", "Download AERON"),
-        ("/pc/info", "Site Informativo"),
-        ("/pc/privacy", "Termos de Privacidade"),
+        ("/web/terms", "Termos e Condições"),
+        ("/web/community-rules", "Regras da Comunidade"),
+        ("/web/ai-terms", "Regras e Termos AI"),
+        ("/web/download", "Download AERON"),
+        ("/web/info", "Site Informativo"),
+        ("/web/privacy", "Termos de Privacidade"),
     ]
     links = "".join(
         f'<a class="{"active" if href == ativo else ""}" href="{href}">{label}</a>'
         for href, label in nav
     )
     return f"""<!doctype html><html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{titulo} | AERON</title>
-    <style>*{{box-sizing:border-box}}body{{margin:0;min-height:100vh;background:radial-gradient(circle at 80% 10%,#263d63,#0a1120 62%);color:#eef2f8;font-family:Arial,sans-serif}}header{{display:flex;justify-content:space-between;align-items:center;gap:20px;padding:20px 5vw;border-bottom:1px solid #ffffff20;background:#080e1bcc}}.brand{{color:#e1c263;font-weight:900;letter-spacing:5px;font-size:23px;text-decoration:none}}nav{{display:flex;gap:10px;flex-wrap:wrap}}nav a{{padding:10px 12px;border-radius:9px;color:#cbd5e1;text-decoration:none;font-size:12px}}nav a.active,nav a:hover{{background:#263650;color:#f4d77e}}main{{max-width:950px;margin:55px auto;padding:0 22px}}.panel{{background:linear-gradient(145deg,#17263e,#101827);border:1px solid #ffffff20;border-radius:24px;padding:clamp(25px,5vw,55px);box-shadow:0 25px 80px #0007}}.eyebrow{{color:#d6b65b;font-size:11px;letter-spacing:4px;font-weight:800}}h1{{font-size:clamp(30px,5vw,48px);margin:12px 0;color:#f4f6fb}}.sub{{color:#aab8ca;line-height:1.7;font-size:16px}}.content{{margin-top:28px;color:#cbd5e1;line-height:1.85}}.content h2{{color:#e5c76b;font-size:18px;margin-top:25px}}.actions{{display:flex;gap:12px;flex-wrap:wrap;margin-top:30px}}.btn{{display:inline-flex;padding:13px 18px;border-radius:10px;background:#d6b65b;color:#111827;font-weight:800;text-decoration:none}}.btn.secondary{{background:#293a55;color:#f1f5f9}}footer{{text-align:center;color:#718096;padding:30px;font-size:12px}}@media(max-width:700px){{header{{align-items:flex-start;flex-direction:column}}nav a{{padding:8px 5px}}nav a[href="/pc/download"]{{display:none}}}}</style></head>
-    <body><header><a class="brand" href="/pc">AERON</a><nav>{links}</nav></header><main><section class="panel"><div class="eyebrow">MASTERING PERFORMANCE</div><h1>{titulo}</h1><p class="sub">{subtitulo}</p><div class="content">{conteudo}</div><div class="actions"><a class="btn secondary" href="/pc">Voltar ao início</a></div></section></main><footer>AERON © 2026 · MASTERING PERFORMANCE</footer></body></html>"""
+    <style>*{{box-sizing:border-box}}body{{margin:0;min-height:100vh;background:radial-gradient(circle at 80% 10%,#263d63,#0a1120 62%);color:#eef2f8;font-family:Arial,sans-serif}}header{{display:flex;justify-content:space-between;align-items:center;gap:20px;padding:20px 5vw;border-bottom:1px solid #ffffff20;background:#080e1bcc}}.brand{{color:#e1c263;font-weight:900;letter-spacing:5px;font-size:23px;text-decoration:none}}nav{{display:flex;gap:10px;flex-wrap:wrap}}nav a{{padding:10px 12px;border-radius:9px;color:#cbd5e1;text-decoration:none;font-size:12px}}nav a.active,nav a:hover{{background:#263650;color:#f4d77e}}main{{max-width:950px;margin:55px auto;padding:0 22px}}.panel{{background:linear-gradient(145deg,#17263e,#101827);border:1px solid #ffffff20;border-radius:24px;padding:clamp(25px,5vw,55px);box-shadow:0 25px 80px #0007}}.eyebrow{{color:#d6b65b;font-size:11px;letter-spacing:4px;font-weight:800}}h1{{font-size:clamp(30px,5vw,48px);margin:12px 0;color:#f4f6fb}}.sub{{color:#aab8ca;line-height:1.7;font-size:16px}}.content{{margin-top:28px;color:#cbd5e1;line-height:1.85}}.content h2{{color:#e5c76b;font-size:18px;margin-top:25px}}.actions{{display:flex;gap:12px;flex-wrap:wrap;margin-top:30px}}.btn{{display:inline-flex;padding:13px 18px;border-radius:10px;background:#d6b65b;color:#111827;font-weight:800;text-decoration:none}}.btn.secondary{{background:#293a55;color:#f1f5f9}}footer{{text-align:center;color:#718096;padding:30px;font-size:12px}}@media(max-width:700px){{header{{align-items:flex-start;flex-direction:column}}nav a{{padding:8px 5px}}nav a[href="/web/download"]{{display:none}}}}</style></head>
+    <body><header><a class="brand" href="/web">AERON</a><nav>{links}</nav></header><main><section class="panel"><div class="eyebrow">MASTERING PERFORMANCE</div><h1>{titulo}</h1><p class="sub">{subtitulo}</p><div class="content">{conteudo}</div><div class="actions"><a class="btn secondary" href="/web">Voltar ao início</a></div></section></main><footer>AERON © 2026 · MASTERING PERFORMANCE</footer></body></html>"""
 
 
 def _aeron_pdf_bytes(title, paragraphs):
@@ -21377,7 +21377,7 @@ def aeron_regras_pdf():
     response.headers["Content-Disposition"] = 'attachment; filename="AERON_Regras_da_Comunidade.pdf"'
     return response
 
-@app.route("/pc/terms")
+@app.route("/web/terms")
 def aeron_desktop_terms():
     blocos = []
     for paragrafo in TERMOS_AERON:
@@ -21386,10 +21386,10 @@ def aeron_desktop_terms():
         else:
             blocos.append(f"<p>{escape(paragrafo)}</p>")
     conteudo = '<div class="actions"><a class="btn" href="/documentos/termos.pdf">Descarregar Termos e Condições (PDF)</a></div>' + ''.join(blocos)
-    return aeron_info_page("Termos e Condições", "Termos de utilização da plataforma AERON.", conteudo, "/pc/terms")
+    return aeron_info_page("Termos e Condições", "Termos de utilização da plataforma AERON.", conteudo, "/web/terms")
 
 
-@app.route("/pc/privacy")
+@app.route("/web/privacy")
 def aeron_desktop_privacy():
     conteudo = """
     <h2>1. Responsável e âmbito</h2>
@@ -21419,15 +21419,15 @@ def aeron_desktop_privacy():
         "Termos de Privacidade",
         "Como a AERON pode tratar e proteger a informação associada à utilização da plataforma.",
         conteudo,
-        "/pc/privacy"
+        "/web/privacy"
     )
 
 
 
-@app.route("/pc/community-rules")
+@app.route("/web/community-rules")
 def aeron_desktop_community_rules():
     conteudo = '<h2>1. Respeito e convivência</h2><p>Trata todos os membros com educação. Não são permitidos assédio, ameaças, discriminação, perseguição, intimidação ou ataques pessoais.</p><h2>2. Publicações, comentários e mensagens</h2><p>Publica apenas conteúdos adequados e legais. São proibidos conteúdos fraudulentos, violentos, enganadores, spam, phishing, ameaças e materiais que violem direitos de terceiros. Não utilizes mensagens para perseguir ou incomodar outros membros.</p><h2>3. Identidade e transparência</h2><p>Não te faças passar por outra pessoa, marca, administrador ou entidade oficial. Não cries contas para contornar medidas de moderação.</p><h2>4. Privacidade e segurança</h2><p>Não publiques dados pessoais, fotografias privadas, moradas, contactos ou documentos de terceiros sem autorização. Nunca solicites palavras-passe ou códigos de autenticação.</p><h2>5. Cultura automóvel e segurança rodoviária</h2><p>Partilha experiências sobre automóveis de forma responsável. Não incentives corridas ilegais, condução perigosa, condução sob influência de álcool ou drogas ou comportamentos que coloquem pessoas em risco.</p><h2>6. Publicidade e comércio</h2><p>Não publiques publicidade repetitiva, promoções enganosas, produtos ilícitos ou ofertas fraudulentas. Em anúncios, apresenta informação verdadeira e respeita compradores e vendedores.</p><h2>7. Denúncias</h2><p>Utiliza as ferramentas de denúncia de forma responsável, com motivos claros e informação verdadeira. Denúncias falsas ou abusivas podem constituir uma violação destas regras.</p><h2>8. Moderação</h2><p>A equipa AERON pode analisar denúncias, remover conteúdos e aplicar avisos, restrições, suspensões ou banimentos, considerando a gravidade, o contexto e a reincidência.</p><h2>9. Proteção da plataforma</h2><p>Não explores falhas, não acedas a áreas sem autorização e não interfiras com o funcionamento do serviço. Comunica vulnerabilidades ao suporte.</p><h2>10. Atualização das regras</h2><p>Estas regras podem ser revistas para melhorar a segurança e acompanhar a evolução da comunidade. A versão publicada nesta página é a referência aplicável.</p><div style="text-align:center;margin:38px auto 8px;padding-top:24px;border-top:1px solid #ffffff22"><img src="/static/LOGO/AERON.png" alt="AERON" style="width:104px;height:104px;object-fit:contain;display:block;margin:0 auto 10px"><strong style="color:#e5c76b;letter-spacing:5px">AERON</strong><p style="margin-top:8px;color:#94a3b8">MASTERING PERFORMANCE · Comunidade, respeito e paixão automóvel</p></div><p><a class="btn" href="/documentos/regras-comunidade.pdf">Descarregar Regras da Comunidade (PDF)</a></p>'
-    return aeron_info_page("Regras da Comunidade", "Normas de convivência, segurança e participação responsável na AERON.", conteudo, "/pc/community-rules")
+    return aeron_info_page("Regras da Comunidade", "Normas de convivência, segurança e participação responsável na AERON.", conteudo, "/web/community-rules")
 
 
 def _aeron_proxy_pdf(remote_url, filename):
@@ -21510,18 +21510,18 @@ def aeron_ai_terms_pdf():
     return response
 
 
-@app.route("/pc/ai-terms")
+@app.route("/web/ai-terms")
 def aeron_desktop_ai_terms():
     conteudo = '<h2>Utilização responsável da AERON AI</h2><p>A AERON AI é uma ferramenta de apoio digital. Utiliza-a de forma responsável. As respostas podem conter erros ou informação desatualizada; confirma sempre os dados importantes.</p><h2>Conteúdos e pedidos</h2><p>Não utilizes a ferramenta para criar ameaças, assédio, fraude, conteúdos ilegais ou instruções destinadas a prejudicar pessoas, violar sistemas ou contornar mecanismos de segurança.</p><h2>Privacidade</h2><p>Evita introduzir palavras-passe, códigos de autenticação, dados financeiros, documentos pessoais ou informação confidencial de terceiros.</p><h2>Limitações</h2><p>As respostas destinam-se a apoio informativo e não substituem aconselhamento profissional.</p><h2>Documentos oficiais AERON AI</h2><div class="actions"><a class="btn" href="/documentos/ai-termos-pt.pdf">Descarregar Regras e Termos AI · Português (PDF)</a><a class="btn secondary" href="/documentos/ai-terms-en.pdf">Download AI Terms &amp; Rules · English (PDF)</a></div>'
-    return aeron_info_page("Regras e Termos AI", "Regras de utilização responsável das ferramentas de inteligência artificial.", conteudo, "/pc/ai-terms")
+    return aeron_info_page("Regras e Termos AI", "Regras de utilização responsável das ferramentas de inteligência artificial.", conteudo, "/web/ai-terms")
 
 
 @app.route("/downloads")
 def aeron_downloads_alias():
-    return redirect("/pc/download")
+    return redirect("/web/download")
 
 
-@app.route("/pc/download")
+@app.route("/web/download")
 def aeron_desktop_download():
     # URLs oficiais por defeito; as variáveis de ambiente podem substituí-las
     # quando for publicada uma nova versão, sem ser necessário alterar o código.
@@ -21546,14 +21546,14 @@ def aeron_desktop_download():
 
     action = windows_action + android_action
     status = windows_status + android_status
-    conteudo = f"""<h2>Escolhe a tua versão AERON</h2><p>Transfere a aplicação para o dispositivo que utilizas. A versão Windows é disponibilizada como instalador executável e a versão para smartphone como ficheiro APK para Android.</p>{status}<h2>A experiência AERON no Windows</h2><p>A versão para computador foi pensada para proporcionar acesso confortável à plataforma num ecrã maior, mantendo a identidade visual e as principais áreas da experiência AERON. Também podes experimentar a interface web AERON TKINTER em <a href="/app" style="color:#e7c96d">/app</a>.</p><p>O objetivo é reunir num único ambiente a comunidade, os perfis, as publicações, as conversas e as ferramentas de participação.</p><h2>Antes de instalar</h2><p>Transfere apenas instaladores disponibilizados nesta página. Confirma a origem do ficheiro antes de o executares, evita fontes desconhecidas e mantém o sistema operativo atualizado.</p><h2>Compatibilidade</h2><p>Esta versão destina-se a computadores com Windows. A compatibilidade pode variar consoante a versão do sistema operativo e os componentes instalados.</p><h2>Atualizações</h2><p>Serão disponibilizadas novas versões sempre que existam melhorias, correções ou funcionalidades relevantes. Recomenda-se utilizar a versão mais recente publicada.</p><h2>Projeto académico</h2><p>AERON é um projeto desenvolvido por Rúben Cordeiro no âmbito da Prova de Aptidão Profissional, com foco na experiência digital, comunidade e cultura automóvel.</p><div class="actions">{action}</div>"""
-    return aeron_info_page("Download AERON", "Aplicações oficiais para Windows e smartphones Android.", conteudo, "/pc/download")
+    conteudo = f"""<h2>Escolhe a tua versão AERON</h2><p>Transfere a aplicação para o dispositivo que utilizas. A versão Windows é disponibilizada como instalador executável e a versão para smartphone como ficheiro APK para Android.</p>{status}<h2>A experiência AERON no Windows</h2><p>A versão para computador foi pensada para proporcionar acesso confortável à plataforma num ecrã maior, mantendo a identidade visual e as principais áreas da experiência AERON. Também podes experimentar a interface web AERON PC em <a href="/pc" style="color:#e7c96d">/pc</a>.</p><p>O objetivo é reunir num único ambiente a comunidade, os perfis, as publicações, as conversas e as ferramentas de participação.</p><h2>Antes de instalar</h2><p>Transfere apenas instaladores disponibilizados nesta página. Confirma a origem do ficheiro antes de o executares, evita fontes desconhecidas e mantém o sistema operativo atualizado.</p><h2>Compatibilidade</h2><p>Esta versão destina-se a computadores com Windows. A compatibilidade pode variar consoante a versão do sistema operativo e os componentes instalados.</p><h2>Atualizações</h2><p>Serão disponibilizadas novas versões sempre que existam melhorias, correções ou funcionalidades relevantes. Recomenda-se utilizar a versão mais recente publicada.</p><h2>Projeto académico</h2><p>AERON é um projeto desenvolvido por Rúben Cordeiro no âmbito da Prova de Aptidão Profissional, com foco na experiência digital, comunidade e cultura automóvel.</p><div class="actions">{action}</div>"""
+    return aeron_info_page("Download AERON", "Aplicações oficiais para Windows e smartphones Android.", conteudo, "/web/download")
 
 
-@app.route("/pc/info")
+@app.route("/web/info")
 def aeron_desktop_info():
-    conteudo = '<h2>Uma plataforma criada em torno da comunidade</h2><p>A AERON é uma plataforma digital concebida para aproximar pessoas através da tecnologia e da paixão pelo mundo automóvel. O projeto oferece um espaço onde cada membro pode construir a sua identidade, acompanhar novidades, partilhar experiências e participar numa comunidade com interesses comuns.</p><h2>Missão e visão</h2><p>A missão da AERON é tornar a participação numa comunidade digital mais simples, organizada e envolvente. A visão passa por desenvolver um ecossistema que valorize a criatividade, a partilha de conhecimento, a cultura automóvel e a inovação tecnológica.</p><h2>O que podes fazer na AERON</h2><ul><li><strong>Perfil pessoal:</strong> apresenta a tua identidade, fotografia, banner e informações que escolhas partilhar.</li><li><strong>Publicações:</strong> cria conteúdos e interage através de comentários, reações e partilhas.</li><li><strong>Comunicação:</strong> acompanha notificações e utiliza as mensagens para comunicar com outros membros.</li><li><strong>Comunidades:</strong> participa em espaços de interesse e partilha experiências sobre automóveis e tecnologia.</li><li><strong>Assistência:</strong> utiliza as ferramentas de suporte e denúncia quando precisares de ajuda.</li></ul><h2>Experiência em vários dispositivos</h2><p>A AERON disponibiliza uma interface adaptada a computadores e dispositivos móveis. A navegação e a disposição dos conteúdos ajustam-se ao tamanho do ecrã, preservando a identidade visual do projeto.</p><h2>Segurança e privacidade</h2><p>Mantém as credenciais privadas, escolhe uma palavra-passe única, termina sessões em dispositivos partilhados e não divulgues códigos de autenticação ou recuperação. Consulta os <a href="/pc/terms" style="color:#e7c96d">Termos e Condições</a>, as <a href="/pc/community-rules" style="color:#e7c96d">Regras da Comunidade</a> e os <a href="/pc/privacy" style="color:#e7c96d">Termos de Privacidade</a> para conhecer as regras e práticas da plataforma.</p><h2>Comunidade e moderação</h2><p>Uma comunidade saudável depende da participação responsável de todos. Evita conteúdos abusivos ou fraudulentos e utiliza as ferramentas de denúncia com honestidade. A equipa poderá analisar situações e aplicar medidas de moderação adequadas.</p><h2>Inteligência artificial e inovação</h2><p>As ferramentas de inteligência artificial podem apoiar a descoberta de informação e a interação. Os resultados devem ser avaliados criticamente e não substituem aconselhamento especializado. Não introduzas dados pessoais sensíveis ou credenciais em pedidos dirigidos a sistemas de IA.</p><h2>Um projeto académico em evolução</h2><p>AERON foi desenvolvido por Rúben Cordeiro no âmbito da Prova de Aptidão Profissional (PAP), demonstrando a aplicação prática de desenvolvimento web, gestão de contas, bases de dados e mecanismos de interação social.</p><div style="text-align:center;margin:36px 0 0;padding-top:24px;border-top:1px solid #ffffff20"><img src="/static/LOGO/AERON.png" alt="AERON" style="width:90px;height:90px;object-fit:contain"><p style="color:#e5c76b;font-weight:900;letter-spacing:5px">AERON · MASTERING PERFORMANCE</p></div>'
-    return aeron_info_page("Site Informativo", "Conhece o projeto, a sua missão, as funcionalidades e os princípios da comunidade.", conteudo, "/pc/info")
+    conteudo = '<h2>Uma plataforma criada em torno da comunidade</h2><p>A AERON é uma plataforma digital concebida para aproximar pessoas através da tecnologia e da paixão pelo mundo automóvel. O projeto oferece um espaço onde cada membro pode construir a sua identidade, acompanhar novidades, partilhar experiências e participar numa comunidade com interesses comuns.</p><h2>Missão e visão</h2><p>A missão da AERON é tornar a participação numa comunidade digital mais simples, organizada e envolvente. A visão passa por desenvolver um ecossistema que valorize a criatividade, a partilha de conhecimento, a cultura automóvel e a inovação tecnológica.</p><h2>O que podes fazer na AERON</h2><ul><li><strong>Perfil pessoal:</strong> apresenta a tua identidade, fotografia, banner e informações que escolhas partilhar.</li><li><strong>Publicações:</strong> cria conteúdos e interage através de comentários, reações e partilhas.</li><li><strong>Comunicação:</strong> acompanha notificações e utiliza as mensagens para comunicar com outros membros.</li><li><strong>Comunidades:</strong> participa em espaços de interesse e partilha experiências sobre automóveis e tecnologia.</li><li><strong>Assistência:</strong> utiliza as ferramentas de suporte e denúncia quando precisares de ajuda.</li></ul><h2>Experiência em vários dispositivos</h2><p>A AERON disponibiliza uma interface adaptada a computadores e dispositivos móveis. A navegação e a disposição dos conteúdos ajustam-se ao tamanho do ecrã, preservando a identidade visual do projeto.</p><h2>Segurança e privacidade</h2><p>Mantém as credenciais privadas, escolhe uma palavra-passe única, termina sessões em dispositivos partilhados e não divulgues códigos de autenticação ou recuperação. Consulta os <a href="/web/terms" style="color:#e7c96d">Termos e Condições</a>, as <a href="/web/community-rules" style="color:#e7c96d">Regras da Comunidade</a> e os <a href="/web/privacy" style="color:#e7c96d">Termos de Privacidade</a> para conhecer as regras e práticas da plataforma.</p><h2>Comunidade e moderação</h2><p>Uma comunidade saudável depende da participação responsável de todos. Evita conteúdos abusivos ou fraudulentos e utiliza as ferramentas de denúncia com honestidade. A equipa poderá analisar situações e aplicar medidas de moderação adequadas.</p><h2>Inteligência artificial e inovação</h2><p>As ferramentas de inteligência artificial podem apoiar a descoberta de informação e a interação. Os resultados devem ser avaliados criticamente e não substituem aconselhamento especializado. Não introduzas dados pessoais sensíveis ou credenciais em pedidos dirigidos a sistemas de IA.</p><h2>Um projeto académico em evolução</h2><p>AERON foi desenvolvido por Rúben Cordeiro no âmbito da Prova de Aptidão Profissional (PAP), demonstrando a aplicação prática de desenvolvimento web, gestão de contas, bases de dados e mecanismos de interação social.</p><div style="text-align:center;margin:36px 0 0;padding-top:24px;border-top:1px solid #ffffff20"><img src="/static/LOGO/AERON.png" alt="AERON" style="width:90px;height:90px;object-fit:contain"><p style="color:#e5c76b;font-weight:900;letter-spacing:5px">AERON · MASTERING PERFORMANCE</p></div>'
+    return aeron_info_page("Site Informativo", "Conhece o projeto, a sua missão, as funcionalidades e os princípios da comunidade.", conteudo, "/web/info")
 
 
 @app.route("/mobile/feed", methods=["GET"])
@@ -21574,7 +21574,7 @@ def aeron_desktop_info():
 def aeron_mobile_home():
 
     if request.args.get("layout") == "desktop":
-        return redirect("/pc/home")
+        return redirect("/web/home")
     user = mobile_user_atual()
 
     if not user:
@@ -22279,10 +22279,10 @@ def aeron_mobile_home():
             <button onclick="abrirLink('/mobile/authorized')">🔐 Entradas autorizadas por QR</button>
             <button type="button" onclick="abrirLeitorQR()">📷 Ler código QR</button>
             <button type="button" onclick="abrirBloqueados()">🚫 Utilizadores bloqueados</button>
-            <a href="/pc/liked-posts" style="display:block;padding:13px 12px;color:#e2e8f0;text-decoration:none;font-size:13px">❤️ Publicações curtidas</a>
+            <a href="/web/liked-posts" style="display:block;padding:13px 12px;color:#e2e8f0;text-decoration:none;font-size:13px">❤️ Publicações curtidas</a>
             <button onclick="abrirCreditos()">⭐ Créditos</button>
             <button id="aeron-site-informativo-menu" type="button" onclick="window.location.href='/'">🌐 SITE INFORMATIVO</button>
-            <a href="/pc/switch-account" style="display:block;padding:13px 12px;color:#e2e8f0;text-decoration:none;font-size:13px">⇄ Trocar de conta</a>
+            <a href="/web/switch-account" style="display:block;padding:13px 12px;color:#e2e8f0;text-decoration:none;font-size:13px">⇄ Trocar de conta</a>
             <button class="logout" onclick="terminarSessao()">↪ Terminar sessão</button>
         </div>
 
@@ -23102,7 +23102,7 @@ def aeron_mobile_home():
                     <button class="publish-button" type="button" onclick="alternarContaProfissional()">Gerir conta profissional</button>
                     <div id="professional-settings" style="display:none;margin-top:12px"><label>Categoria profissional<select id="professional-category" class="publish-input" style="width:100%"><option value="Criador de conteúdo">Criador de conteúdo</option><option value="Designer">Designer</option><option value="Mecânico">Mecânico</option><option value="Fotógrafo">Fotógrafo</option><option value="Preparador automóvel">Preparador automóvel</option><option value="Outro">Outro</option></select></label><label>Profissão<input id="professional-profession" class="publish-input" maxlength="120" placeholder="Ex.: Designer automóvel"></label><button class="publish-button" onclick="guardarContaProfissional()">Guardar dados profissionais</button></div>
                     <hr style="border:0;border-top:1px solid #263247;margin:18px 0"><h3>🔗 Links e redes sociais do perfil (máximo 3)</h3><p style="color:#9eafc7;font-size:12px">Adiciona os teus websites e redes sociais. Os links guardados aparecem no teu perfil com um ícone identificativo.</p><div id="profile-links-editor"></div><button class="publish-button" onclick="guardarLinksPerfil()">Guardar links</button>
-                    <hr style="border:0;border-top:1px solid #263247;margin:18px 0"><h3>Contas</h3><p style="color:#94a3b8;font-size:12px">Alterna entre contas voltando a autenticar-te. Se mudares a palavra-passe, terás de iniciar sessão novamente.</p><button class="publish-button" onclick="location.href='/pc/switch-account'">Trocar de conta</button>
+                    <hr style="border:0;border-top:1px solid #263247;margin:18px 0"><h3>Contas</h3><p style="color:#94a3b8;font-size:12px">Alterna entre contas voltando a autenticar-te. Se mudares a palavra-passe, terás de iniciar sessão novamente.</p><button class="publish-button" onclick="location.href='/web/switch-account'">Trocar de conta</button>
 
                 </div>
 
@@ -23427,7 +23427,7 @@ def aeron_mobile_home():
 
             function aeronNavegarSecao(secao) {
                 const partes = String(window.location.pathname || "").split("/").filter(Boolean);
-                const modo = ["mobile", "desktop", "tkinter"].includes(partes[0]) ? partes[0] : "desktop";
+                const modo = ["mobile", "web", "pc"].includes(partes[0]) ? partes[0] : "web";
                 const rotas = {feed:"feed", notifications:"notificacoes", messages:"messages", create:"create", friends:"friends", suggestions:"suggestions", profile:"profile", auto:"auto"};
                 if (!rotas[secao]) return;
                 window.location.assign("/" + modo + "/" + rotas[secao]);
@@ -23582,8 +23582,8 @@ def aeron_mobile_home():
                     if (userEl) userEl.textContent = "Atualiza a página ou inicia sessão novamente.";
 
                     const caminhoAtual = window.location.pathname || "";
-                    const paginaEntrada = caminhoAtual.startsWith("/app") ? "/app" :
-                                          caminhoAtual.startsWith("/pc") ? "/pc" : "/mobile";
+                    const paginaEntrada = caminhoAtual.startsWith("/pc") ? "/pc" :
+                                          caminhoAtual.startsWith("/web") ? "/web" : "/mobile";
                     window.location.replace(paginaEntrada);
 
                     return false;
@@ -23723,7 +23723,7 @@ def aeron_mobile_home():
                     card.style.cursor = "pointer";
                     card.addEventListener("click", function(event) {
                         if (event.target.closest("button, a, input, textarea, select, label")) return;
-                        const parts = String(window.location.pathname || "").split("/").filter(Boolean); const mode = ["mobile", "desktop", "tkinter"].includes(parts[0]) ? parts[0] : "desktop"; window.location.href = "/" + mode + "/profile/" + encodeURIComponent(perfilAutorPublicId||perfilAutorId);
+                        const parts = String(window.location.pathname || "").split("/").filter(Boolean); const mode = ["mobile", "web", "pc"].includes(parts[0]) ? parts[0] : "web"; window.location.href = "/" + mode + "/profile/" + encodeURIComponent(perfilAutorPublicId||perfilAutorId);
                     });
                     card.title = "Abrir perfil do autor";
                 }
@@ -23742,7 +23742,7 @@ def aeron_mobile_home():
                 aplicarAvatar(foto, autor.avatar);
                 if (perfilAutorId) {
                     foto.style.cursor = "pointer";
-                    foto.addEventListener("click", function(event) { event.stopPropagation(); const parts = String(window.location.pathname || "").split("/").filter(Boolean); const mode = ["mobile", "desktop", "tkinter"].includes(parts[0]) ? parts[0] : "desktop"; window.location.href = "/" + mode + "/profile/" + encodeURIComponent(perfilAutorPublicId||perfilAutorId); });
+                    foto.addEventListener("click", function(event) { event.stopPropagation(); const parts = String(window.location.pathname || "").split("/").filter(Boolean); const mode = ["mobile", "web", "pc"].includes(parts[0]) ? parts[0] : "web"; window.location.href = "/" + mode + "/profile/" + encodeURIComponent(perfilAutorPublicId||perfilAutorId); });
                 }
 
                 const info = document.createElement("div");
@@ -23780,7 +23780,7 @@ def aeron_mobile_home():
                 if (perfilAutorId) {
                     nome.style.cursor = "pointer";
                     nome.style.textDecoration = "underline";
-                    nome.addEventListener("click", function(event) { event.stopPropagation(); const parts = String(window.location.pathname || "").split("/").filter(Boolean); const mode = ["mobile", "desktop", "tkinter"].includes(parts[0]) ? parts[0] : "desktop"; window.location.href = "/" + mode + "/profile/" + encodeURIComponent(perfilAutorPublicId||perfilAutorId); });
+                    nome.addEventListener("click", function(event) { event.stopPropagation(); const parts = String(window.location.pathname || "").split("/").filter(Boolean); const mode = ["mobile", "web", "pc"].includes(parts[0]) ? parts[0] : "web"; window.location.href = "/" + mode + "/profile/" + encodeURIComponent(perfilAutorPublicId||perfilAutorId); });
                 }
 
                 const data = document.createElement("div");
@@ -25040,7 +25040,7 @@ def aeron_mobile_home():
                             perfilBtn.textContent = "Ver perfil";
                             perfilBtn.onclick = () => {
                                 const parts = String(window.location.pathname || "").split("/").filter(Boolean);
-                                const mode = ["mobile", "desktop", "tkinter"].includes(parts[0]) ? parts[0] : "desktop";
+                                const mode = ["mobile", "web", "pc"].includes(parts[0]) ? parts[0] : "web";
                                 window.location.href = "/" + mode + "/profile/" + encodeURIComponent(n.from_public_id || n.from);
                             };
                             acoes.appendChild(perfilBtn);
@@ -25428,7 +25428,7 @@ def aeron_mobile_home():
                         const card = document.createElement("div");
                         card.className = "aeron-inbox-card";
                         const avatarLink = document.createElement("a");
-                        avatarLink.href = "/" + ( ["mobile","desktop","tkinter"].includes(window.location.pathname.split("/")[1]) ? window.location.pathname.split("/")[1] : "desktop") + "/profile/" + encodeURIComponent(pessoa.public_id||pessoa.id);
+                        avatarLink.href = "/" + ( ["mobile","web","pc"].includes(window.location.pathname.split("/")[1]) ? window.location.pathname.split("/")[1] : "web") + "/profile/" + encodeURIComponent(pessoa.public_id||pessoa.id);
                         avatarLink.onclick = ev => ev.stopPropagation();
                         const avatar = document.createElement("img");
                         avatar.className = "aeron-inbox-avatar";
@@ -25551,7 +25551,7 @@ def aeron_mobile_home():
                 document.getElementById("chat-title").textContent = pessoa.nome || pessoa.username || "Conversa";
                 document.getElementById("chat-username").textContent = "@" + (pessoa.username || "");
                 aplicarAvatar(document.getElementById("chat-avatar"), pessoa.avatar || pessoa.google_picture || pessoa.foto || "default.png");
-                document.getElementById("chat-profile-link").href = "/pc/profile/" + encodeURIComponent(pessoa.public_id||pessoa.id);
+                document.getElementById("chat-profile-link").href = "/web/profile/" + encodeURIComponent(pessoa.public_id||pessoa.id);
                 await carregarHistoricoConversa();
                 const destinatarioAtivo = Number(conversaAtual.id);
                 chatRefreshHandle = setInterval(() => {
@@ -25861,7 +25861,7 @@ def aeron_mobile_home():
                         profile.textContent = "Ver perfil";
                         profile.onclick = () => {
                             const parts = String(window.location.pathname || "").split("/").filter(Boolean);
-                            const mode = ["mobile", "desktop", "tkinter"].includes(parts[0]) ? parts[0] : "mobile";
+                            const mode = ["mobile", "web", "pc"].includes(parts[0]) ? parts[0] : "mobile";
                             window.location.href = "/" + mode + "/profile/" + encodeURIComponent(p.public_id || p.id);
                         };
 
@@ -25950,7 +25950,7 @@ def aeron_mobile_home():
                         follow.style.background = p.seguindo_este_user ? "#64748b" : "#d8b64e";
                         follow.style.color = p.seguindo_este_user ? "#ffffff" : "#111827";
                         follow.onclick = () => seguirPessoa(p, follow);
-                        const perfil = document.createElement("button"); perfil.className = "publish-button"; perfil.style.background = "#334155"; perfil.style.color = "white"; perfil.textContent = "Ver perfil"; perfil.onclick = () => { const parts = String(window.location.pathname || "").split("/").filter(Boolean); const mode = ["mobile", "desktop", "tkinter"].includes(parts[0]) ? parts[0] : "desktop"; window.location.href = "/" + mode + "/profile/" + encodeURIComponent(p.public_id||p.id); };
+                        const perfil = document.createElement("button"); perfil.className = "publish-button"; perfil.style.background = "#334155"; perfil.style.color = "white"; perfil.textContent = "Ver perfil"; perfil.onclick = () => { const parts = String(window.location.pathname || "").split("/").filter(Boolean); const mode = ["mobile", "web", "pc"].includes(parts[0]) ? parts[0] : "web"; window.location.href = "/" + mode + "/profile/" + encodeURIComponent(p.public_id||p.id); };
                         row.append(img,name,follow,perfil); card.appendChild(row); box.appendChild(card);
                     });
                     if (!box.children.length) box.innerHTML = '<div class="empty">Não foram encontrados utilizadores.</div>';
@@ -26453,7 +26453,7 @@ def aeron_mobile_home():
 
             async function responderPedidoQR(acao) {
                 if (!qrTokenAtual) return;
-                const endpoint = acao === "approve" ? "/qr-login/approve-web" : "/qr-login/reject-web";
+                const endpoint = acao === "approve" ? "/qr-login/pcrove-web" : "/qr-login/reject-web";
                 const buttons = [document.getElementById("qr-approve-button"), document.getElementById("qr-reject-button")];
                 buttons.forEach(b => b.disabled = true);
                 try {
@@ -26931,7 +26931,7 @@ def aeron_mobile_home():
                 // Preservar a experiência em que a sessão foi iniciada.
                 const path = window.location.pathname || "";
                 const destino = path.startsWith("/mobile/") ? "/mobile/logout"
-                    : (path.startsWith("/app/") ? "/app/logout" : "/pc/logout");
+                    : (path.startsWith("/pc/") ? "/pc/logout" : "/web/logout");
                 window.location.href = destino;
             }
 
@@ -26963,7 +26963,7 @@ def aeron_mobile_home():
             }
 
             // Abrir uma conversa iniciada a partir de um perfil.
-            // Este bloco é comum às interfaces Mobile, Desktop e AERON TKINTER.
+            // Este bloco é comum às interfaces Mobile, Desktop e AERON PC.
             // É essencial obter os dados do DESTINATÁRIO antes de abrir o chat:
             // não usar o perfil atualmente autenticado como fallback nem criar um
             // objeto incompleto que possa provocar uma navegação para o próprio perfil.
@@ -27095,21 +27095,21 @@ def aeron_mobile_home():
     return response
 
 
-@app.route("/pc/feed", methods=["GET"])
-@app.route("/pc/notificacoes", methods=["GET"])
-@app.route("/pc/messages", methods=["GET"])
-@app.route("/pc/mensagens", methods=["GET"])
-@app.route("/pc/create", methods=["GET"])
-@app.route("/pc/friends", methods=["GET"])
-@app.route("/pc/suggestions", methods=["GET"])
-@app.route("/pc/sugestoes", methods=["GET"])
-@app.route("/pc/profile", methods=["GET"])
-@app.route("/pc/home", methods=["GET"])
+@app.route("/web/feed", methods=["GET"])
+@app.route("/web/notificacoes", methods=["GET"])
+@app.route("/web/messages", methods=["GET"])
+@app.route("/web/mensagens", methods=["GET"])
+@app.route("/web/create", methods=["GET"])
+@app.route("/web/friends", methods=["GET"])
+@app.route("/web/suggestions", methods=["GET"])
+@app.route("/web/sugestoes", methods=["GET"])
+@app.route("/web/profile", methods=["GET"])
+@app.route("/web/home", methods=["GET"])
 def aeron_desktop_home():
     '''Versão web independente: mantém o design AERON, sem leitor/ações QR.'''
     user = mobile_user_atual()
     if not user:
-        return redirect("/pc")
+        return redirect("/web")
 
     original_response = aeron_mobile_home()
     if not hasattr(original_response, "get_data"):
@@ -27137,7 +27137,7 @@ def aeron_desktop_home():
     # Substituir links com ID de utilizador por endpoints que usam a sessão.
     html = html.replace("'/suporte/new?user_id=' + encodeURIComponent(utilizador.id)", "'/suporte/new'")
     html = html.replace('<title>AERON | Mobile</title>', '<title>AERON</title>')
-    html = html.replace('window.location.replace("/mobile");', 'window.location.replace("/pc");')
+    html = html.replace('window.location.replace("/mobile");', 'window.location.replace("/web");')
     html = html.replace('Queres guardar a tua conta neste telemóvel?', 'Pretende guardar a sua conta neste PC?')
     html = html.replace('Podes abrir a AERON Web neste telemóvel.', 'Podes abrir a AERON no seu PC.')
     # O menu ☰ do desktop não inclui atalhos nem a secção "Mais informações".
@@ -27162,10 +27162,10 @@ def aeron_desktop_home():
       <a href="/voice-rooms">🎙️ Salas de voz</a>
       <a href="/group-invites">👥 Convites para grupos</a>
       <details><summary>Mais informações</summary>
-        <a href="/pc/info">Site informativo AERON</a><a href="/pc/privacy">Termos de Privacidade</a>
-        <a href="/pc/terms">Termos e Condições</a>
-        <a href="/pc/community-rules">Regras da Comunidade</a>
-        <a href="/pc/ai-terms">Regras e Termos AI</a>
+        <a href="/web/info">Site informativo AERON</a><a href="/web/privacy">Termos de Privacidade</a>
+        <a href="/web/terms">Termos e Condições</a>
+        <a href="/web/community-rules">Regras da Comunidade</a>
+        <a href="/web/ai-terms">Regras e Termos AI</a>
       </details>
     </div>
     <style>#aeron-desktop-more-menu>a,#aeron-desktop-more-menu details>summary,#aeron-desktop-more-menu details>a{display:block;padding:11px 12px;color:#edf4ff;text-decoration:none;border-radius:8px;cursor:pointer;font-weight:700}#aeron-desktop-more-menu details>a{padding-left:27px;font-weight:500;font-size:13px}#aeron-desktop-more-menu a:hover,#aeron-desktop-more-menu summary:hover{background:#263d5b;color:#f2d77e}#aeron-desktop-more-menu details>summary{list-style:none}#aeron-desktop-more-menu details>summary::-webkit-details-marker{display:none}</style>
@@ -27267,31 +27267,31 @@ def aeron_desktop_home():
 
 
 # =====================================================
-# AERON TKINTER — experiência web com navegação lateral
+# AERON PC — experiência web com navegação lateral
 # =====================================================
 
-@app.route("/app", methods=["GET"])
+@app.route("/pc", methods=["GET"])
 def aeron_tkinter_entry():
     """Entrada TKINTER: mantém login e autenticação AERON existentes."""
     if mobile_user_atual():
-        return redirect("/app/home")
+        return redirect("/pc/home")
     response = aeron_desktop()
     if not hasattr(response, "get_data"):
         return response
     html = response.get_data(as_text=True)
-    html = html.replace("/pc/home", "/app/home")
-    html = html.replace("next=/pc/home", "next=/app/home")
+    html = html.replace("/web/home", "/pc/home")
+    html = html.replace("next=/web/home", "next=/pc/home")
     html = html.replace(
         'platform: desktopMode ? "AERON PC" : "AERON Mobile"',
-        'platform: desktopMode ? "AERON App" : "AERON Mobile"'
+        'platform: desktopMode ? "AERON PC" : "AERON Mobile"'
     )
-    html = html.replace('href="/pc"', 'href="/app"')
-    html = html.replace("window.location.href = \"/pc\"", "window.location.href = \"/app\"")
-    html = html.replace("window.location.replace(\"/pc\")", "window.location.replace(\"/app\")")
-    html = html.replace('<title>AERON</title>', '<title>AERON APP</title>')
+    html = html.replace('href="/web"', 'href="/pc"')
+    html = html.replace("window.location.href = \"/web\"", "window.location.href = \"/pc\"")
+    html = html.replace("window.location.replace(\"/web\")", "window.location.replace(\"/pc\")")
+    html = html.replace('<title>AERON</title>', '<title>AERON PC</title>')
     html = html.replace("</body>", """
 <style>
-body:before{content:"AERON APP";position:fixed;left:24px;bottom:15px;color:#d6b65b;font:800 10px Arial;letter-spacing:3px;opacity:.65;z-index:5}
+body:before{content:"AERON PC";position:fixed;left:24px;bottom:15px;color:#d6b65b;font:800 10px Arial;letter-spacing:3px;opacity:.65;z-index:5}
 </style></body>""", 1)
     result = make_response(html)
     result.headers["Cache-Control"] = "no-store, private"
@@ -27299,25 +27299,25 @@ body:before{content:"AERON APP";position:fixed;left:24px;bottom:15px;color:#d6b6
     return result
 
 
-@app.route("/app/feed", methods=["GET"])
-@app.route("/app/notificacoes", methods=["GET"])
-@app.route("/app/messages", methods=["GET"])
-@app.route("/app/mensagens", methods=["GET"])
-@app.route("/app/create", methods=["GET"])
-@app.route("/app/friends", methods=["GET"])
-@app.route("/app/profile", methods=["GET"])
-@app.route("/app/home", methods=["GET"])
+@app.route("/pc/feed", methods=["GET"])
+@app.route("/pc/notificacoes", methods=["GET"])
+@app.route("/pc/messages", methods=["GET"])
+@app.route("/pc/mensagens", methods=["GET"])
+@app.route("/pc/create", methods=["GET"])
+@app.route("/pc/friends", methods=["GET"])
+@app.route("/pc/profile", methods=["GET"])
+@app.route("/pc/home", methods=["GET"])
 def aeron_tkinter_home():
     """Reutiliza a home completa do Desktop e reorganiza apenas a navegação."""
     if not mobile_user_atual():
-        return redirect("/app")
+        return redirect("/pc")
     original = aeron_desktop_home()
     if not hasattr(original, "get_data"):
         return original
     html = original.get_data(as_text=True)
-    html = html.replace("/pc/logout", "/app/logout")
-    html = html.replace("'/pc'", "'/app'")
-    html = html.replace('"/pc"', '"/app"')
+    html = html.replace("/web/logout", "/pc/logout")
+    html = html.replace("'/web'", "'/pc'")
+    html = html.replace('"/web"', '"/pc"')
     tkinter_ui = r"""
 <style id="aeron-tkinter-layout">
 @media(min-width:851px){
@@ -27346,7 +27346,7 @@ def aeron_tkinter_home():
  body.aeron-tkinter #aeron-admin-shortcut{right:25px!important}
  body.aeron-tkinter .section,body.aeron-tkinter .panel,body.aeron-tkinter .profile-card{max-width:100%}
 }
-/* AERON TKINTER: mensagens adaptadas à largura útil da janela, sem scroll horizontal. */
+/* AERON PC: mensagens adaptadas à largura útil da janela, sem scroll horizontal. */
 body.aeron-tkinter #messages-section{
  width:100%!important;max-width:100%!important;min-width:0!important;margin:0!important;
  padding:clamp(10px,1.5vw,22px)!important;box-sizing:border-box!important;overflow-x:hidden!important
@@ -27426,12 +27426,12 @@ document.documentElement.dataset.aeronExperience="tkinter";
 # =====================================================
 
 
+@app.route("/web/logout", methods=["GET", "POST"])
 @app.route("/pc/logout", methods=["GET", "POST"])
-@app.route("/app/logout", methods=["GET", "POST"])
 def aeron_desktop_logout_page():
-    experiencia_tkinter = request.path.startswith("/app/")
-    pagina_login = "/app" if experiencia_tkinter else "/pc"
-    pagina_home = "/app/home" if experiencia_tkinter else "/pc/home"
+    experiencia_tkinter = request.path.startswith("/pc/")
+    pagina_login = "/pc" if experiencia_tkinter else "/web"
+    pagina_home = "/pc/home" if experiencia_tkinter else "/web/home"
     if request.method == "GET":
         if not session.get("user_id"):
             return redirect(pagina_login)
@@ -27478,7 +27478,7 @@ def aeron_desktop_logout_page():
             return;
         }
     } catch (e) {}
-    window.location.replace("/app");
+    window.location.replace("/pc");
 })();
 </script>
 </body>
@@ -28082,7 +28082,7 @@ def mobile_authorized():
 
             // Se a página foi aberta a partir do site de PC, regressa ao PC.
             if (new URLSearchParams(window.location.search).get("layout") === "desktop") {
-                document.getElementById("back-aeron").href = "/pc/home";
+                document.getElementById("back-aeron").href = "/web/home";
             }
 
             carregarSessoes();
@@ -29384,7 +29384,7 @@ def aeron_account_security_setup_page():
     if not user:
         return redirect("/mobile/")
     return_url = session.get("aeron_registration_return", "/mobile/")
-    if return_url not in ("/mobile/", "/pc", "/app"):
+    if return_url not in ("/mobile/", "/web", "/pc"):
         return_url = "/mobile/"
     html = r'''<!doctype html><html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Segurança da conta</title>
     <style>
@@ -29729,7 +29729,7 @@ def _aeron_enforce_authorization():
     # Termina também sessões que já estavam abertas quando a punição foi aplicada.
     exempt_paths = (
         "/login", "/auth/google/callback", "/logout", "/guest/exit",
-        "/pc", "/app", "/mobile", "/pc/logout", "/app/logout", "/mobile/logout", "/restriction/support",
+        "/web", "/pc", "/mobile", "/web/logout", "/pc/logout", "/mobile/logout", "/restriction/support",
         # O consentimento de privacidade tem de estar acessível mesmo quando
         # existe uma restrição ativa na conta; esta exceção não remove a restrição.
         "/api/privacy/consent",
@@ -29830,8 +29830,8 @@ def _aeron_remember_interface_mode():
     # mantém-no também nas restantes páginas internas do painel.
     if path == "/admin" or path.startswith("/admin/"):
         requested_mode = str(request.args.get("ui") or "").strip().lower()
-        if requested_mode in ("mobile", "desktop", "tkinter", "pc", "app"):
-            session["aeron_ui_mode"] = {"pc": "desktop", "app": "tkinter"}.get(requested_mode, requested_mode)
+        if requested_mode in ("mobile", "desktop", "tkinter", "web", "pc"):
+            session["aeron_ui_mode"] = {"web": "desktop", "pc": "tkinter"}.get(requested_mode, requested_mode)
         return
 
     # /mobile/me é apenas uma API partilhada pelas três interfaces.
@@ -29841,9 +29841,9 @@ def _aeron_remember_interface_mode():
 
     if path == "/mobile" or path.startswith("/mobile/"):
         session["aeron_ui_mode"] = "mobile"
-    elif path == "/app" or path.startswith("/app/") or path == "/app" or path.startswith("/app/"):
-        session["aeron_ui_mode"] = "tkinter"
     elif path == "/pc" or path.startswith("/pc/") or path == "/pc" or path.startswith("/pc/"):
+        session["aeron_ui_mode"] = "tkinter"
+    elif path == "/web" or path.startswith("/web/") or path == "/web" or path.startswith("/web/"):
         session["aeron_ui_mode"] = "desktop"
 
 @app.after_request
@@ -29868,25 +29868,25 @@ def _aeron_security_headers(response):
 @app.after_request
 def _aeron_restore_interface_links(response):
     # As páginas administrativas e os perfis partilhados mantêm o contexto
-    # mobile/Tkinter/pc em vez de devolverem sempre ao desktop.
+    # mobile/Tkinter/web em vez de devolverem sempre ao desktop.
     mode = _aeron_current_ui_mode()
     home = _aeron_home_url()
-    profile_prefix = {"mobile": "/mobile/profile/", "tkinter": "/app/profile/", "desktop": "/pc/profile/"}[mode]
+    profile_prefix = {"mobile": "/mobile/profile/", "tkinter": "/pc/profile/", "desktop": "/web/profile/"}[mode]
     if response.mimetype == "text/html" and response.status_code == 200:
         try:
             body = response.get_data(as_text=True)
-            body = body.replace('href="/pc/home"', f'href="{home}"')
-            body = body.replace('href="/pc/switch-account"', f'href="/{mode}/switch-account"')
-            body = body.replace("href='/pc/switch-account'", f"href='/{mode}/switch-account'")
-            body = body.replace('href="/pc/logout"', f'href="/{mode}/logout"')
-            body = body.replace("href='/pc/logout'", f"href='/{mode}/logout'")
-            body = body.replace("href='/pc/home'", f"href='{home}'")
-            body = body.replace("location.href='/pc/home'", f"location.href='{home}'")
-            body = body.replace('location.href = "/pc/home"', f'location.href = "{home}"')
-            body = body.replace('href="/pc/profile/', f'href="{profile_prefix}')
-            body = body.replace("href='/pc/profile/", f"href='{profile_prefix}")
-            body = body.replace('"/pc/profile/" +', f'"{profile_prefix}" +')
-            body = body.replace("'/pc/profile/' +", f"'{profile_prefix}' +")
+            body = body.replace('href="/web/home"', f'href="{home}"')
+            body = body.replace('href="/web/switch-account"', f'href="/{mode}/switch-account"')
+            body = body.replace("href='/web/switch-account'", f"href='/{mode}/switch-account'")
+            body = body.replace('href="/web/logout"', f'href="/{mode}/logout"')
+            body = body.replace("href='/web/logout'", f"href='/{mode}/logout'")
+            body = body.replace("href='/web/home'", f"href='{home}'")
+            body = body.replace("location.href='/web/home'", f"location.href='{home}'")
+            body = body.replace('location.href = "/web/home"', f'location.href = "{home}"')
+            body = body.replace('href="/web/profile/', f'href="{profile_prefix}')
+            body = body.replace("href='/web/profile/", f"href='{profile_prefix}")
+            body = body.replace('"/web/profile/" +', f'"{profile_prefix}" +')
+            body = body.replace("'/web/profile/' +", f"'{profile_prefix}' +")
             response.set_data(body)
         except Exception:
             app.logger.exception("Não foi possível preservar o modo de navegação AERON.")
@@ -29969,8 +29969,8 @@ def _aeron_club_can_moderate(club_id, user):
 
 
 @app.route("/mobile/auto", methods=["GET"])
+@app.route("/web/auto", methods=["GET"])
 @app.route("/pc/auto", methods=["GET"])
-@app.route("/app/auto", methods=["GET"])
 @app.route("/auto", methods=["GET"])
 def aeron_auto_hub():
     # A página /auto é partilhada pelas três interfaces. A origem deve ser
@@ -29980,7 +29980,7 @@ def aeron_auto_hub():
     user = _aeron_auto_user()
     if not user:
         mode = _aeron_current_ui_mode()
-        entry_url = {"mobile": "/mobile", "tkinter": "/app", "desktop": "/pc"}[mode]
+        entry_url = {"mobile": "/mobile", "tkinter": "/pc", "desktop": "/web"}[mode]
         return redirect(entry_url + "?next=/auto")
     _aeron_auto_seed_clubs()
     return render_template_string(r'''<!doctype html>
@@ -30092,26 +30092,26 @@ async function removeListing(id){if(!confirm('Queres remover este anúncio?'))re
 async function loadMarket(){const q=new URLSearchParams();const term=document.getElementById('market-search').value.trim();const cat=document.getElementById('market-category').value;const brand=document.getElementById('market-brand').value.trim();const model=document.getElementById('market-model').value.trim();const year=document.getElementById('market-year').value.trim();const minp=document.getElementById('market-min-price').value.trim();const maxp=document.getElementById('market-max-price').value.trim();if(term)q.set('q',term);if(cat)q.set('category',cat);if(brand)q.set('brand',brand);if(model)q.set('model',model);if(year)q.set('year',year);if(minp)q.set('min_price',minp);if(maxp)q.set('max_price',maxp);const d=await api('/api/marketplace?'+q);document.getElementById('market-list').innerHTML=d.items.length?d.items.map(v=>`<article class="card">${v.image_url?`<img class="item-img" src="${esc(v.image_url)}" loading="lazy">`:''}<h3>${esc(v.title)}</h3><div class="price">${Number(v.price).toLocaleString('pt-PT',{style:'currency',currency:'EUR'})}</div><p class="muted">${esc([v.brand,v.model,v.year,v.location].filter(Boolean).join(' · '))}</p><p>${esc(v.description)}</p><span class="tag">${esc(v.category)}</span><span class="tag">${esc(v.condition)}</span><p class="muted">Vendedor: @${esc(v.seller_username)}</p>${v.seller_id===currentUserId?`<div class="actions"><button class="btn danger" onclick="removeListing(${v.id})">Remover anúncio</button></div>`:''}</article>`).join(''):'<div class="empty">Não foram encontrados anúncios.</div>'}
 async function loadNews(category){const box=document.getElementById('news-list');box.innerHTML='<div class="empty">A procurar notícias recentes...</div>';try{const d=await api('/api/auto/news?category='+encodeURIComponent(category));box.innerHTML=d.items.length?d.items.map(n=>`<article class="card"><h3><a href="${esc(n.url)}" target="_blank" rel="noopener noreferrer">${esc(n.title)}</a></h3><p class="muted">${esc(n.source||'Publicação original')} · ${esc(n.published||'')}</p><a class="btn" href="${esc(n.url)}" target="_blank" rel="noopener noreferrer">Ler na fonte original</a></article>`).join(''):'<div class="empty">Não foi possível obter notícias neste momento.</div>'}catch(e){box.innerHTML='<div class="empty">Feed temporariamente indisponível.</div>'}}
 loadGarage();
-</script></body></html>''', current_user_id=user.id, is_admin=_aeron_is_admin(user), auto_home_url=auto_home_url, auto_profile_prefix={"/mobile":"/mobile/profile", "/app":"/app/profile", "/pc":"/pc/profile"}[auto_home_url.rsplit("/home", 1)[0]])
+</script></body></html>''', current_user_id=user.id, is_admin=_aeron_is_admin(user), auto_home_url=auto_home_url, auto_profile_prefix={"/mobile":"/mobile/profile", "/pc":"/pc/profile", "/web":"/web/profile"}[auto_home_url.rsplit("/home", 1)[0]])
 
 
 
-@app.route("/pc/profile/", methods=["GET"])
+@app.route("/web/profile/", methods=["GET"])
 def aeron_desktop_my_profile():
     viewer = _aeron_auto_user()
     if not viewer:
-        return redirect("/pc")
+        return redirect("/web")
     return redirect(_aeron_profile_url(viewer))
 
 
-@app.route("/pc/profile/<path:identifier>", methods=["GET"])
+@app.route("/web/profile/<path:identifier>", methods=["GET"])
 @app.route("/mobile/profile/<path:identifier>", methods=["GET"])
-@app.route("/app/profile/<path:identifier>", methods=["GET"])
+@app.route("/pc/profile/<path:identifier>", methods=["GET"])
 @app.route("/profile/<path:identifier>", methods=["GET"])
 def aeron_desktop_public_profile(identifier):
     viewer = _aeron_auto_user()
     if not viewer:
-        return redirect("/pc")
+        return redirect("/web")
     # O URL usa o ID público. Não converter para inteiro nem consultar User.id.
     target = _aeron_resolve_public_user(identifier)
     if not target and str(identifier).lower().startswith("sponsor-temp-"):
@@ -30127,7 +30127,7 @@ def aeron_desktop_public_profile(identifier):
     if target_is_admin and viewer.id != target.id and not _aeron_is_admin(viewer):
         admin_profile_public = _aeron_admin_profile_is_public(target)
         if not admin_profile_public:
-            return render_template_string(r"""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Conta de administrador</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#080d18;color:#eef4ff;font:15px Arial;padding:22px}.card{width:min(650px,100%);padding:34px;text-align:center;background:#101d30;border:1px solid #d6ad42;border-radius:22px;box-shadow:0 20px 60px #0008}.logo{width:115px;height:115px;object-fit:contain}.muted{color:#b4c2d5;line-height:1.8}.tag{color:#e7c96d;font-weight:900;letter-spacing:2px;font-size:12px}a{display:inline-block;margin-top:20px;padding:12px 18px;border-radius:10px;background:#d7b85f;color:#101827;text-decoration:none;font-weight:900}</style><main class="card"><img class="logo" src="/static/LOGO/AERON.png" alt="Logótipo AERON"><div class="tag">AERON · PRIVACIDADE</div><h1>Conta de administrador</h1><p class="muted">Essa conta não poderá ser mostrada publicamente, para proteger os dados dos administradores e criadores do AERON.</p><a href="/pc/home">Voltar à AERON</a></main></html>""")
+            return render_template_string(r"""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Conta de administrador</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#080d18;color:#eef4ff;font:15px Arial;padding:22px}.card{width:min(650px,100%);padding:34px;text-align:center;background:#101d30;border:1px solid #d6ad42;border-radius:22px;box-shadow:0 20px 60px #0008}.logo{width:115px;height:115px;object-fit:contain}.muted{color:#b4c2d5;line-height:1.8}.tag{color:#e7c96d;font-weight:900;letter-spacing:2px;font-size:12px}a{display:inline-block;margin-top:20px;padding:12px 18px;border-radius:10px;background:#d7b85f;color:#101827;text-decoration:none;font-weight:900}</style><main class="card"><img class="logo" src="/static/LOGO/AERON.png" alt="Logótipo AERON"><div class="tag">AERON · PRIVACIDADE</div><h1>Conta de administrador</h1><p class="muted">Essa conta não poderá ser mostrada publicamente, para proteger os dados dos administradores e criadores do AERON.</p><a href="/web/home">Voltar à AERON</a></main></html>""")
 
     # O perfil do bot é deliberadamente minimalista: sem ID, conteúdo ou ações.
     if _aeron_is_bot_account(target):
@@ -30135,7 +30135,7 @@ def aeron_desktop_public_profile(identifier):
         bot_avatar = str(getattr(target, "avatar", "") or "/static/avatars/default.png")
         if not bot_avatar.startswith(("/", "http://", "https://")):
             bot_avatar = "/avatar/" + os.path.basename(bot_avatar)
-        return render_template_string("""<!doctype html><html lang='pt'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>AERON BOT</title><style>body{margin:0;background:#080d18;color:#edf4ff;font:15px Arial;display:grid;place-items:center;min-height:100vh}.card{width:min(440px,90%);padding:30px;text-align:center;background:#101d30;border:1px solid #d6ad42;border-radius:20px}.avatar{width:100px;height:100px;border-radius:50%;object-fit:cover}.muted{color:#a9bad1}</style><main class='card'><img class='avatar' src='{{ avatar }}'><h1>AERON BOT</h1><p class='muted'>@aeron.bot</p><p class='muted'>Conta oficial automatizada da comunidade AERON.</p><a href='/pc/home' style='color:#e7c96d'>Voltar para AERON</a></main></html>""", avatar=escape(bot_avatar))
+        return render_template_string("""<!doctype html><html lang='pt'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>AERON BOT</title><style>body{margin:0;background:#080d18;color:#edf4ff;font:15px Arial;display:grid;place-items:center;min-height:100vh}.card{width:min(440px,90%);padding:30px;text-align:center;background:#101d30;border:1px solid #d6ad42;border-radius:20px}.avatar{width:100px;height:100px;border-radius:50%;object-fit:cover}.muted{color:#a9bad1}</style><main class='card'><img class='avatar' src='{{ avatar }}'><h1>AERON BOT</h1><p class='muted'>@aeron.bot</p><p class='muted'>Conta oficial automatizada da comunidade AERON.</p><a href='/web/home' style='color:#e7c96d'>Voltar para AERON</a></main></html>""", avatar=escape(bot_avatar))
     target_private = bool(getattr(target, "perfil_privado", False)) or not bool(
         target.mostrar_jpublicamente if target.mostrar_jpublicamente is not None else True
     )
@@ -30392,7 +30392,7 @@ def aeron_desktop_public_profile(identifier):
     own_follow = Follow.query.filter_by(follower_id=viewer.id, followed_id=target.id).first() if not own_profile else None
     pending_follow = FollowRequest.query.filter_by(sender_id=viewer.id, receiver_id=target.id, status="pending").first() if not own_profile else None
     profile_home_url = _aeron_home_url()
-    profile_messages_url = {"mobile": "/mobile/messages", "desktop": "/pc/messages", "tkinter": "/app/messages"}[_aeron_current_ui_mode()]
+    profile_messages_url = {"mobile": "/mobile/messages", "desktop": "/web/messages", "tkinter": "/pc/messages"}[_aeron_current_ui_mode()]
     profile_actions_html = ""
     if not own_profile:
         follow_label = "Deixar de seguir" if own_follow else ("Pedido enviado · Cancelar" if pending_follow else "Seguir")
@@ -30416,7 +30416,7 @@ def aeron_desktop_public_profile(identifier):
 
     template = r"""<!doctype html><html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Perfil AERON</title><style>
     *{box-sizing:border-box}body{margin:0;background:#080d18;color:#edf4ff;font-family:Arial;padding:22px}.wrap{max-width:900px;margin:auto}.topbar{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px}.back{display:inline-flex;padding:10px 14px;background:#d7b85f;color:#101827;border-radius:10px;text-decoration:none;font-weight:800}.profile{background:#101d30;padding:20px;border-radius:16px;margin-top:14px;border:1px solid #263d5b}.profile-head{display:flex;align-items:flex-start;gap:15px;position:relative;padding-right:52px}.identity{min-width:0}.avatar{width:82px;height:82px;border-radius:50%;object-fit:cover;flex-shrink:0}.menu{position:absolute;right:0;top:0}.menu summary{cursor:pointer;list-style:none;padding:9px 13px;border:1px solid #36547a;border-radius:10px;color:#e7c96d;font-size:22px;line-height:20px}.menu summary::-webkit-details-marker{display:none}.menu-pop{position:absolute;right:0;top:44px;z-index:30;width:220px;background:#0b1728;border:1px solid #36547a;border-radius:12px;padding:8px;box-shadow:0 12px 30px #0008}.menu-pop button,.menu-pop a{display:block;width:100%;text-align:left;background:none;border:0;color:#edf4ff;padding:10px;border-radius:8px;text-decoration:none;cursor:pointer;font-size:14px}.menu-pop button:hover,.menu-pop a:hover{background:#172a43}.more-info{padding:9px 10px;color:#e7c96d}.more-info summary{font-size:14px;border:0;padding:8px 0}.more-info p{color:#aabbd2;font-size:13px;margin:7px 0}.more-info a{display:block;color:#edf4ff;text-decoration:none;padding:8px 0;font-size:13px;border-top:1px solid #263d5b}.more-info a:hover{color:#e7c96d}.section{margin-top:22px}.section h2{font-size:20px}.vehicle-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}.muted{color:#9eafc7}.social-stats{display:flex;gap:18px;flex-wrap:wrap;margin-top:16px;padding:12px 0;border-top:1px solid #263d5b;border-bottom:1px solid #263d5b}.social-stats span{color:#aabbd2}.social-stats strong{color:#f3d77e;font-size:19px;margin-right:5px}.social-lists{display:flex;gap:12px;flex-wrap:wrap;margin-top:12px}.social-lists details,.blocked-menu{flex:1;min-width:190px;background:#0b1728;border:1px solid #29415f;border-radius:10px;padding:10px}.social-lists summary,.blocked-menu summary{cursor:pointer;color:#e7c96d;font-weight:700}.social-lists details div{margin-top:8px}.profile-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}.action-btn{display:inline-flex;align-items:center;justify-content:center;padding:11px 16px;border-radius:10px;text-decoration:none;font-weight:700;border:0;cursor:pointer}.action-btn.primary{background:#d7b85f;color:#101827}.action-btn.secondary{background:#263d5b;color:#edf4ff}.blocked-users-list{margin-top:10px}.blocked-person{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;border-top:1px solid #263d5b}.blocked-person a{color:#e7c96d;text-decoration:none}.blocked-person button{background:#263d5b;color:white;border:0;border-radius:8px;padding:7px 10px;cursor:pointer}.menu-pop{max-height:70vh;overflow:auto}@media(max-width:600px){body{padding:12px}.profile{padding:14px}.avatar{width:64px;height:64px}.profile-head{gap:10px;padding-right:46px}}
-    </style></head><body><main class="wrap"><div class="topbar"><a class="back" href="{{ profile_home_url }}">← Voltar para AERON</a><span class="muted">AERON · Perfil</span></div>{{ banner_html|safe }}<section class="profile"><div class="profile-head"><img class="avatar" src="{{ avatar }}" alt="Avatar"><div class="identity"><h1 style="margin:0 0 6px">{{ name }} {{ badge_html|safe }}</h1><p class="muted" style="margin:0 0 6px">@{{ username }} · ID: {{ public_id }}</p><div style="display:inline-flex;gap:6px;align-items:center;margin:3px 0 8px;padding:6px 10px;border:1px solid #344b69;border-radius:8px;background:#0b1728;color:#e7c96d;font-size:12px"><span>Identificador</span><strong>{{ public_id }}</strong></div><small style="display:block;color:#e7c96d">{{ role_label }}</small>{{ profession_html|safe }}</div><details class="menu"><summary aria-label="Mais opções">⋯</summary><div class="menu-pop">{{ menu_actions_html|safe }}<details class="more-info"><summary>Mais informações</summary><p>Grupos: {{ group_count }}</p><p>Conta criada em: {{ created_label }}</p><a href="/pc/info">Site informativo AERON</a><a href="/pc/privacy">Termos de Privacidade</a><a href="/pc/terms">Termos e Condições</a><a href="/pc/community-rules">Regras da Comunidade</a><a href="/pc/ai-terms">Regras e Termos AI</a></details></div></details></div>{{ bio_html|safe }}{{ about_html|safe }}{{ social_stats_html|safe }}{{ profile_actions_html|safe }}<div style="margin-top:12px">{{ links_html|safe }}</div></section><section class="section"><h2>Publicações</h2>{{ cards|safe }}</section><section class="section"><h2>🚘 A minha garagem</h2><p class="muted">Os automóveis que {{ owner_word }} mostrar no perfil.</p><div class="vehicle-grid">{{ garage_html|safe }}</div></section><section class="section"><h2>☆ Lista de desejos</h2><p class="muted">Os automóveis que {{ owner_word }} gostaria de ter.</p><div class="vehicle-grid">{{ wishlist_html|safe }}</div></section></main><script>
+    </style></head><body><main class="wrap"><div class="topbar"><a class="back" href="{{ profile_home_url }}">← Voltar para AERON</a><span class="muted">AERON · Perfil</span></div>{{ banner_html|safe }}<section class="profile"><div class="profile-head"><img class="avatar" src="{{ avatar }}" alt="Avatar"><div class="identity"><h1 style="margin:0 0 6px">{{ name }} {{ badge_html|safe }}</h1><p class="muted" style="margin:0 0 6px">@{{ username }} · ID: {{ public_id }}</p><div style="display:inline-flex;gap:6px;align-items:center;margin:3px 0 8px;padding:6px 10px;border:1px solid #344b69;border-radius:8px;background:#0b1728;color:#e7c96d;font-size:12px"><span>Identificador</span><strong>{{ public_id }}</strong></div><small style="display:block;color:#e7c96d">{{ role_label }}</small>{{ profession_html|safe }}</div><details class="menu"><summary aria-label="Mais opções">⋯</summary><div class="menu-pop">{{ menu_actions_html|safe }}<details class="more-info"><summary>Mais informações</summary><p>Grupos: {{ group_count }}</p><p>Conta criada em: {{ created_label }}</p><a href="/web/info">Site informativo AERON</a><a href="/web/privacy">Termos de Privacidade</a><a href="/web/terms">Termos e Condições</a><a href="/web/community-rules">Regras da Comunidade</a><a href="/web/ai-terms">Regras e Termos AI</a></details></div></details></div>{{ bio_html|safe }}{{ about_html|safe }}{{ social_stats_html|safe }}{{ profile_actions_html|safe }}<div style="margin-top:12px">{{ links_html|safe }}</div></section><section class="section"><h2>Publicações</h2>{{ cards|safe }}</section><section class="section"><h2>🚘 A minha garagem</h2><p class="muted">Os automóveis que {{ owner_word }} mostrar no perfil.</p><div class="vehicle-grid">{{ garage_html|safe }}</div></section><section class="section"><h2>☆ Lista de desejos</h2><p class="muted">Os automóveis que {{ owner_word }} gostaria de ter.</p><div class="vehicle-grid">{{ wishlist_html|safe }}</div></section></main><script>
 const AERON_VIEWER_ID={{ viewer_id|tojson }};
 const AERON_TARGET_ID={{ target_id|tojson }};
 const AERON_OWN_PROFILE={{ own_profile|tojson }};
@@ -30452,7 +30452,7 @@ async function aeronStartPrivateCall(mode) {
 }
 async function aeronToggleFollow(){const b=document.getElementById('profile-follow-btn');if(!b)return;const antes=b.textContent;b.disabled=true;try{const r=await fetch('/users/'+AERON_TARGET_ID+'/follow',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:AERON_VIEWER_ID})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível atualizar o seguimento.');if(d.pending){b.textContent='Pedido enviado · Cancelar';b.classList.remove('primary');b.classList.add('secondary')}else if(d.cancelled){b.textContent='Seguir';b.classList.remove('secondary');b.classList.add('primary')}else{b.textContent=d.following?'Deixar de seguir':'Seguir';b.classList.toggle('secondary',!!d.following);b.classList.toggle('primary',!d.following);b.disabled=false;const count=document.getElementById('profile-followers-count');if(count){const n=Number(count.textContent)||0;count.textContent=String(Math.max(0,n+(d.following?1:-1)))}}}catch(e){b.textContent=antes;alert(e.message)}finally{b.disabled=false}}
 async function aeronReportProfile(){const motivo=prompt('Motivo da denúncia:');if(!motivo)return;try{const r=await fetch('/users/'+AERON_TARGET_ID+'/report',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:AERON_VIEWER_ID,motivo})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível enviar a denúncia.');alert(d.message||d.msg||'Denúncia enviada.')}catch(e){alert(e.message)}}
-async function aeronBlockProfile(){if(!confirm('Queres bloquear este utilizador?'))return;try{const r=await fetch('/users/'+AERON_TARGET_ID+'/block',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:AERON_VIEWER_ID})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível bloquear.');alert('Utilizador bloqueado.');window.location.href='/pc/home'}catch(e){alert(e.message)}}
+async function aeronBlockProfile(){if(!confirm('Queres bloquear este utilizador?'))return;try{const r=await fetch('/users/'+AERON_TARGET_ID+'/block',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:AERON_VIEWER_ID})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível bloquear.');alert('Utilizador bloqueado.');window.location.href='/web/home'}catch(e){alert(e.message)}}
 
 </script></body></html>"""
     owner_word = "escolheste" if own_profile else "escolheu"
@@ -30536,7 +30536,7 @@ def aeron_auto_serve_image(filename):
 
 @app.route("/api/garage", methods=["GET", "POST"])
 def aeron_api_garage():
-    # Usa a mesma sessão que autentica /mobile/me e /pc/home.
+    # Usa a mesma sessão que autentica /mobile/me e /web/home.
     user = mobile_user_atual()
     if not user:
         return _aeron_auto_json_error("A sessão expirou. Inicia sessão novamente.", 401)
@@ -31108,25 +31108,25 @@ def aeron_privacy_and_branding_injection(response):
             if re.search(r"</head>",html,re.I):
                 html=re.sub(r"</head>",favicon+"</head>",html,count=1,flags=re.I)
         # Animação de entrada na experiência desktop e de carregamento da conta.
-        if request.path in ("/pc", "/pc/home", "/mobile", "/mobile/", "/mobile/home") and 'id="aeron-desktop-intro"' not in html and re.search(r"</body>", html, re.I):
+        if request.path in ("/web", "/web/home", "/mobile", "/mobile/", "/mobile/home") and 'id="aeron-desktop-intro"' not in html and re.search(r"</body>", html, re.I):
             uid = session.get("user_id") or 0
-            is_home = request.path in ("/pc/home", "/app/home", "/mobile/home")
+            is_home = request.path in ("/web/home", "/pc/home", "/mobile/home")
             caption_html = '<div id="aeron-loading-caption" style="margin-top:52px;color:#facc15;font-weight:900;letter-spacing:2px;opacity:0;animation:aeronCaption 1.2s ease-in-out 1.35s both">A entrar na tua conta AERON...</div>' if is_home else ''
             intro = f"""<div id="aeron-desktop-intro" style="display:none;position:fixed;inset:0;z-index:2147484000;background:#050b14;align-items:center;justify-content:center;flex-direction:column;color:#e7c96d;font-family:Arial,sans-serif"><img src="/static/LOGO/AERON.png" alt="AERON" style="width:clamp(110px,18vw,220px);opacity:0;transform:scale(.62);animation:aeronDesktopLogo 2.7s ease forwards">{caption_html}<div style="width:180px;height:4px;background:#24364d;border-radius:8px;margin-top:18px;overflow:hidden"><div style="height:100%;width:35%;background:#d7b85f;animation:aeronProgress 1.7s ease-in-out infinite"></div></div></div><style>@keyframes aeronDesktopLogo{{0%{{opacity:0;transform:scale(.62)}}18%{{opacity:1;transform:scale(.85)}}62%{{opacity:1;transform:scale(1.38)}}84%{{opacity:.3;transform:scale(1.58)}}100%{{opacity:0;transform:scale(1.72)}}}}@keyframes aeronCaption{{0%,100%{{opacity:0}}35%,65%{{opacity:1}}}}@keyframes aeronProgress{{0%{{transform:translateX(-110%)}}100%{{transform:translateX(420%)}}}}</style><script>(function(){{const key='aeron_intro_seen_{uid}_{request.path.replace('/', '_')}';const el=document.getElementById('aeron-desktop-intro');if(!el)return;if(sessionStorage.getItem(key)==='1')return;sessionStorage.setItem(key,'1');el.style.display='flex';setTimeout(()=>{{el.style.opacity='0';el.style.transition='opacity .45s ease';setTimeout(()=>el.remove(),480)}},2850)}})();</script>"""
             html=re.sub(r"</body>", intro+"</body>", html, count=1, flags=re.I)
             response.set_data(html)
             response.headers["Content-Length"] = str(len(response.get_data()))
         # Opção de troca de conta dentro do menu dos três pontos no Desktop.
-        if request.path == "/pc/home" and 'href="/pc/switch-account"' not in html:
+        if request.path == "/web/home" and 'href="/web/switch-account"' not in html:
             menu_marker = '<div class="menu" id="menu">'
-            menu_link = '<a id="aeron-switch-account-menu" href="/pc/switch-account" style="display:block;padding:12px 14px;color:#e7c96d;text-decoration:none;font-weight:800">⇄ Trocar de conta</a>'
+            menu_link = '<a id="aeron-switch-account-menu" href="/web/switch-account" style="display:block;padding:12px 14px;color:#e7c96d;text-decoration:none;font-weight:800">⇄ Trocar de conta</a>'
             logout_marker = '<button class="logout" onclick="terminarSessao()">'
             if menu_marker in html and logout_marker in html:
                 html = html.replace(logout_marker, menu_link + logout_marker, 1)
                 response.set_data(html)
                 response.headers["Content-Length"] = str(len(response.get_data()))
         if "id=\"aeron-privacy-layer\"" not in html and re.search(r"</body>",html,re.I):
-            overlay=r'''<div id="aeron-privacy-layer" style="display:none;position:fixed;inset:0;z-index:2147483000;background:#020617dd;backdrop-filter:blur(8px);padding:16px;align-items:center;justify-content:center"><section style="width:min(620px,100%);max-height:92vh;overflow:auto;background:#0d192b;border:1px solid #395579;border-radius:20px;padding:24px;color:#edf4ff;font-family:Arial,sans-serif;box-shadow:0 25px 90px #000b"><div style="display:flex;align-items:center;gap:12px"><img src="/static/LOGO/AERON.png" alt="AERON" style="width:58px;height:58px;object-fit:contain"><div><div style="font-weight:900;letter-spacing:3px;color:#e7c96d">AERON</div><small style="color:#aabbd2">Privacidade e utilização responsável</small></div></div><h2 style="margin:18px 0 8px">Antes de continuares</h2><p style="color:#c1cee0;line-height:1.55">Consulta os <a href="/pc/terms" target="_blank" style="color:#e7c96d">Termos e Condições</a>, as <a href="/pc/community-rules" target="_blank" style="color:#e7c96d">Regras da Comunidade</a> e os <a href="/pc/privacy" target="_blank" style="color:#e7c96d">Termos de Privacidade</a>. Os cookies necessários mantêm a sessão e a segurança. Os restantes são opcionais.</p><label style="display:flex;gap:9px;align-items:flex-start;margin:14px 0;color:#eaf1fa"><input id="aeron-terms-ok" type="checkbox" style="margin-top:4px"><span>Li e aceito os Termos e Condições e as Regras da Comunidade.</span></label><div id="aeron-cookie-options" style="display:none;border-top:1px solid #30445f;padding-top:12px;margin-top:12px"><p style="font-weight:700">Personalizar cookies</p><label style="display:block;margin:9px 0"><input type="checkbox" checked disabled> Necessários (sempre ativos)</label><label style="display:block;margin:9px 0"><input id="aeron-functional" type="checkbox"> Funcionais</label><label style="display:block;margin:9px 0"><input id="aeron-analytics" type="checkbox"> Analíticos</label><label style="display:block;margin:9px 0"><input id="aeron-marketing" type="checkbox"> Marketing</label></div><div id="aeron-privacy-error" style="color:#ff9e9e;min-height:20px;margin-top:8px"></div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button id="aeron-accept-all" style="flex:1;background:#d7b85f;color:#101827;border:0;border-radius:10px;padding:12px;font-weight:800;cursor:pointer">Aceitar todos</button><button id="aeron-reject-optional" style="flex:1;background:#1a2c45;color:#edf4ff;border:1px solid #3b5577;border-radius:10px;padding:12px;font-weight:700;cursor:pointer">Recusar opcionais</button><button id="aeron-customize" style="flex:1;background:transparent;color:#d9e7f8;border:1px solid #3b5577;border-radius:10px;padding:12px;font-weight:700;cursor:pointer">Personalizar</button></div><button id="aeron-save-custom" style="display:none;width:100%;margin-top:9px;background:#244b75;color:white;border:0;border-radius:10px;padding:12px;font-weight:800;cursor:pointer">Guardar preferências</button><small style="display:block;color:#8fa4bf;margin-top:14px">Podes alterar as tuas preferências de privacidade posteriormente nas definições da conta.</small></section></div><script>(function(){const layer=document.getElementById('aeron-privacy-layer');if(!layer)return;const $=id=>document.getElementById(id);let prefs={functional:false,analytics:false,marketing:false};async function check(){try{const r=await fetch('/api/privacy/consent',{credentials:'same-origin'});const d=await r.json();if(!d.has_consent)layer.style.display='flex';else if(d.preferences){$('aeron-functional').checked=!!d.preferences.functional;$('aeron-analytics').checked=!!d.preferences.analytics;$('aeron-marketing').checked=!!d.preferences.marketing}}catch(e){layer.style.display='flex'}}async function save(all,optional){if(!$('aeron-terms-ok').checked){$('aeron-privacy-error').textContent='Tens de confirmar a aceitação dos Termos e das Regras para continuar.';return}const data={terms_accepted:true,rules_accepted:true,functional:all?true:optional?false:$('aeron-functional').checked,analytics:all?true:optional?false:$('aeron-analytics').checked,marketing:all?true:optional?false:$('aeron-marketing').checked};try{const r=await fetch('/api/privacy/consent',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível guardar as preferências.');layer.style.display='none'}catch(e){$('aeron-privacy-error').textContent=e.message}}$('aeron-accept-all').onclick=()=>save(true,false);$('aeron-reject-optional').onclick=()=>save(false,true);$('aeron-customize').onclick=()=>{$('aeron-cookie-options').style.display='block';$('aeron-save-custom').style.display='block'};$('aeron-save-custom').onclick=()=>save(false,false);check()})();</script>'''
+            overlay=r'''<div id="aeron-privacy-layer" style="display:none;position:fixed;inset:0;z-index:2147483000;background:#020617dd;backdrop-filter:blur(8px);padding:16px;align-items:center;justify-content:center"><section style="width:min(620px,100%);max-height:92vh;overflow:auto;background:#0d192b;border:1px solid #395579;border-radius:20px;padding:24px;color:#edf4ff;font-family:Arial,sans-serif;box-shadow:0 25px 90px #000b"><div style="display:flex;align-items:center;gap:12px"><img src="/static/LOGO/AERON.png" alt="AERON" style="width:58px;height:58px;object-fit:contain"><div><div style="font-weight:900;letter-spacing:3px;color:#e7c96d">AERON</div><small style="color:#aabbd2">Privacidade e utilização responsável</small></div></div><h2 style="margin:18px 0 8px">Antes de continuares</h2><p style="color:#c1cee0;line-height:1.55">Consulta os <a href="/web/terms" target="_blank" style="color:#e7c96d">Termos e Condições</a>, as <a href="/web/community-rules" target="_blank" style="color:#e7c96d">Regras da Comunidade</a> e os <a href="/web/privacy" target="_blank" style="color:#e7c96d">Termos de Privacidade</a>. Os cookies necessários mantêm a sessão e a segurança. Os restantes são opcionais.</p><label style="display:flex;gap:9px;align-items:flex-start;margin:14px 0;color:#eaf1fa"><input id="aeron-terms-ok" type="checkbox" style="margin-top:4px"><span>Li e aceito os Termos e Condições e as Regras da Comunidade.</span></label><div id="aeron-cookie-options" style="display:none;border-top:1px solid #30445f;padding-top:12px;margin-top:12px"><p style="font-weight:700">Personalizar cookies</p><label style="display:block;margin:9px 0"><input type="checkbox" checked disabled> Necessários (sempre ativos)</label><label style="display:block;margin:9px 0"><input id="aeron-functional" type="checkbox"> Funcionais</label><label style="display:block;margin:9px 0"><input id="aeron-analytics" type="checkbox"> Analíticos</label><label style="display:block;margin:9px 0"><input id="aeron-marketing" type="checkbox"> Marketing</label></div><div id="aeron-privacy-error" style="color:#ff9e9e;min-height:20px;margin-top:8px"></div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button id="aeron-accept-all" style="flex:1;background:#d7b85f;color:#101827;border:0;border-radius:10px;padding:12px;font-weight:800;cursor:pointer">Aceitar todos</button><button id="aeron-reject-optional" style="flex:1;background:#1a2c45;color:#edf4ff;border:1px solid #3b5577;border-radius:10px;padding:12px;font-weight:700;cursor:pointer">Recusar opcionais</button><button id="aeron-customize" style="flex:1;background:transparent;color:#d9e7f8;border:1px solid #3b5577;border-radius:10px;padding:12px;font-weight:700;cursor:pointer">Personalizar</button></div><button id="aeron-save-custom" style="display:none;width:100%;margin-top:9px;background:#244b75;color:white;border:0;border-radius:10px;padding:12px;font-weight:800;cursor:pointer">Guardar preferências</button><small style="display:block;color:#8fa4bf;margin-top:14px">Podes alterar as tuas preferências de privacidade posteriormente nas definições da conta.</small></section></div><script>(function(){const layer=document.getElementById('aeron-privacy-layer');if(!layer)return;const $=id=>document.getElementById(id);let prefs={functional:false,analytics:false,marketing:false};async function check(){try{const r=await fetch('/api/privacy/consent',{credentials:'same-origin'});const d=await r.json();if(!d.has_consent)layer.style.display='flex';else if(d.preferences){$('aeron-functional').checked=!!d.preferences.functional;$('aeron-analytics').checked=!!d.preferences.analytics;$('aeron-marketing').checked=!!d.preferences.marketing}}catch(e){layer.style.display='flex'}}async function save(all,optional){if(!$('aeron-terms-ok').checked){$('aeron-privacy-error').textContent='Tens de confirmar a aceitação dos Termos e das Regras para continuar.';return}const data={terms_accepted:true,rules_accepted:true,functional:all?true:optional?false:$('aeron-functional').checked,analytics:all?true:optional?false:$('aeron-analytics').checked,marketing:all?true:optional?false:$('aeron-marketing').checked};try{const r=await fetch('/api/privacy/consent',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível guardar as preferências.');layer.style.display='none'}catch(e){$('aeron-privacy-error').textContent=e.message}}$('aeron-accept-all').onclick=()=>save(true,false);$('aeron-reject-optional').onclick=()=>save(false,true);$('aeron-customize').onclick=()=>{$('aeron-cookie-options').style.display='block';$('aeron-save-custom').style.display='block'};$('aeron-save-custom').onclick=()=>save(false,false);check()})();</script>'''
             html=re.sub(r"</body>",overlay+"</body>",html,count=1,flags=re.I)
             response.set_data(html)
             response.headers["Content-Length"]=str(len(response.get_data()))
@@ -31247,7 +31247,7 @@ def aeron_maintenance_access_guard():
         "/auth/google/", "/google/complete", "/google-login/status", "/onboarding/",
     )
     allowed_exact = {
-        "/", "/pc", "/mobile", "/mobile/", "/app", "/guest/exit",
+        "/", "/web", "/mobile", "/mobile/", "/pc", "/guest/exit",
         "/api/privacy/consent", "/api/aeron/onboarding/status", "/api/aeron/update-check",
     }
     if path in allowed_exact or path.startswith(allowed_prefixes):
@@ -31824,7 +31824,7 @@ def aeron_api_redeem_promo():
         app.logger.exception("Falha transacional ao resgatar código AERON")
         return _aeron_auto_json_error("Não foi possível resgatar o código. Tenta novamente.", 409)
 
-@app.route("/api/aeron/verification/apply", methods=["POST"])
+@app.route("/api/aeron/verification/pcly", methods=["POST"])
 def aeron_api_verification_apply():
     user = _aeron_current_user()
     if not user:
@@ -31953,7 +31953,7 @@ def aeron_api_admin_announcement_item(announcement_id):
     db.session.commit()
     return jsonify(status="ok")
 
-@app.route("/api/aeron/app-version", methods=["GET", "POST"])
+@app.route("/api/aeron/pc-version", methods=["GET", "POST"])
 def aeron_api_app_version():
     if request.method == "POST":
         admin = _aeron_current_user()
@@ -32546,7 +32546,7 @@ def _aeron_apply_birthday_post_reward(user):
 def aeron_admin_avisos_page():
     admin = mobile_user_atual()
     if not admin:
-        return redirect("/pc")
+        return redirect("/web")
     if not _aeron_is_admin(admin):
         return "Esta área só pode ser utilizada pela administração AERON.", 403
     return render_template_string(r"""<!doctype html>
@@ -32621,14 +32621,14 @@ def aeron_admin_bot_broadcast_test():
 def aeron_admin_bots_page():
     admin = mobile_user_atual()
     if not admin:
-        return redirect("/pc")
+        return redirect("/web")
     if not _aeron_is_admin(admin):
         return "Esta área só pode ser utilizada pela administração AERON.", 403
     bot_user_id = _aeron_bot_user_id()
     bot_user = db.session.get(User, bot_user_id) if bot_user_id else None
     if bot_user_id:
         db.session.commit()
-    return render_template_string(r"""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Bots</title><style>body{margin:0;background:#080d18;color:#eef4ff;font:15px Arial;padding:22px}.wrap{max-width:950px;margin:auto}.card{background:#101d30;border:1px solid #354d6c;border-radius:16px;padding:20px;margin:14px 0}.muted{color:#a9bad1}input,textarea,select{box-sizing:border-box;width:100%;padding:11px;margin:6px 0 12px;border-radius:9px;border:1px solid #405776;background:#081322;color:white}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}.btn{padding:11px 15px;border:0;border-radius:9px;background:#d7b85f;color:#101827;font-weight:800;cursor:pointer}.secondary{background:#263d5b;color:white}label{display:block;color:#dbe5f3;font-weight:700}h1,h2{color:#e7c96d}small{color:#a9bad1}</style><main class="wrap"><a href="/pc/home" style="color:#e7c96d">← Voltar à AERON</a><h1>🤖 Gestão de Bots AERON</h1><p class="muted">Conta oficial: <strong>AERON BOT</strong> · @{{ bot_username }} · <a href="{{ bot_profile_url }}" style="color:#e7c96d">Ver perfil</a> · Logótipo oficial AERON. As três categorias de mensagens são enviadas por esta mesma conta.</p><p class="muted">O remetente e o avatar são únicos: AERON BOT com o logótipo oficial. Aqui podes editar os textos e ativar/desativar cada tipo de mensagem. A conta não tem permissões de administração.</p><div class="grid"><section class="card"><h2>👋 Bot de boas-vindas</h2><p class="muted">Envia uma única mensagem privada quando uma conta é criada e inicia sessão pela primeira vez.</p><form data-type="welcome"><label><input type="checkbox" name="enabled" checked> Ativo</label><label>Título da mensagem privada<input name="title_template" maxlength="200" placeholder="Bem-vindo à AERON!"></label><label>Mensagem (usa {username} e {name})<textarea name="message_template" rows="5" placeholder="Bem-vindo à AERON, @{username}!">👋 Olá, @{username}! Bem-vindo(a) à AERON!\n\nEstamos muito felizes por te receber nesta comunidade criada para todos os apaixonados pelo mundo automóvel. 🏎️\n\nAqui podes partilhar os teus projetos, mostrar a tua máquina, conhecer pessoas com os mesmos interesses, participar em grupos, descobrir novidades e fazer parte de uma comunidade que vive a paixão pelos automóveis.\n\nAlgumas sugestões para começares:\n- Completa o teu perfil.\n- Faz a tua primeira publicação.\n- Descobre outros membros.\n- Entra nos grupos da comunidade.\n- Partilha a tua paixão!\n\nSe precisares de ajuda, estamos aqui para ti.\n\nObrigado por fazeres parte desta viagem!\n\nAERON — MASTERING PERFORMANCE 🏁</textarea></label><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn" type="submit">Guardar bot</button></div></form></section><section class="card"><h2>🎂 Bot de aniversários</h2><p class="muted">Envia automaticamente uma mensagem privada ao aniversariante, uma vez por ano, apenas no dia do aniversário. O prémio de 1500 moedas continua associado à publicação no próprio dia.</p><form data-type="birthday"><label><input type="checkbox" name="enabled" checked> Ativo</label><label>Título da mensagem privada<input name="title_template" maxlength="200" placeholder="Feliz aniversário!"></label><label>Mensagem (usa {username})<textarea name="message_template" rows="5">🥳 MOTOR LIGADO, @{username}! Hoje é dia de festa!\n\nA tua comunidade AERON deseja-te um fantástico aniversário! 🎂\n\nQue nunca te faltem:\n🏆 Conquistas para celebrar.\n❤️ Pessoas especiais para acompanhar.\n🔥 Paixão para continuar a sonhar.\n🚘 Estradas para descobrir.\n✨ Motivos para sorrir todos os dias.\n\nObrigado por fazeres parte da família AERON.\n\nEsperamos que tenhas um dia extraordinário e um novo ano cheio de coisas boas!\n\nAERON — MASTERING PERFORMANCE 🏁</textarea></label><small>A mensagem privada é enviada apenas ao aniversariante. Os amigos podem receber a notificação social habitual. O bónus de 1500 moedas continua associado à publicação no próprio dia.</small><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn" type="submit">Guardar bot</button></div></form></section><section class="card"><h2>📢 Bot de avisos</h2><p class="muted">Envia comunicados oficiais por mensagem privada a toda a comunidade quando a administração os publica.</p><form data-type="announcement"><label><input type="checkbox" name="enabled" checked> Ativo</label><label>Título da mensagem privada<input name="title_template" maxlength="200" placeholder="Novidades AERON"></label><label>Mensagem padrão<textarea name="message_template" rows="6">🛡️ INFORMAÇÃO DA EQUIPA AERON\n\nCaro(a) membro,\n\nA administração da AERON pretende informar todos os membros sobre o seguinte assunto:\n\nAssunto: {title}\n\n{message}\n\nEsta comunicação é dirigida à comunidade para garantir que todos os utilizadores têm acesso à mesma informação.\n\nAgradecemos a tua compreensão e participação.\n\nCom os melhores cumprimentos,\n\nAdministração AERON\nAERON — MASTERING PERFORMANCE</textarea></label><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn" type="submit">Guardar bot</button></div></form><hr style="border-color:#354d6c;margin:18px 0"><h3>Enviar aviso a todos</h3><p class="muted">Escreve o título e o texto. O aviso ficará disponível em /avisos e será enviado por mensagem privada pelo bot.</p><form id="broadcast-form"><label>Título<input name="title" required maxlength="160"></label><label>Mensagem<textarea name="message" required rows="4" maxlength="4000"></textarea></label><label><input type="checkbox" name="pinned" checked> Fixar aviso no site</label><button class="btn">Publicar e notificar todos</button></form></section></div><p id="status" class="muted" role="status"></p></main><script>const statusBox=document.getElementById('status');async function sendForm(form,url){const data=new FormData(form);if(form.querySelector('[name=verified]'))data.set('verified',form.querySelector('[name=verified]').checked?'true':'false');if(form.querySelector('[name=enabled]'))data.set('enabled',form.querySelector('[name=enabled]').checked?'true':'false');if(form.querySelector('[name=pinned]'))data.set('pinned',form.querySelector('[name=pinned]').checked?'true':'false');const r=await fetch(url,{method:'POST',credentials:'same-origin',body:data});const d=await r.json();if(!r.ok)throw Error(d.error||'Não foi possível guardar.');return d}document.querySelectorAll('form[data-type]').forEach(form=>{fetch('/admin/api/bots/'+form.dataset.type,{credentials:'same-origin'}).then(r=>r.json()).then(d=>{if(!d.config)return;for(const [k,v] of Object.entries(d.config)){const field=form.elements[k];if(field){if(field.type==='checkbox')field.checked=!!v;else if(field.type!=='file')field.value=v??''}}}).catch(()=>{});form.addEventListener('submit',async e=>{e.preventDefault();try{await sendForm(form,'/admin/api/bots/'+form.dataset.type);statusBox.textContent='Configuração guardada.'}catch(x){statusBox.textContent=x.message}})});document.querySelectorAll('[data-send-bot]').forEach(button=>button.addEventListener('click',async()=>{const form=button.closest('form[data-type]');if(!form)return;button.disabled=true;try{await sendForm(form,'/admin/api/bots/'+button.dataset.sendBot);const r=await fetch('/admin/api/bots/'+button.dataset.sendBot+'/send',{method:'POST',credentials:'same-origin'});const d=await r.json();if(!r.ok)throw Error(d.error||'Não foi possível enviar.');statusBox.textContent='Mensagem privada enviada a '+d.sent+' utilizador(es).'}catch(e){statusBox.textContent=e.message}finally{button.disabled=false}}));document.getElementById('broadcast-form').addEventListener('submit',async e=>{e.preventDefault();try{await sendForm(e.target,'/admin/api/bots/broadcast');e.target.reset();statusBox.textContent='Aviso publicado e enviado aos utilizadores.'}catch(x){statusBox.textContent=x.message}});</script></html>""", bot_username=(bot_user.username if bot_user else AERON_BOT_USERNAME), bot_profile_url=(_aeron_profile_url(bot_user) if bot_user else "/pc/home"))
+    return render_template_string(r"""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Bots</title><style>body{margin:0;background:#080d18;color:#eef4ff;font:15px Arial;padding:22px}.wrap{max-width:950px;margin:auto}.card{background:#101d30;border:1px solid #354d6c;border-radius:16px;padding:20px;margin:14px 0}.muted{color:#a9bad1}input,textarea,select{box-sizing:border-box;width:100%;padding:11px;margin:6px 0 12px;border-radius:9px;border:1px solid #405776;background:#081322;color:white}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}.btn{padding:11px 15px;border:0;border-radius:9px;background:#d7b85f;color:#101827;font-weight:800;cursor:pointer}.secondary{background:#263d5b;color:white}label{display:block;color:#dbe5f3;font-weight:700}h1,h2{color:#e7c96d}small{color:#a9bad1}</style><main class="wrap"><a href="/web/home" style="color:#e7c96d">← Voltar à AERON</a><h1>🤖 Gestão de Bots AERON</h1><p class="muted">Conta oficial: <strong>AERON BOT</strong> · @{{ bot_username }} · <a href="{{ bot_profile_url }}" style="color:#e7c96d">Ver perfil</a> · Logótipo oficial AERON. As três categorias de mensagens são enviadas por esta mesma conta.</p><p class="muted">O remetente e o avatar são únicos: AERON BOT com o logótipo oficial. Aqui podes editar os textos e ativar/desativar cada tipo de mensagem. A conta não tem permissões de administração.</p><div class="grid"><section class="card"><h2>👋 Bot de boas-vindas</h2><p class="muted">Envia uma única mensagem privada quando uma conta é criada e inicia sessão pela primeira vez.</p><form data-type="welcome"><label><input type="checkbox" name="enabled" checked> Ativo</label><label>Título da mensagem privada<input name="title_template" maxlength="200" placeholder="Bem-vindo à AERON!"></label><label>Mensagem (usa {username} e {name})<textarea name="message_template" rows="5" placeholder="Bem-vindo à AERON, @{username}!">👋 Olá, @{username}! Bem-vindo(a) à AERON!\n\nEstamos muito felizes por te receber nesta comunidade criada para todos os apaixonados pelo mundo automóvel. 🏎️\n\nAqui podes partilhar os teus projetos, mostrar a tua máquina, conhecer pessoas com os mesmos interesses, participar em grupos, descobrir novidades e fazer parte de uma comunidade que vive a paixão pelos automóveis.\n\nAlgumas sugestões para começares:\n- Completa o teu perfil.\n- Faz a tua primeira publicação.\n- Descobre outros membros.\n- Entra nos grupos da comunidade.\n- Partilha a tua paixão!\n\nSe precisares de ajuda, estamos aqui para ti.\n\nObrigado por fazeres parte desta viagem!\n\nAERON — MASTERING PERFORMANCE 🏁</textarea></label><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn" type="submit">Guardar bot</button></div></form></section><section class="card"><h2>🎂 Bot de aniversários</h2><p class="muted">Envia automaticamente uma mensagem privada ao aniversariante, uma vez por ano, apenas no dia do aniversário. O prémio de 1500 moedas continua associado à publicação no próprio dia.</p><form data-type="birthday"><label><input type="checkbox" name="enabled" checked> Ativo</label><label>Título da mensagem privada<input name="title_template" maxlength="200" placeholder="Feliz aniversário!"></label><label>Mensagem (usa {username})<textarea name="message_template" rows="5">🥳 MOTOR LIGADO, @{username}! Hoje é dia de festa!\n\nA tua comunidade AERON deseja-te um fantástico aniversário! 🎂\n\nQue nunca te faltem:\n🏆 Conquistas para celebrar.\n❤️ Pessoas especiais para acompanhar.\n🔥 Paixão para continuar a sonhar.\n🚘 Estradas para descobrir.\n✨ Motivos para sorrir todos os dias.\n\nObrigado por fazeres parte da família AERON.\n\nEsperamos que tenhas um dia extraordinário e um novo ano cheio de coisas boas!\n\nAERON — MASTERING PERFORMANCE 🏁</textarea></label><small>A mensagem privada é enviada apenas ao aniversariante. Os amigos podem receber a notificação social habitual. O bónus de 1500 moedas continua associado à publicação no próprio dia.</small><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn" type="submit">Guardar bot</button></div></form></section><section class="card"><h2>📢 Bot de avisos</h2><p class="muted">Envia comunicados oficiais por mensagem privada a toda a comunidade quando a administração os publica.</p><form data-type="announcement"><label><input type="checkbox" name="enabled" checked> Ativo</label><label>Título da mensagem privada<input name="title_template" maxlength="200" placeholder="Novidades AERON"></label><label>Mensagem padrão<textarea name="message_template" rows="6">🛡️ INFORMAÇÃO DA EQUIPA AERON\n\nCaro(a) membro,\n\nA administração da AERON pretende informar todos os membros sobre o seguinte assunto:\n\nAssunto: {title}\n\n{message}\n\nEsta comunicação é dirigida à comunidade para garantir que todos os utilizadores têm acesso à mesma informação.\n\nAgradecemos a tua compreensão e participação.\n\nCom os melhores cumprimentos,\n\nAdministração AERON\nAERON — MASTERING PERFORMANCE</textarea></label><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn" type="submit">Guardar bot</button></div></form><hr style="border-color:#354d6c;margin:18px 0"><h3>Enviar aviso a todos</h3><p class="muted">Escreve o título e o texto. O aviso ficará disponível em /avisos e será enviado por mensagem privada pelo bot.</p><form id="broadcast-form"><label>Título<input name="title" required maxlength="160"></label><label>Mensagem<textarea name="message" required rows="4" maxlength="4000"></textarea></label><label><input type="checkbox" name="pinned" checked> Fixar aviso no site</label><button class="btn">Publicar e notificar todos</button></form></section></div><p id="status" class="muted" role="status"></p></main><script>const statusBox=document.getElementById('status');async function sendForm(form,url){const data=new FormData(form);if(form.querySelector('[name=verified]'))data.set('verified',form.querySelector('[name=verified]').checked?'true':'false');if(form.querySelector('[name=enabled]'))data.set('enabled',form.querySelector('[name=enabled]').checked?'true':'false');if(form.querySelector('[name=pinned]'))data.set('pinned',form.querySelector('[name=pinned]').checked?'true':'false');const r=await fetch(url,{method:'POST',credentials:'same-origin',body:data});const d=await r.json();if(!r.ok)throw Error(d.error||'Não foi possível guardar.');return d}document.querySelectorAll('form[data-type]').forEach(form=>{fetch('/admin/api/bots/'+form.dataset.type,{credentials:'same-origin'}).then(r=>r.json()).then(d=>{if(!d.config)return;for(const [k,v] of Object.entries(d.config)){const field=form.elements[k];if(field){if(field.type==='checkbox')field.checked=!!v;else if(field.type!=='file')field.value=v??''}}}).catch(()=>{});form.addEventListener('submit',async e=>{e.preventDefault();try{await sendForm(form,'/admin/api/bots/'+form.dataset.type);statusBox.textContent='Configuração guardada.'}catch(x){statusBox.textContent=x.message}})});document.querySelectorAll('[data-send-bot]').forEach(button=>button.addEventListener('click',async()=>{const form=button.closest('form[data-type]');if(!form)return;button.disabled=true;try{await sendForm(form,'/admin/api/bots/'+button.dataset.sendBot);const r=await fetch('/admin/api/bots/'+button.dataset.sendBot+'/send',{method:'POST',credentials:'same-origin'});const d=await r.json();if(!r.ok)throw Error(d.error||'Não foi possível enviar.');statusBox.textContent='Mensagem privada enviada a '+d.sent+' utilizador(es).'}catch(e){statusBox.textContent=e.message}finally{button.disabled=false}}));document.getElementById('broadcast-form').addEventListener('submit',async e=>{e.preventDefault();try{await sendForm(e.target,'/admin/api/bots/broadcast');e.target.reset();statusBox.textContent='Aviso publicado e enviado aos utilizadores.'}catch(x){statusBox.textContent=x.message}});</script></html>""", bot_username=(bot_user.username if bot_user else AERON_BOT_USERNAME), bot_profile_url=(_aeron_profile_url(bot_user) if bot_user else "/web/home"))
 
 @app.route("/uploads/aeron_bots/<path:filename>")
 def aeron_serve_bot_avatar(filename):
@@ -33121,13 +33121,13 @@ def aeron_special_message_group_info():
 def aeron_special_message_group_page():
     user = _aeron_auto_user()
     if not user:
-        return redirect("/pc")
+        return redirect("/web")
     group = _aeron_special_group()
     if not _aeron_special_group_eligible(user) or not group or not _aeron_group_member(group.id, user.id):
         return "Este grupo é reservado a contas verificadas, administradores e patrocinadores.", 403
     return render_template_string(r"""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Grupo especial</title>
 <style>body{margin:0;background:#080d18;color:#edf4ff;font:15px Arial;padding:18px}.wrap{max-width:900px;margin:auto}.panel{background:#101d30;border:1px solid #3b5270;border-radius:16px;padding:16px}.messages{height:min(65vh,650px);overflow:auto;padding:10px;background:#081322;border-radius:12px}.msg{padding:10px 12px;margin:8px 0;background:#172a43;border-radius:12px;white-space:pre-wrap;overflow-wrap:anywhere}.meta{color:#a8b8cf;font-size:12px;margin-bottom:5px}.form{display:flex;gap:8px;margin-top:12px}.form input{flex:1;min-width:0;background:#081322;color:white;border:1px solid #405776;border-radius:9px;padding:12px}.form button{background:#d7b85f;color:#101827;border:0;border-radius:9px;padding:12px 18px;font-weight:bold;cursor:pointer}.tool{display:inline-flex;align-items:center;background:#263d5b;color:#eef4ff;border:1px solid #405776;border-radius:9px;padding:10px 12px;text-decoration:none;cursor:pointer}.muted{color:#9eafc7}</style>
-<main class="wrap"><p><a href="/pc/home" style="color:#e7c96d">← Voltar à AERON</a> · <a href="/pc/home?open_messages=1" style="color:#e7c96d">Mensagens</a></p><section class="panel"><h1>⭐ Verificados · Administradores · Patrocinadores</h1><p class="muted">Grupo permanente. As contas elegíveis são adicionadas automaticamente.</p><div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0"><a class="tool" href="/voice-rooms?group_id=" id="group-voice-link">🎙️ Chamada de voz do grupo</a><button class="tool" type="button" id="group-video-call">📹 Videochamada do grupo</button></div><div id="messages" class="messages">A carregar mensagens...</div><form id="send" class="form"><input id="body" maxlength="4000" autocomplete="off" placeholder="Escreve uma mensagem..."><label class="tool" for="group-file">📎 Anexar</label><input id="group-file" type="file" hidden accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip"><button>Enviar</button></form><p id="status" class="muted"></p></section></main>
+<main class="wrap"><p><a href="/web/home" style="color:#e7c96d">← Voltar à AERON</a> · <a href="/web/home?open_messages=1" style="color:#e7c96d">Mensagens</a></p><section class="panel"><h1>⭐ Verificados · Administradores · Patrocinadores</h1><p class="muted">Grupo permanente. As contas elegíveis são adicionadas automaticamente.</p><div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0"><a class="tool" href="/voice-rooms?group_id=" id="group-voice-link">🎙️ Chamada de voz do grupo</a><button class="tool" type="button" id="group-video-call">📹 Videochamada do grupo</button></div><div id="messages" class="messages">A carregar mensagens...</div><form id="send" class="form"><input id="body" maxlength="4000" autocomplete="off" placeholder="Escreve uma mensagem..."><label class="tool" for="group-file">📎 Anexar</label><input id="group-file" type="file" hidden accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip"><button>Enviar</button></form><p id="status" class="muted"></p></section></main>
 <script>
 const GROUP_ID="""+str(group.id)+r""";const box=document.getElementById('messages'),statusBox=document.getElementById('status');document.getElementById('group-voice-link').href='/voice-rooms?group_id='+GROUP_ID;document.getElementById('group-video-call').onclick=()=>location.href='/voice-rooms?group_id='+GROUP_ID+'&video=1';
 async function api(url,opts={}){const r=await fetch(url,{credentials:'same-origin',cache:'no-store',...opts,headers:{'Content-Type':'application/json',...(opts.headers||{})}});const d=await r.json();if(!r.ok)throw Error(d.error||d.msg||'Não foi possível concluir.');return d}
@@ -33787,7 +33787,7 @@ def aeron_user_warnings_page():
     rows = AeronUserWarning.query.filter_by(user_id=user.id).order_by(AeronUserWarning.created_at.desc()).limit(100).all()
     card_items = [f'<article style="background:#111c2d;border:1px solid #334155;border-radius:12px;padding:16px;margin:12px 0"><b>⚠️ {escape(w.title)}</b><p style="white-space:pre-wrap">{escape(w.reason)}</p><small>{w.created_at.strftime("%d/%m/%Y %H:%M UTC")}</small></article>' for w in rows]
     cards = "".join(card_items) or '<p>Não tens avisos.</p>'
-    return f'<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Avisos — AERON</title><body style="margin:0;background:#080d18;color:#edf4ff;font-family:Arial;padding:24px"><main style="max-width:850px;margin:auto"><a href="/pc" style="color:#e7c96d">← Voltar à AERON</a><h1>🔔 Avisos</h1>{cards}</main></body></html>'
+    return f'<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Avisos — AERON</title><body style="margin:0;background:#080d18;color:#edf4ff;font-family:Arial;padding:24px"><main style="max-width:850px;margin:auto"><a href="/web" style="color:#e7c96d">← Voltar à AERON</a><h1>🔔 Avisos</h1>{cards}</main></body></html>'
 
 @app.route("/admin/avisos", methods=["GET"])
 def aeron_admin_warnings_page():
@@ -34077,7 +34077,7 @@ def aeron_onboarding_page():
         return redirect("/login")
     row = _aeron_onboarding_row(user.id)
     if row and row.completed:
-        return redirect("/pc/home")
+        return redirect("/web/home")
     return render_template_string(r'''<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Bem-vindo</title>
 <style>*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(circle at top,#172b48,#070c16 65%);color:#eef4ff;font:15px Arial;padding:24px;display:grid;place-items:center}.card{width:min(100%,650px);background:#101d30;border:1px solid #344d70;border-radius:22px;padding:clamp(20px,5vw,36px);box-shadow:0 20px 70px #0008}.brand{color:#e7c96d;font-weight:900;letter-spacing:4px}.muted{color:#a9bad1;line-height:1.55}.choice{display:flex;gap:12px;align-items:center;padding:13px;border:1px solid #2d4361;border-radius:12px;margin:9px 0;background:#0b1728}.choice input{accent-color:#e4c46a;width:18px;height:18px}.btn{border:0;border-radius:11px;padding:13px 18px;font-weight:800;cursor:pointer;background:#e4c46a;color:#111827}.secondary{background:#243a58;color:#eef4ff}.field{width:100%;padding:13px;border-radius:10px;border:1px solid #405776;background:#081322;color:white;margin:10px 0}.step{display:none}.step.active{display:block}.error{color:#ffaaaa;min-height:22px}.progress{height:5px;background:#263a54;border-radius:9px;margin:20px 0}.progress span{display:block;width:50%;height:100%;background:#e4c46a;border-radius:9px}</style>
 <main class="card"><div class="brand">A E R O N</div><div class="progress"><span id="progress"></span></div>
@@ -34087,9 +34087,9 @@ def aeron_onboarding_page():
 </main><script>
 const $=id=>document.getElementById(id);$('other-check').addEventListener('change',e=>$('other-text').style.display=e.target.checked?'block':'none');
 $('next').onclick=async()=>{const sources=[...document.querySelectorAll('#step1 input[type=checkbox]:checked')].map(x=>x.value);if(!sources.length){$('err1').textContent='Seleciona pelo menos uma opção.';return}if(sources.includes('Outro')&&!$('other-text').value.trim()){$('err1').textContent='Escreve como encontraste a AERON.';return}try{const r=await fetch('/api/aeron/onboarding/source',{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify({sources,other_text:$('other-text').value})});const d=await r.json();if(!r.ok)throw Error(d.error||'Não foi possível guardar.');$('step1').classList.remove('active');$('step2').classList.add('active');$('progress').style.width='100%'}catch(e){$('err1').textContent=e.message}};
-function aeronShowPromoSuccess(){const overlay=document.createElement('div');overlay.style.cssText='position:fixed;inset:0;z-index:999999;background:#020617dd;display:grid;place-items:center;padding:20px';const card=document.createElement('section');card.style.cssText='width:min(440px,100%);background:#101d30;border:1px solid #d7b85f;border-radius:20px;padding:28px;text-align:center;color:#eef4ff;box-shadow:0 20px 70px #0009';const icon=document.createElement('div');icon.textContent='🎉';icon.style.cssText='font-size:52px;margin-bottom:8px';const title=document.createElement('h2');title.textContent='Parabéns!';title.style.color='#e7c96d';const message=document.createElement('p');message.textContent='Código promocional aceite! Ganhaste 500 moedas e o dono do código também!';message.style.cssText='line-height:1.6;color:#dbe5f3';const button=document.createElement('button');button.textContent='Continuar';button.style.cssText='margin-top:12px;padding:12px 22px;border:0;border-radius:10px;background:#d7b85f;color:#101827;font-weight:900;cursor:pointer';button.onclick=()=>location.href='/pc/home';card.append(icon,title,message,button);overlay.append(card);document.body.append(overlay)}
+function aeronShowPromoSuccess(){const overlay=document.createElement('div');overlay.style.cssText='position:fixed;inset:0;z-index:999999;background:#020617dd;display:grid;place-items:center;padding:20px';const card=document.createElement('section');card.style.cssText='width:min(440px,100%);background:#101d30;border:1px solid #d7b85f;border-radius:20px;padding:28px;text-align:center;color:#eef4ff;box-shadow:0 20px 70px #0009';const icon=document.createElement('div');icon.textContent='🎉';icon.style.cssText='font-size:52px;margin-bottom:8px';const title=document.createElement('h2');title.textContent='Parabéns!';title.style.color='#e7c96d';const message=document.createElement('p');message.textContent='Código promocional aceite! Ganhaste 500 moedas e o dono do código também!';message.style.cssText='line-height:1.6;color:#dbe5f3';const button=document.createElement('button');button.textContent='Continuar';button.style.cssText='margin-top:12px;padding:12px 22px;border:0;border-radius:10px;background:#d7b85f;color:#101827;font-weight:900;cursor:pointer';button.onclick=()=>location.href='/web/home';card.append(icon,title,message,button);overlay.append(card);document.body.append(overlay)}
 $('confirm').onclick=async()=>{const code=$('promo').value.trim();if(!code){$('err2').textContent='Introduz um código ou escolhe Saltar.';return}try{const r=await fetch('/api/aeron/onboarding/promo',{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify({code})});const d=await r.json();if(!r.ok)throw Error(d.error||'Código inválido.');$('step2').classList.remove('active');aeronShowPromoSuccess()}catch(e){$('err2').textContent=e.message}};
-$('skip').onclick=async()=>{try{const r=await fetch('/api/aeron/onboarding/skip',{method:'POST',credentials:'same-origin'});const d=await r.json();if(!r.ok)throw Error(d.error||'Não foi possível concluir.');location.href='/pc/home'}catch(e){$('err2').textContent=e.message}};
+$('skip').onclick=async()=>{try{const r=await fetch('/api/aeron/onboarding/skip',{method:'POST',credentials:'same-origin'});const d=await r.json();if(!r.ok)throw Error(d.error||'Não foi possível concluir.');location.href='/web/home'}catch(e){$('err2').textContent=e.message}};
 </script></html>''')
 
 @app.route("/api/aeron/onboarding/source", methods=["POST"])
@@ -34198,7 +34198,7 @@ def aeron_share_site_page():
     user = _aeron_current_user()
     if not user:
         return redirect("/login")
-    return render_template_string(r'''<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Partilhar AERON</title><style>body{margin:0;background:#080d18;color:#eef4ff;font:15px Arial;padding:22px}.card{max-width:650px;margin:8vh auto;background:#101d30;border:1px solid #344d70;border-radius:20px;padding:26px}.btn{display:inline-block;margin:5px;padding:12px 16px;border-radius:10px;background:#203b60;color:white;text-decoration:none;border:0;cursor:pointer}.btn:disabled{opacity:.55;cursor:wait}.gold{background:#e4c46a;color:#111827}.muted{color:#a9bad1}textarea,input{width:100%;padding:12px;background:#081322;color:white;border:1px solid #405776;border-radius:10px;box-sizing:border-box;margin:6px 0 12px}#status{min-height:22px;line-height:1.5}</style><main class="card"><a id="back" href="/pc/home" style="color:#e7c96d">← Voltar</a><h1>Partilhar a AERON</h1><p class="muted">Gera ou consulta o teu código promocional e convida outras pessoas. Quando um novo utilizador concluir o onboarding com o teu código, ambos recebem 500 moedas.</p><button class="btn gold" id="generate" type="button">Gerar / obter o meu código</button><p id="status" class="muted" role="status" aria-live="polite">Carrega no botão para obter o teu código ou preparar uma ligação de convite.</p><label for="code">Código promocional</label><input id="code" readonly placeholder="O teu código aparecerá aqui"><label for="message">Mensagem para partilhar</label><textarea id="message" rows="6" readonly placeholder="A tua mensagem aparecerá aqui"></textarea><div><a class="btn" id="wa" target="_blank" rel="noopener">WhatsApp</a><button class="btn" id="copy" type="button">Copiar mensagem</button><button class="btn" id="native" type="button">Partilhar</button><a class="btn" href="https://www.instagram.com/" target="_blank" rel="noopener">Instagram</a><a class="btn" href="https://www.tiktok.com/" target="_blank" rel="noopener">TikTok</a></div></main><script>
+    return render_template_string(r'''<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Partilhar AERON</title><style>body{margin:0;background:#080d18;color:#eef4ff;font:15px Arial;padding:22px}.card{max-width:650px;margin:8vh auto;background:#101d30;border:1px solid #344d70;border-radius:20px;padding:26px}.btn{display:inline-block;margin:5px;padding:12px 16px;border-radius:10px;background:#203b60;color:white;text-decoration:none;border:0;cursor:pointer}.btn:disabled{opacity:.55;cursor:wait}.gold{background:#e4c46a;color:#111827}.muted{color:#a9bad1}textarea,input{width:100%;padding:12px;background:#081322;color:white;border:1px solid #405776;border-radius:10px;box-sizing:border-box;margin:6px 0 12px}#status{min-height:22px;line-height:1.5}</style><main class="card"><a id="back" href="/web/home" style="color:#e7c96d">← Voltar</a><h1>Partilhar a AERON</h1><p class="muted">Gera ou consulta o teu código promocional e convida outras pessoas. Quando um novo utilizador concluir o onboarding com o teu código, ambos recebem 500 moedas.</p><button class="btn gold" id="generate" type="button">Gerar / obter o meu código</button><p id="status" class="muted" role="status" aria-live="polite">Carrega no botão para obter o teu código ou preparar uma ligação de convite.</p><label for="code">Código promocional</label><input id="code" readonly placeholder="O teu código aparecerá aqui"><label for="message">Mensagem para partilhar</label><textarea id="message" rows="6" readonly placeholder="A tua mensagem aparecerá aqui"></textarea><div><a class="btn" id="wa" target="_blank" rel="noopener">WhatsApp</a><button class="btn" id="copy" type="button">Copiar mensagem</button><button class="btn" id="native" type="button">Partilhar</button><a class="btn" href="https://www.instagram.com/" target="_blank" rel="noopener">Instagram</a><a class="btn" href="https://www.tiktok.com/" target="_blank" rel="noopener">TikTok</a></div></main><script>
 let msg='';const $=id=>document.getElementById(id);async function copyText(value){if(!value)throw Error('Gera primeiro a mensagem de convite.');if(navigator.clipboard&&window.isSecureContext){await navigator.clipboard.writeText(value);return}const field=document.createElement('textarea');field.value=value;field.style.position='fixed';field.style.opacity='0';document.body.appendChild(field);field.focus();field.select();const ok=document.execCommand('copy');field.remove();if(!ok)throw Error('Não foi possível copiar automaticamente. Seleciona e copia a mensagem manualmente.')}
 $('generate').onclick=async()=>{const button=$('generate'),status=$('status');button.disabled=true;status.textContent='A preparar o código...';try{const r=await fetch('/api/aeron/share-code',{method:'POST',credentials:'same-origin',headers:{'Accept':'application/json'}});let d={};try{d=await r.json()}catch(e){}if(!r.ok)throw Error(d.error||d.msg||'Não foi possível gerar o código.');const code=String(d.code||'').trim();$('code').value=code||'Não elegível para código promocional';msg=code?`Vem conhecer a AERON! 🚀\n\nRegista-te em ${location.origin}\nNo final do registo, escolhe como conheceste a aplicação e introduz o meu código promocional: ${code}\n\nQuando utilizares o código, recebemos ambos 500 moedas!`:`Vem conhecer a AERON! 🚀\n\nRegista-te em ${location.origin} e descobre a comunidade.`;$('message').value=msg;$('wa').href='https://wa.me/?text='+encodeURIComponent(msg);status.textContent=code?'Código pronto a partilhar. O código fica válido durante 30 dias.':'A tua conta pode partilhar a ligação da AERON, mas não tem atualmente permissão para criar códigos promocionais.'}catch(e){status.textContent=e.message||'Erro ao preparar a partilha.'}finally{button.disabled=false}};
 $('copy').onclick=async()=>{try{await copyText(msg);$('status').textContent='Mensagem copiada.'}catch(e){$('status').textContent=e.message}};
@@ -34272,7 +34272,7 @@ def aeron_group_share_page(group_id):
     friends = [f for f in friends if f and not existe_bloqueio(user.id, f.id)]
     friends.sort(key=lambda f: (getattr(f, "nome", None) or f.username or "").lower())
     cards = "".join(f'''<article class="friend"><img src="{escape(mobile_url_avatar(f.avatar))}"><div><b>{escape(f.username)}</b><small>@{escape(f.username)}</small></div><button data-id="{f.id}">Enviar convite</button></article>''' for f in friends) or '<p>Ainda não tens amigos para convidar.</p>'
-    return render_template_string('''<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Convidar amigos</title><style>body{background:#080d18;color:#eef4ff;font:15px Arial;padding:20px}.wrap{max-width:700px;margin:auto}.friend{display:flex;align-items:center;gap:13px;background:#101d30;border:1px solid #2d4361;border-radius:14px;padding:12px;margin:10px 0}.friend img{width:48px;height:48px;object-fit:cover;border-radius:50%}.friend div{flex:1}.friend small{display:block;color:#a9bad1}.friend button{background:#2673d9;color:white;border:0;padding:11px;border-radius:9px;cursor:pointer}</style><main class="wrap"><a href="/pc/home" style="color:#e7c96d">← Voltar</a><h1>Convidar amigos para '''+str(escape(group.name))+'''</h1><p>Escolhe os amigos a quem queres enviar o convite. O pedido aparecerá na conversa/área de convites com opções para aceitar ou ignorar.</p>'''+cards+'''<p id="status"></p></main><script>document.querySelectorAll('button[data-id]').forEach(b=>b.onclick=async()=>{b.disabled=true;try{const r=await fetch('/api/aeron/groups/'''+str(group_id)+'''/share-invites',{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify({user_id:Number(b.dataset.id)})});const d=await r.json();if(!r.ok)throw Error(d.error||'Falha ao enviar');b.textContent='Convite enviado'}catch(e){b.disabled=false;document.getElementById('status').textContent=e.message}})</script></html>''')
+    return render_template_string('''<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Convidar amigos</title><style>body{background:#080d18;color:#eef4ff;font:15px Arial;padding:20px}.wrap{max-width:700px;margin:auto}.friend{display:flex;align-items:center;gap:13px;background:#101d30;border:1px solid #2d4361;border-radius:14px;padding:12px;margin:10px 0}.friend img{width:48px;height:48px;object-fit:cover;border-radius:50%}.friend div{flex:1}.friend small{display:block;color:#a9bad1}.friend button{background:#2673d9;color:white;border:0;padding:11px;border-radius:9px;cursor:pointer}</style><main class="wrap"><a href="/web/home" style="color:#e7c96d">← Voltar</a><h1>Convidar amigos para '''+str(escape(group.name))+'''</h1><p>Escolhe os amigos a quem queres enviar o convite. O pedido aparecerá na conversa/área de convites com opções para aceitar ou ignorar.</p>'''+cards+'''<p id="status"></p></main><script>document.querySelectorAll('button[data-id]').forEach(b=>b.onclick=async()=>{b.disabled=true;try{const r=await fetch('/api/aeron/groups/'''+str(group_id)+'''/share-invites',{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify({user_id:Number(b.dataset.id)})});const d=await r.json();if(!r.ok)throw Error(d.error||'Falha ao enviar');b.textContent='Convite enviado'}catch(e){b.disabled=false;document.getElementById('status').textContent=e.message}})</script></html>''')
 
 @app.route("/api/aeron/groups/<int:group_id>/share-invites", methods=["POST"])
 def aeron_group_share_invite(group_id):
@@ -34311,7 +34311,7 @@ def aeron_group_share_invite(group_id):
 def aeron_group_invites_inbox_page():
     user = _aeron_current_user()
     if not user: return redirect("/login")
-    return render_template_string(r'''<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Convites de grupos</title><style>body{background:#080d18;color:#eef4ff;font:15px Arial;padding:22px}.wrap{max-width:760px;margin:auto}.invite{background:#101d30;border:2px solid #4779bb;border-radius:16px;padding:17px;margin:12px 0}.muted{color:#a9bad1}.btn{border:0;border-radius:9px;padding:10px 15px;cursor:pointer;font-weight:bold}.accept{background:#2875d2;color:white}.ignore{background:#27384f;color:white;margin-left:8px}</style><main class="wrap"><a href="/pc/home" style="color:#e7c96d">← Voltar</a><h1>Convites para grupos</h1><div id="items" class="muted">A carregar...</div></main><script>async function load(){const box=document.getElementById('items');try{const r=await fetch('/api/aeron/group-invites',{credentials:'same-origin'});const d=await r.json();if(!r.ok)throw Error(d.error||'Erro');box.innerHTML='';(d.items||[]).forEach(x=>{const el=document.createElement('article');el.className='invite';const h=document.createElement('h3');h.textContent='Convite para '+x.group_name;const p=document.createElement('p');p.className='muted';p.textContent='Enviado por '+(x.inviter_username||'um membro');const a=document.createElement('button');a.className='btn accept';a.textContent='Aceitar';a.onclick=()=>respond(x.id,'accept');const b=document.createElement('button');b.className='btn ignore';b.textContent='Ignorar';b.onclick=()=>respond(x.id,'reject');el.append(h,p,a,b);box.append(el)});if(!box.children.length)box.textContent='Não tens convites pendentes.'}catch(e){box.textContent=e.message}}async function respond(id,action){const r=await fetch('/api/aeron/group-invites/'+id+'/respond',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({action})});const d=await r.json();if(!r.ok){alert(d.error||'Erro');return}load()}load();</script></html>''')
+    return render_template_string(r'''<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Convites de grupos</title><style>body{background:#080d18;color:#eef4ff;font:15px Arial;padding:22px}.wrap{max-width:760px;margin:auto}.invite{background:#101d30;border:2px solid #4779bb;border-radius:16px;padding:17px;margin:12px 0}.muted{color:#a9bad1}.btn{border:0;border-radius:9px;padding:10px 15px;cursor:pointer;font-weight:bold}.accept{background:#2875d2;color:white}.ignore{background:#27384f;color:white;margin-left:8px}</style><main class="wrap"><a href="/web/home" style="color:#e7c96d">← Voltar</a><h1>Convites para grupos</h1><div id="items" class="muted">A carregar...</div></main><script>async function load(){const box=document.getElementById('items');try{const r=await fetch('/api/aeron/group-invites',{credentials:'same-origin'});const d=await r.json();if(!r.ok)throw Error(d.error||'Erro');box.innerHTML='';(d.items||[]).forEach(x=>{const el=document.createElement('article');el.className='invite';const h=document.createElement('h3');h.textContent='Convite para '+x.group_name;const p=document.createElement('p');p.className='muted';p.textContent='Enviado por '+(x.inviter_username||'um membro');const a=document.createElement('button');a.className='btn accept';a.textContent='Aceitar';a.onclick=()=>respond(x.id,'accept');const b=document.createElement('button');b.className='btn ignore';b.textContent='Ignorar';b.onclick=()=>respond(x.id,'reject');el.append(h,p,a,b);box.append(el)});if(!box.children.length)box.textContent='Não tens convites pendentes.'}catch(e){box.textContent=e.message}}async function respond(id,action){const r=await fetch('/api/aeron/group-invites/'+id+'/respond',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({action})});const d=await r.json();if(!r.ok){alert(d.error||'Erro');return}load()}load();</script></html>''')
 
 @app.route("/api/aeron/voice-rooms/<room_id>/participants", methods=["GET"])
 def aeron_voice_room_participants(room_id):
@@ -34368,7 +34368,7 @@ def aeron_voice_rooms_page():
     turn_credential = os.environ.get("AERON_TURN_CREDENTIAL") or ""
     if turn_urls and turn_user and turn_credential:
         ice_servers.append({"urls": turn_urls, "username": turn_user, "credential": turn_credential})
-    return render_template_string(r'''<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Salas de voz</title><style>body{margin:0;background:#080d18;color:#eef4ff;font:15px Arial;padding:20px}.wrap{max-width:850px;margin:auto}.panel,.room{background:#101d30;border:1px solid #2d4361;border-radius:15px;padding:16px;margin:12px 0}.btn{background:#e4c46a;color:#111827;border:0;border-radius:9px;padding:11px 15px;cursor:pointer;font-weight:bold}.field{padding:11px;background:#081322;color:white;border:1px solid #405776;border-radius:9px}.muted{color:#a9bad1}</style><main class="wrap"><a href="/pc/home" style="color:#e7c96d">← Voltar</a><h1>Salas de voz</h1><section class="panel"><input id="title" class="field" placeholder="Nome da sala"><select id="visibility" class="field"><option value="public">Pública</option><option value="friends" selected>Amigos</option><option value="private">Privada</option><option value="club">Membros de clube</option><option value="group">Membros de grupo</option></select><input id="target-id" class="field" type="number" min="1" placeholder="ID do clube ou grupo (se aplicável)"><button class="btn" id="create">Criar sala</button></section><div id="rooms" class="muted">A carregar salas...</div><section id="inside" class="panel" hidden><h2 id="room-title"></h2><p id="room-state" class="muted">A ligar...</p><p id="participants" class="muted">Participantes: a carregar...</p><video id="local-preview" autoplay playsinline muted style="display:none;width:min(260px,100%);max-height:190px;object-fit:cover;border-radius:12px;background:#020617"></video><div id="audio" style="display:flex;flex-wrap:wrap;gap:10px"></div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn" id="mute" type="button">🎙️ Mutar microfone</button><button class="btn" id="camera" type="button">📷 Ligar câmara</button><button class="btn" id="leave" type="button">☎️ Desligar / Sair</button></div></section></main><script>
+    return render_template_string(r'''<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Salas de voz</title><style>body{margin:0;background:#080d18;color:#eef4ff;font:15px Arial;padding:20px}.wrap{max-width:850px;margin:auto}.panel,.room{background:#101d30;border:1px solid #2d4361;border-radius:15px;padding:16px;margin:12px 0}.btn{background:#e4c46a;color:#111827;border:0;border-radius:9px;padding:11px 15px;cursor:pointer;font-weight:bold}.field{padding:11px;background:#081322;color:white;border:1px solid #405776;border-radius:9px}.muted{color:#a9bad1}</style><main class="wrap"><a href="/web/home" style="color:#e7c96d">← Voltar</a><h1>Salas de voz</h1><section class="panel"><input id="title" class="field" placeholder="Nome da sala"><select id="visibility" class="field"><option value="public">Pública</option><option value="friends" selected>Amigos</option><option value="private">Privada</option><option value="club">Membros de clube</option><option value="group">Membros de grupo</option></select><input id="target-id" class="field" type="number" min="1" placeholder="ID do clube ou grupo (se aplicável)"><button class="btn" id="create">Criar sala</button></section><div id="rooms" class="muted">A carregar salas...</div><section id="inside" class="panel" hidden><h2 id="room-title"></h2><p id="room-state" class="muted">A ligar...</p><p id="participants" class="muted">Participantes: a carregar...</p><video id="local-preview" autoplay playsinline muted style="display:none;width:min(260px,100%);max-height:190px;object-fit:cover;border-radius:12px;background:#020617"></video><div id="audio" style="display:flex;flex-wrap:wrap;gap:10px"></div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn" id="mute" type="button">🎙️ Mutar microfone</button><button class="btn" id="camera" type="button">📷 Ligar câmara</button><button class="btn" id="leave" type="button">☎️ Desligar / Sair</button></div></section></main><script>
 let roomId=null,pc=new Map(),stream=null,cameraStream=null,pollTimer=null,participantTimer=null,micMuted=false,cameraEnabled=false,speakingNow=false,speakerMeter=null,speakerTimer=null,speakingPeers=new Set(),knownPeers=new Set(),pendingIce=new Map(),pollingSignals=false;const ICE_SERVERS=__ICE_SERVERS__;const $=id=>document.getElementById(id);function playRoomEndTone(){try{const C=window.AudioContext||window.webkitAudioContext;if(!C)return;const c=new C(),o=c.createOscillator(),g=c.createGain();o.frequency.value=425;g.gain.setValueAtTime(.08,c.currentTime);g.gain.exponentialRampToValueAtTime(.0001,c.currentTime+.38);o.connect(g);g.connect(c.destination);o.start();o.stop(c.currentTime+.4);o.onended=()=>c.close()}catch(e){}}async function api(url,opts={}){const r=await fetch(url,{credentials:'same-origin',...opts,headers:{'Content-Type':'application/json',...(opts.headers||{})}});const d=await r.json();if(!r.ok)throw Error(d.error||d.msg||'Erro');return d}async function load(){try{const d=await api('/api/aeron/voice-rooms');$('rooms').innerHTML='';(d.rooms||[]).forEach(x=>{const el=document.createElement('article');el.className='room';const t=document.createElement('b');t.textContent=x.title+' · '+x.participants+' participante(s)';const b=document.createElement('button');b.className='btn';b.textContent='Entrar';b.onclick=()=>join(x.id,x.title);el.append(t,b);if(Number(x.owner_id)===CURRENT_USER_ID){const del=document.createElement('button');del.className='btn';del.style.cssText='margin-left:8px;background:#a83232;color:white';del.textContent='Apagar sala';del.onclick=async()=>{if(!confirm('Queres mesmo apagar esta sala?'))return;try{await api('/api/aeron/voice-rooms/'+encodeURIComponent(x.id),{method:'DELETE'});await load()}catch(e){alert(e.message)}};el.append(del)}$('rooms').append(el)})}catch(e){$('rooms').textContent=e.message}}async function send(to,type,payload){return api('/api/aeron/voice-rooms/'+roomId+'/signals',{method:'POST',body:JSON.stringify({to_user_id:to,type,payload})})}async function peer(id,offer){if(pc.has(id))return pc.get(id);const c=new RTCPeerConnection({iceServers:ICE_SERVERS,iceCandidatePoolSize:4});pc.set(id,c);stream.getTracks().forEach(t=>c.addTrack(t,stream));if(cameraStream)cameraStream.getVideoTracks().forEach(t=>c.addTrack(t,cameraStream));c.onicecandidate=e=>{if(e.candidate)send(id,'ice',e.candidate.toJSON()).catch(()=>{})};c.ontrack=e=>{if(e.streams&&e.streams[0])monitorRemoteSpeaker(id,e.streams[0]);let v=document.getElementById('remote-'+id);if(!v){v=document.createElement('video');v.id='remote-'+id;v.autoplay=true;v.playsInline=true;v.controls=true;v.style.cssText='width:min(280px,100%);max-height:210px;object-fit:cover;border-radius:12px;background:#020617';$('audio').append(v)}v.srcObject=e.streams[0]};if(offer){const o=await c.createOffer();await c.setLocalDescription(o);await send(id,'offer',o)}return c}async function join(id,title){try{roomId=id;await api('/api/aeron/voice-rooms/'+id+'/join',{method:'POST',body:'{}'});stream=await navigator.mediaDevices.getUserMedia({audio:true,video:false});startLocalSpeakerMeter(stream);$('inside').hidden=false;$('room-title').textContent=title;$('room-state').textContent='Ligado. Microfone ativo.';await syncPeers();participantTimer=setInterval(syncPeers,2000);pollTimer=setInterval(pollSignals,700);load()}catch(e){$('room-state').textContent=e.message}}async function syncPeers(){if(!roomId)return;try{const d=await api('/api/aeron/voice-rooms/'+roomId+'/participants');$('participants').textContent='Presentes: '+d.participants.map(p=>p.username+((Number(p.id)===CURRENT_USER_ID&&speakingNow)||speakingPeers.has(Number(p.id))?' · 🔊 A falar':'')).join(', ');const active=new Set(d.participants.map(p=>Number(p.id)).filter(id=>id!==CURRENT_USER_ID));for(const id of [...pc.keys()]){if(!active.has(Number(id))){pc.get(id).close();pc.delete(id);const v=document.getElementById('remote-'+id);if(v)v.remove();knownPeers.delete(Number(id));playRoomEndTone()}}for(const p of d.participants){if(p.id!==CURRENT_USER_ID&&!pc.has(p.id)&&CURRENT_USER_ID<p.id)await peer(p.id,true);if(p.id!==CURRENT_USER_ID)knownPeers.add(Number(p.id))}}catch(e){$('room-state').textContent=e.message;if(String(e.message).toLowerCase().includes('indisponível')||String(e.message).toLowerCase().includes('não encontrada')){playRoomEndTone();$('room-state').textContent='A sala foi encerrada pelo proprietário.';leaveRoomLocal()}}}async function flushPeerIce(id,c){const key=Number(id),queue=pendingIce.get(key)||[];pendingIce.delete(key);for(const candidate of queue){try{await c.addIceCandidate(candidate)}catch(e){console.warn('ICE pendente rejeitado:',e)}}}async function pollSignals(){if(!roomId||pollingSignals)return;pollingSignals=true;try{const d=await api('/api/aeron/voice-rooms/'+roomId+'/signals');for(const s of d.signals||[]){let c=pc.get(Number(s.from_user_id));if(s.type==='offer'){c=await peer(Number(s.from_user_id),false);await c.setRemoteDescription(s.payload);await flushPeerIce(s.from_user_id,c);const a=await c.createAnswer();await c.setLocalDescription(a);await send(s.from_user_id,'answer',c.localDescription)}else if(s.type==='answer'&&c){await c.setRemoteDescription(s.payload);await flushPeerIce(s.from_user_id,c)}else if(s.type==='ice'){if(!c)c=await peer(Number(s.from_user_id),false);if(!c.remoteDescription){const key=Number(s.from_user_id);if(!pendingIce.has(key))pendingIce.set(key,[]);pendingIce.get(key).push(s.payload)}else{try{await c.addIceCandidate(s.payload)}catch(e){console.warn('ICE rejeitado:',e)}}}}}catch(e){$('room-state').textContent='Problema na ligação: '+e.message}finally{pollingSignals=false}}const callParams=new URLSearchParams(location.search);if(callParams.get('group_id')){$('visibility').value='group';$('target-id').value=callParams.get('group_id');$('title').value='AERON · Chamada do grupo';$('title').placeholder='Nome da chamada de grupo';if(callParams.get('video')==='1')$('camera').dataset.autovideo='1'}$('create').onclick=async()=>{try{const vis=$('visibility').value;const target=Number($('target-id').value)||null;const d=await api('/api/aeron/voice-rooms',{method:'POST',body:JSON.stringify({title:$('title').value,visibility:vis,club_id:vis==='club'?target:null,group_id:vis==='group'?target:null})});await load();await join(d.room_id,$('title').value);if($('camera').dataset.autovideo==='1')$('camera').click()}catch(e){alert(e.message)}};$('mute').onclick=()=>{micMuted=!micMuted;if(stream)stream.getAudioTracks().forEach(t=>t.enabled=!micMuted);$('mute').textContent=micMuted?'🔇 Ativar microfone':'🎙️ Mutar microfone'};$('camera').onclick=async()=>{try{if(!cameraEnabled){cameraStream=await navigator.mediaDevices.getUserMedia({video:true,audio:false});cameraEnabled=true;$('local-preview').srcObject=cameraStream;$('local-preview').style.display='block';for(const [id,c] of pc){for(const track of cameraStream.getVideoTracks())c.addTrack(track,cameraStream);const offer=await c.createOffer();await c.setLocalDescription(offer);await send(id,'offer',offer)}}else{cameraEnabled=false;if(cameraStream){cameraStream.getTracks().forEach(t=>t.stop());cameraStream=null}$('local-preview').srcObject=null;$('local-preview').style.display='none';for(const [id,c] of pc){const sender=c.getSenders().find(x=>x.track&&x.track.kind==='video');if(sender)await sender.replaceTrack(null);const offer=await c.createOffer();await c.setLocalDescription(offer);await send(id,'offer',offer)}}$('camera').textContent=cameraEnabled?'📷 Desligar câmara':'📷 Ligar câmara'}catch(e){alert('Não foi possível aceder à câmara: '+e.message)}};function startLocalSpeakerMeter(s){try{const C=window.AudioContext||window.webkitAudioContext;if(!C)return;const ctx=new C(),an=ctx.createAnalyser();an.fftSize=512;ctx.createMediaStreamSource(s).connect(an);const data=new Uint8Array(an.fftSize);speakerMeter={ctx,an,data};speakerTimer=setInterval(()=>{if(!speakerMeter)return;an.getByteTimeDomainData(data);let sum=0;for(const x of data){const v=(x-128)/128;sum+=v*v}speakingNow=Math.sqrt(sum/data.length)>.045;},180)}catch(e){}}function monitorRemoteSpeaker(id,s){try{const C=window.AudioContext||window.webkitAudioContext;if(!C)return;const ctx=new C(),an=ctx.createAnalyser();an.fftSize=512;ctx.createMediaStreamSource(s).connect(an);const data=new Uint8Array(an.fftSize);const timer=setInterval(()=>{an.getByteTimeDomainData(data);let sum=0;for(const x of data){const v=(x-128)/128;sum+=v*v}const active=Math.sqrt(sum/data.length)>.045;if(active)speakingPeers.add(Number(id));else speakingPeers.delete(Number(id));const v=document.getElementById('remote-'+id);if(v)v.style.outline=active?'3px solid #39d98a':'none';},180);s.getTracks().forEach(t=>t.addEventListener('ended',()=>clearInterval(timer),{once:true}))}catch(e){}}async function leaveRoomLocal(){clearInterval(pollTimer);clearInterval(participantTimer);if(speakerTimer)clearInterval(speakerTimer);if(speakerMeter){speakerMeter.ctx.close().catch(()=>{});speakerMeter=null;}speakingNow=false;speakingPeers.clear();knownPeers.clear();pc.forEach(c=>c.close());pc.clear();if(stream)stream.getTracks().forEach(t=>t.stop());if(cameraStream)cameraStream.getTracks().forEach(t=>t.stop());roomId=null;stream=null;cameraStream=null;cameraEnabled=false;micMuted=false;$('inside').hidden=true;$('audio').innerHTML='';$('local-preview').style.display='none';load()}$('leave').onclick=async()=>{const old=roomId;if(old)await api('/api/aeron/voice-rooms/'+old+'/leave',{method:'POST',body:'{}'}).catch(()=>{});await leaveRoomLocal()};const CURRENT_USER_ID=Number(document.documentElement.dataset.userId||0);load();setInterval(()=>{if(!roomId)load()},8000);</script></html>'''.replace('<html lang="pt">','<html lang="pt" data-user-id="'+str(user.id)+'">').replace('__ICE_SERVERS__', json.dumps(ice_servers)))
 
 # Chamadas privadas de voz/vídeo entre duas contas AERON (WebRTC peer-to-peer).
@@ -34633,7 +34633,7 @@ window.addEventListener('pagehide',()=>{if(room)room.disconnect();stopPreflightM
 def aeron_admin_tools_page():
     admin = _aeron_current_user()
     if not _aeron_is_admin(admin): return "Acesso reservado à administração.", 403
-    return render_template_string(r"""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Avisos e atualizações</title><style>body{background:#080d18;color:#eef4ff;font:15px Arial;padding:22px}.wrap{max-width:760px;margin:auto}.panel{background:#101d30;border:1px solid #344d70;border-radius:16px;padding:20px;margin:14px 0}input,textarea,select{width:100%;padding:12px;margin:7px 0 14px;background:#081322;color:white;border:1px solid #405776;border-radius:9px;box-sizing:border-box}button{background:#e4c46a;color:#111827;border:0;border-radius:9px;padding:12px 16px;font-weight:bold;cursor:pointer}.muted{color:#a9bad1}</style><main class="wrap"><a href="/admin" style="color:#e7c96d">← Administração</a><h1>Avisos e atualizações AERON</h1><section class="panel"><h2>Publicar atualização</h2><label>Plataforma</label><select id="platform"><option value="desktop">Computador / Web</option><option value="mobile">Telemóvel</option></select><label>Nova versão</label><input id="version" placeholder="Ex.: 1.2.0"><label>Alterações incluídas</label><textarea id="changes" rows="5" placeholder="Correções e novidades..."></textarea><label>Link de download opcional (HTTPS)</label><input id="download" placeholder="https://..."><button id="publish-release">Publicar atualização</button></section><section class="panel"><h2>Aviso afixado nas publicações</h2><input id="title" placeholder="Título do aviso"><textarea id="message" rows="5" placeholder="Mensagem para a comunidade"></textarea><button id="publish-notice">Publicar aviso afixado</button></section><p id="status" class="muted"></p></main><script>async function post(url,body){const r=await fetch(url,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Error(d.error||d.msg||'Erro');return d}document.getElementById('publish-release').onclick=async()=>{const s=document.getElementById('status');try{const d=await post('/api/aeron/app-version',{platform:document.getElementById('platform').value,version:document.getElementById('version').value,changes:document.getElementById('changes').value,download_url:document.getElementById('download').value,mandatory:false});s.textContent='Atualização '+d.version+' publicada.'}catch(e){s.textContent=e.message}};document.getElementById('publish-notice').onclick=async()=>{const s=document.getElementById('status');try{await post('/api/aeron/announcements',{title:document.getElementById('title').value,message:document.getElementById('message').value,pinned:true});s.textContent='Aviso afixado publicado.'}catch(e){s.textContent=e.message}};</script></html>""")
+    return render_template_string(r"""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Avisos e atualizações</title><style>body{background:#080d18;color:#eef4ff;font:15px Arial;padding:22px}.wrap{max-width:760px;margin:auto}.panel{background:#101d30;border:1px solid #344d70;border-radius:16px;padding:20px;margin:14px 0}input,textarea,select{width:100%;padding:12px;margin:7px 0 14px;background:#081322;color:white;border:1px solid #405776;border-radius:9px;box-sizing:border-box}button{background:#e4c46a;color:#111827;border:0;border-radius:9px;padding:12px 16px;font-weight:bold;cursor:pointer}.muted{color:#a9bad1}</style><main class="wrap"><a href="/admin" style="color:#e7c96d">← Administração</a><h1>Avisos e atualizações AERON</h1><section class="panel"><h2>Publicar atualização</h2><label>Plataforma</label><select id="platform"><option value="desktop">Computador / Web</option><option value="mobile">Telemóvel</option></select><label>Nova versão</label><input id="version" placeholder="Ex.: 1.2.0"><label>Alterações incluídas</label><textarea id="changes" rows="5" placeholder="Correções e novidades..."></textarea><label>Link de download opcional (HTTPS)</label><input id="download" placeholder="https://..."><button id="publish-release">Publicar atualização</button></section><section class="panel"><h2>Aviso afixado nas publicações</h2><input id="title" placeholder="Título do aviso"><textarea id="message" rows="5" placeholder="Mensagem para a comunidade"></textarea><button id="publish-notice">Publicar aviso afixado</button></section><p id="status" class="muted"></p></main><script>async function post(url,body){const r=await fetch(url,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Error(d.error||d.msg||'Erro');return d}document.getElementById('publish-release').onclick=async()=>{const s=document.getElementById('status');try{const d=await post('/api/aeron/pc-version',{platform:document.getElementById('platform').value,version:document.getElementById('version').value,changes:document.getElementById('changes').value,download_url:document.getElementById('download').value,mandatory:false});s.textContent='Atualização '+d.version+' publicada.'}catch(e){s.textContent=e.message}};document.getElementById('publish-notice').onclick=async()=>{const s=document.getElementById('status');try{await post('/api/aeron/announcements',{title:document.getElementById('title').value,message:document.getElementById('message').value,pinned:true});s.textContent='Aviso afixado publicado.'}catch(e){s.textContent=e.message}};</script></html>""")
 
 @app.route("/api/aeron/update-check", methods=["GET"])
 
@@ -34662,7 +34662,7 @@ def aeron_inject_global_notice_and_update(response):
             html = response.get_data(as_text=True)
             if "</body>" in html and "aeron-global-update-check" not in html:
                 current = str(os.environ.get("AERON_APP_VERSION", "1.0.0"))
-                script = r'''<style>#aeron-update-modal{position:fixed;inset:0;z-index:999999;background:#030712d9;display:none;place-items:center;padding:20px}#aeron-update-modal>div{max-width:520px;width:100%;background:#101d30;border:1px solid #c9a84f;border-radius:18px;padding:24px;color:#eef4ff;font:15px Arial}#aeron-update-modal button{padding:12px 16px;border:0;border-radius:9px;background:#e4c46a;font-weight:bold;cursor:pointer}</style><div id="aeron-update-modal"><div><h2>🚀 Nova atualização AERON</h2><p id="aeron-update-version"></p><pre id="aeron-update-changes" style="white-space:pre-wrap;color:#b9c8dc"></pre><button id="aeron-update-now">Atualizar e reiniciar</button><button id="aeron-update-later" style="background:#2b405e;color:white;margin-left:8px">Mais tarde</button></div></div><script id="aeron-global-update-check">(function(){const version=localStorage.getItem('aeron_client_version')||__AERON_VERSION__;fetch('/api/aeron/onboarding/status',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).then(d=>{if(d&&d.required&&location.pathname!='/onboarding/referral')location.replace('/onboarding/referral')}).catch(()=>{});if(location.pathname.startsWith('/mobile/')&&!document.getElementById('aeron-quick-menu'))fetch('/mobile/me',{credentials:'same-origin'}).then(r=>{if(!r.ok||document.getElementById('aeron-quick-menu'))return;const originalMenu=document.querySelector('.menu-button');if(originalMenu)originalMenu.style.display='none';const wrap=document.createElement('div');wrap.id='aeron-quick-menu';wrap.style.cssText='position:fixed;top:14px;right:14px;z-index:99990;display:flex;flex-direction:row-reverse;align-items:center;gap:7px;font:14px Arial';const b=document.createElement('button');b.textContent='⋯';b.title='Mais opções';b.style.cssText='width:42px;height:42px;box-sizing:border-box;border-radius:12px;border:1px solid #b99a4e;background:#101d30;color:#e7c96d;font-size:27px;line-height:1;cursor:pointer;display:grid;place-items:center';const hamburger=document.createElement('button');hamburger.type='button';hamburger.title='Abrir navegação';hamburger.setAttribute('aria-label','Abrir navegação');hamburger.innerHTML='<span style="display:grid;gap:5px;width:19px"><i style="height:2px;background:#e7c96d;border-radius:2px"></i><i style="height:2px;background:#e7c96d;border-radius:2px"></i><i style="height:2px;background:#e7c96d;border-radius:2px"></i></span>';hamburger.style.cssText='width:42px;height:42px;box-sizing:border-box;border-radius:12px;border:1px solid #b99a4e;background:#101d30;color:#e7c96d;cursor:pointer;display:grid;place-items:center;padding:0';const m=document.createElement('div');m.style.cssText='display:none;position:absolute;right:0;top:49px;min-width:190px;background:#101d30;border:1px solid #405776;border-radius:12px;padding:8px;box-shadow:0 12px 30px #0008';[['↗ Partilhar AERON','/share-aeron'],['🎙️ Salas de voz','/voice-rooms'],['👥 Convites para grupos','/group-invites']].forEach(x=>{const a=document.createElement('a');a.href=x[1];a.textContent=x[0];a.style.cssText='display:block;padding:10px;color:#eef4ff;text-decoration:none;border-radius:8px';m.append(a)});const more=document.createElement('details');more.style.cssText='margin-top:5px;border-top:1px solid #405776;padding-top:5px';const moreSummary=document.createElement('summary');moreSummary.textContent='Mais informações';moreSummary.style.cssText='display:block;padding:10px;color:#e7c96d;font-weight:800;cursor:pointer;list-style:none';more.append(moreSummary);[['Site informativo AERON','/pc/info'],['Termos de Privacidade','/pc/privacy'],['Termos e Condições','/pc/terms'],['Regras da Comunidade','/pc/community-rules'],['Regras e Termos AI','/pc/ai-terms']].forEach(x=>{const a=document.createElement('a');a.href=x[1];a.textContent=x[0];a.style.cssText='display:block;padding:9px 10px 9px 24px;color:#eef4ff;text-decoration:none;border-radius:8px;font-size:13px';more.append(a)});m.append(more);b.onclick=()=>m.style.display=m.style.display==='block'?'none':'block';hamburger.onclick=()=>{if(typeof window.toggleMenu==='function'){window.toggleMenu();return}const menu=document.getElementById('menu')||document.querySelector('details.menu');if(menu){if(menu.tagName==='DETAILS')menu.open=!menu.open;else menu.style.display=menu.style.display==='block'?'none':'block'}};wrap.append(b, hamburger, m);document.body.append(wrap)}).catch(()=>{});async function check(){try{const u=await fetch('/api/aeron/update-check?platform=desktop&current='+encodeURIComponent(version),{credentials:'same-origin'});if(u.ok){const d=await u.json();if(d.has_update){document.getElementById('aeron-update-version').textContent='Versão '+d.version+' disponível.';document.getElementById('aeron-update-changes').textContent=d.changes||'Melhorias e correções.';document.getElementById('aeron-update-modal').style.display='grid';document.getElementById('aeron-update-now').onclick=()=>{localStorage.setItem('aeron_client_version',d.version);location.reload()};document.getElementById('aeron-update-later').onclick=()=>document.getElementById('aeron-update-modal').style.display='none'}}}catch(e){}}check();setInterval(check,120000)})();</script>'''.replace('__AERON_VERSION__', json.dumps(current))
+                script = r'''<style>#aeron-update-modal{position:fixed;inset:0;z-index:999999;background:#030712d9;display:none;place-items:center;padding:20px}#aeron-update-modal>div{max-width:520px;width:100%;background:#101d30;border:1px solid #c9a84f;border-radius:18px;padding:24px;color:#eef4ff;font:15px Arial}#aeron-update-modal button{padding:12px 16px;border:0;border-radius:9px;background:#e4c46a;font-weight:bold;cursor:pointer}</style><div id="aeron-update-modal"><div><h2>🚀 Nova atualização AERON</h2><p id="aeron-update-version"></p><pre id="aeron-update-changes" style="white-space:pre-wrap;color:#b9c8dc"></pre><button id="aeron-update-now">Atualizar e reiniciar</button><button id="aeron-update-later" style="background:#2b405e;color:white;margin-left:8px">Mais tarde</button></div></div><script id="aeron-global-update-check">(function(){const version=localStorage.getItem('aeron_client_version')||__AERON_VERSION__;fetch('/api/aeron/onboarding/status',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).then(d=>{if(d&&d.required&&location.pathname!='/onboarding/referral')location.replace('/onboarding/referral')}).catch(()=>{});if(location.pathname.startsWith('/mobile/')&&!document.getElementById('aeron-quick-menu'))fetch('/mobile/me',{credentials:'same-origin'}).then(r=>{if(!r.ok||document.getElementById('aeron-quick-menu'))return;const originalMenu=document.querySelector('.menu-button');if(originalMenu)originalMenu.style.display='none';const wrap=document.createElement('div');wrap.id='aeron-quick-menu';wrap.style.cssText='position:fixed;top:14px;right:14px;z-index:99990;display:flex;flex-direction:row-reverse;align-items:center;gap:7px;font:14px Arial';const b=document.createElement('button');b.textContent='⋯';b.title='Mais opções';b.style.cssText='width:42px;height:42px;box-sizing:border-box;border-radius:12px;border:1px solid #b99a4e;background:#101d30;color:#e7c96d;font-size:27px;line-height:1;cursor:pointer;display:grid;place-items:center';const hamburger=document.createElement('button');hamburger.type='button';hamburger.title='Abrir navegação';hamburger.setAttribute('aria-label','Abrir navegação');hamburger.innerHTML='<span style="display:grid;gap:5px;width:19px"><i style="height:2px;background:#e7c96d;border-radius:2px"></i><i style="height:2px;background:#e7c96d;border-radius:2px"></i><i style="height:2px;background:#e7c96d;border-radius:2px"></i></span>';hamburger.style.cssText='width:42px;height:42px;box-sizing:border-box;border-radius:12px;border:1px solid #b99a4e;background:#101d30;color:#e7c96d;cursor:pointer;display:grid;place-items:center;padding:0';const m=document.createElement('div');m.style.cssText='display:none;position:absolute;right:0;top:49px;min-width:190px;background:#101d30;border:1px solid #405776;border-radius:12px;padding:8px;box-shadow:0 12px 30px #0008';[['↗ Partilhar AERON','/share-aeron'],['🎙️ Salas de voz','/voice-rooms'],['👥 Convites para grupos','/group-invites']].forEach(x=>{const a=document.createElement('a');a.href=x[1];a.textContent=x[0];a.style.cssText='display:block;padding:10px;color:#eef4ff;text-decoration:none;border-radius:8px';m.append(a)});const more=document.createElement('details');more.style.cssText='margin-top:5px;border-top:1px solid #405776;padding-top:5px';const moreSummary=document.createElement('summary');moreSummary.textContent='Mais informações';moreSummary.style.cssText='display:block;padding:10px;color:#e7c96d;font-weight:800;cursor:pointer;list-style:none';more.append(moreSummary);[['Site informativo AERON','/web/info'],['Termos de Privacidade','/web/privacy'],['Termos e Condições','/web/terms'],['Regras da Comunidade','/web/community-rules'],['Regras e Termos AI','/web/ai-terms']].forEach(x=>{const a=document.createElement('a');a.href=x[1];a.textContent=x[0];a.style.cssText='display:block;padding:9px 10px 9px 24px;color:#eef4ff;text-decoration:none;border-radius:8px;font-size:13px';more.append(a)});m.append(more);b.onclick=()=>m.style.display=m.style.display==='block'?'none':'block';hamburger.onclick=()=>{if(typeof window.toggleMenu==='function'){window.toggleMenu();return}const menu=document.getElementById('menu')||document.querySelector('details.menu');if(menu){if(menu.tagName==='DETAILS')menu.open=!menu.open;else menu.style.display=menu.style.display==='block'?'none':'block'}};wrap.append(b, hamburger, m);document.body.append(wrap)}).catch(()=>{});async function check(){try{const u=await fetch('/api/aeron/update-check?platform=desktop&current='+encodeURIComponent(version),{credentials:'same-origin'});if(u.ok){const d=await u.json();if(d.has_update){document.getElementById('aeron-update-version').textContent='Versão '+d.version+' disponível.';document.getElementById('aeron-update-changes').textContent=d.changes||'Melhorias e correções.';document.getElementById('aeron-update-modal').style.display='grid';document.getElementById('aeron-update-now').onclick=()=>{localStorage.setItem('aeron_client_version',d.version);location.reload()};document.getElementById('aeron-update-later').onclick=()=>document.getElementById('aeron-update-modal').style.display='none'}}}catch(e){}}check();setInterval(check,120000)})();</script>'''.replace('__AERON_VERSION__', json.dumps(current))
                 html = html.replace("</body>", script + "</body>")
                 response.set_data(html)
                 response.headers["Content-Length"] = str(len(response.get_data()))
@@ -34980,12 +34980,12 @@ def aeron_role_application_page(kind):
         else:
             control = f'<input name="{key}" type="{typ}" {req} maxlength="180">'
         fields.append(f'<label>{escape(label)}{control}</label>')
-    return render_template_string("""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{ title }} · AERON</title><style>body{margin:0;background:#080d18;color:#eef4ff;font:15px Arial;padding:22px}.wrap{max-width:760px;margin:auto}.card{background:#101d30;border:1px solid #d6ad42;border-radius:16px;padding:22px}.muted{color:#a9bad1}label{display:block;margin:14px 0;color:#e7c96d;font-weight:700}input,textarea{box-sizing:border-box;width:100%;margin-top:7px;padding:12px;border:1px solid #405776;border-radius:9px;background:#081322;color:white;font:inherit}.btn{border:0;border-radius:9px;padding:12px 18px;background:#d7b85f;color:#101827;font-weight:800;cursor:pointer}</style><main class="wrap"><a href="/pc/profile/" style="color:#e7c96d">← Voltar ao perfil</a><section class="card"><h1 style="color:#e7c96d">{{ title }}</h1><p class="muted">As respostas só podem ser consultadas pelos administradores da AERON. Responde com informação verdadeira. A candidatura será analisada pela equipa.</p><form method="post">{{ fields|safe }}<button class="btn">Enviar candidatura</button></form></section></main></html>""", title=title, fields="".join(fields))
+    return render_template_string("""<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{ title }} · AERON</title><style>body{margin:0;background:#080d18;color:#eef4ff;font:15px Arial;padding:22px}.wrap{max-width:760px;margin:auto}.card{background:#101d30;border:1px solid #d6ad42;border-radius:16px;padding:22px}.muted{color:#a9bad1}label{display:block;margin:14px 0;color:#e7c96d;font-weight:700}input,textarea{box-sizing:border-box;width:100%;margin-top:7px;padding:12px;border:1px solid #405776;border-radius:9px;background:#081322;color:white;font:inherit}.btn{border:0;border-radius:9px;padding:12px 18px;background:#d7b85f;color:#101827;font-weight:800;cursor:pointer}</style><main class="wrap"><a href="/web/profile/" style="color:#e7c96d">← Voltar ao perfil</a><section class="card"><h1 style="color:#e7c96d">{{ title }}</h1><p class="muted">As respostas só podem ser consultadas pelos administradores da AERON. Responde com informação verdadeira. A candidatura será analisada pela equipa.</p><form method="post">{{ fields|safe }}<button class="btn">Enviar candidatura</button></form></section></main></html>""", title=title, fields="".join(fields))
 
 
 @app.route("/candidatura/enviada", methods=["GET"])
 def aeron_role_application_sent():
-    return '<main style="font-family:Arial;background:#080d18;color:#eef4ff;min-height:90vh;padding:40px"><h1 style="color:#e7c96d">Candidatura enviada!</h1><p>A administração da AERON irá analisar as tuas respostas.</p><a style="color:#e7c96d" href="/pc/profile/">Voltar ao perfil</a></main>'
+    return '<main style="font-family:Arial;background:#080d18;color:#eef4ff;min-height:90vh;padding:40px"><h1 style="color:#e7c96d">Candidatura enviada!</h1><p>A administração da AERON irá analisar as tuas respostas.</p><a style="color:#e7c96d" href="/web/profile/">Voltar ao perfil</a></main>'
 
 
 @app.route("/admin/aeron/candidaturas", methods=["GET"])
@@ -35075,7 +35075,7 @@ class DesktopWebHandoff(db.Model):
     used_at = db.Column(db.DateTime, nullable=True)
 
 
-@app.route("/app/create-handoff", methods=["POST"])
+@app.route("/pc/create-handoff", methods=["POST"])
 def aeron_tkinter_create_handoff():
     data = request.get_json(silent=True) or {}
     token = str(data.get("session_token") or "").strip()
@@ -35123,7 +35123,7 @@ def aeron_tkinter_create_handoff():
 
         return jsonify(
             status="ok",
-            url="/app/handoff/" + codigo
+            url="/pc/handoff/" + codigo
         ), 200
 
     except Exception:
@@ -35132,7 +35132,7 @@ def aeron_tkinter_create_handoff():
         return jsonify(status="error", msg="Não foi possível preparar a sessão do site."), 500
 
 
-@app.route("/app/handoff/<code>", methods=["GET"])
+@app.route("/pc/handoff/<code>", methods=["GET"])
 def aeron_tkinter_consume_handoff(code):
     codigo_hash = hashlib.sha256(str(code or "").encode("utf-8")).hexdigest()
     agora = datetime.utcnow()
@@ -35147,7 +35147,7 @@ def aeron_tkinter_consume_handoff(code):
             or handoff.used_at is not None
             or handoff.expires_at <= agora
         ):
-            return redirect("/app")
+            return redirect("/pc")
 
         sessao = UserSession.query.filter_by(
             session_token=handoff.session_token,
@@ -35168,7 +35168,7 @@ def aeron_tkinter_consume_handoff(code):
         ):
             handoff.used_at = agora
             db.session.commit()
-            return redirect("/app")
+            return redirect("/pc")
 
         # Marcar como consumido antes de emitir a sessão para impedir reutilização.
         handoff.used_at = agora
@@ -35182,7 +35182,7 @@ def aeron_tkinter_consume_handoff(code):
         # num navegador normal e devolver o utilizador à janela Tkinter nativa.
         session["aeron_tkinter_native"] = True
 
-        response = redirect("/app/home")
+        response = redirect("/pc/home")
         response.headers["Cache-Control"] = "no-store, private"
         response.headers["Referrer-Policy"] = "no-referrer"
         return response
@@ -35190,7 +35190,7 @@ def aeron_tkinter_consume_handoff(code):
     except Exception:
         db.session.rollback()
         app.logger.exception("Erro ao consumir a transferência de sessão AERON Desktop.")
-        return redirect("/app")
+        return redirect("/pc")
 
 
 # Migrações aditivas das configurações de bots; mantém todas as configurações anteriores.
@@ -35482,7 +35482,7 @@ def aeron_admin_send_user_recovery_link(user_id):
 
 
 # ============================================================================
-# AERON PAGE TRANSITION LOADER — mobile / pc / app
+# AERON PAGE TRANSITION LOADER — mobile / web / pc
 # ============================================================================
 def _aeron_page_transition_loader(response):
     try:
@@ -35490,10 +35490,8 @@ def _aeron_page_transition_loader(response):
             return response
         path = (request.path or "").lower()
         if not (path == "/mobile" or path.startswith("/mobile/") or
-                path == "/pc" or path.startswith("/pc/") or
-                path == "/pc" or path.startswith("/pc/") or
-                path == "/app" or path.startswith("/app/") or
-                path == "/app" or path.startswith("/app/")):
+                path == "/web" or path.startswith("/web/") or
+                path == "/pc" or path.startswith("/pc/")):
             return response
         html = response.get_data(as_text=True)
         if "id=\"aeron-page-loader\"" in html:
@@ -35537,11 +35535,23 @@ def _aeron_page_transition_loader(response):
         app.logger.exception("Falha ao adicionar o carregamento de transição AERON.")
     return response
 
+@app.before_request
+def _aeron_select_ui_from_public_route():
+    """Mantém os links gerados pela aplicação dentro da interface de origem."""
+    path = (request.path or "").lower()
+    if path == "/mobile" or path.startswith("/mobile/"):
+        session["aeron_ui_mode"] = "mobile"
+    elif path == "/web" or path.startswith("/web/"):
+        session["aeron_ui_mode"] = "desktop"
+    elif path == "/pc" or path.startswith("/pc/"):
+        session["aeron_ui_mode"] = "tkinter"
+
+
 # Executar depois dos restantes hooks para preservar as rotas e os links reescritos.
 app.after_request_funcs.setdefault(None, []).insert(0, _aeron_page_transition_loader)
 
 
 
 # ============================================================================
-# Rotas oficiais: /mobile, /pc e /app. Não são registadas rotas antigas.
+# Rotas oficiais: /mobile, /web e /pc. Não são registadas rotas antigas.
 
