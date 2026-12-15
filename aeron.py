@@ -3276,7 +3276,7 @@ def home():
     if current_user and str(getattr(current_user, "avatar", "") or "").startswith(("http://", "https://")):
         account_avatar = current_user.avatar
     account_profile_url = _aeron_profile_url(current_user) if current_user and "_aeron_profile_url" in globals() else "/web/home"
-    account_open_url = _aeron_home_url() if current_user and "_aeron_home_url" in globals() else "/web/home"
+    account_open_url = "/web/home"
     account_open_label = "ABRIR AERON"
     return render_template_string(r"""<!doctype html>
 <html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
