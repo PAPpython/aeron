@@ -3186,49 +3186,79 @@ def friend_zone_bloqueados_ids(user_id):
 @app.route("/api/public-feedback", methods=["GET", "POST"])
 def aeron_public_feedback_api():
     """Guarda e apresenta avaliações públicas do projeto AERON."""
-    if request.method == "GET":
-        rows = AERONPublicFeedback.query.order_by(
-            AERONPublicFeedback.created_at.desc(), AERONPublicFeedback.id.desc()
-        ).limit(30).all()
-        return jsonify({"feedback": [{
-            "name": row.name,
-            "choice": row.choice,
-            "rating": int(row.rating),
-            "message": row.message,
-            "created_at": row.created_at.strftime("%d/%m/%Y") if row.created_at else ""
-        } for row in rows]})
-
-    data = request.get_json(silent=True) or {}
-    name = re.sub(r"\s+", " ", str(data.get("name") or "")).strip()[:80]
-    choice = str(data.get("choice") or "").strip()[:80]
-    message = str(data.get("message") or "").strip()[:1500]
     try:
-        rating = int(data.get("rating"))
-    except (TypeError, ValueError):
-        rating = 0
-    allowed_choices = {
-        "Amei a marca", "Gostei dos carros", "Gostei do design",
-        "Gostei do conceito", "Mudava algumas coisas", "Tenho outra sugestão",
-        "Pode melhorar", "Não gostei"
-    }
-    if not name or len(name) < 2:
-        return jsonify({"error": "Indica o teu nome (pelo menos 2 caracteres)."}), 400
-    if choice not in allowed_choices:
-        return jsonify({"error": "Seleciona uma das opções de opinião."}), 400
-    if rating < 1 or rating > 5:
-        return jsonify({"error": "Seleciona uma avaliação entre 1 e 5 estrelas."}), 400
-    if not message or len(message) < 3:
-        return jsonify({"error": "Escreve uma mensagem com pelo menos 3 caracteres."}), 400
+        if request.method == "GET":
+            rows = AERONPublicFeedback.query.order_by(
+                AERONPublicFeedback.created_at.desc(),
+                AERONPublicFeedback.id.desc()
+            ).limit(30).all()
+            return jsonify({"feedback": [{
+                "id": row.id,
+                "name": row.name,
+                "choice": row.choice,
+                "rating": int(row.rating),
+                "message": row.message,
+                "created_at": row.created_at.strftime("%d/%m/%Y") if row.created_at else ""
+            } for row in rows]})
 
-    row = AERONPublicFeedback(name=name, choice=choice, rating=rating, message=message)
-    try:
+        data = request.get_json(silent=True) or {}
+        name = re.sub(r"\s+", " ", str(data.get("name") or "")).strip()[:80]
+        choice = str(data.get("choice") or "").strip()[:80]
+        message = str(data.get("message") or "").strip()[:1500]
+        try:
+            rating = int(data.get("rating"))
+        except (TypeError, ValueError):
+            rating = 0
+
+        allowed_choices = {
+            "Amei a marca", "Gostei dos carros", "Gostei do design",
+            "Gostei do conceito", "Mudava algumas coisas", "Tenho outra sugestão",
+            "Pode melhorar", "Não gostei"
+        }
+        if not name or len(name) < 2:
+            return jsonify({"error": "Indica o teu nome (pelo menos 2 caracteres)."}), 400
+        if choice not in allowed_choices:
+            return jsonify({"error": "Seleciona uma das opções de opinião."}), 400
+        if rating < 1 or rating > 5:
+            return jsonify({"error": "Seleciona uma avaliação entre 1 e 5 estrelas."}), 400
+        if not message or len(message) < 3:
+            return jsonify({"error": "Escreve uma mensagem com pelo menos 3 caracteres."}), 400
+
+        row = AERONPublicFeedback(
+            name=name, choice=choice, rating=rating, message=message
+        )
         db.session.add(row)
         db.session.commit()
+        return jsonify({"ok": True, "message": "Obrigado! A tua opinião foi publicada."}), 201
+
     except Exception:
         db.session.rollback()
-        app.logger.exception("Não foi possível guardar o feedback público AERON.")
-        return jsonify({"error": "Não foi possível guardar o feedback. Tenta novamente."}), 500
-    return jsonify({"ok": True, "message": "Obrigado! A tua opinião foi publicada."}), 201
+        app.logger.exception("Erro na API de feedback público AERON (%s).", request.method)
+        return jsonify({
+            "error": "O servidor não conseguiu processar o feedback. Consulta os logs do Render."
+        }), 500
+
+
+@app.route("/api/public-feedback/<int:feedback_id>", methods=["DELETE"])
+def aeron_delete_public_feedback(feedback_id):
+    """Permite apagar feedback apenas à administração AERON."""
+    admin = mobile_user_atual()
+    if not admin or not _aeron_is_admin(admin):
+        return jsonify({"error": "Apenas os administradores podem apagar opiniões."}), 403
+
+    try:
+        feedback = db.session.get(AERONPublicFeedback, feedback_id)
+        if feedback is None:
+            return jsonify({"error": "Esta opinião já não existe."}), 404
+
+        db.session.delete(feedback)
+        db.session.commit()
+        return jsonify({"ok": True, "message": "Opinião eliminada com sucesso."}), 200
+
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Erro ao apagar feedback público AERON (ID %s).", feedback_id)
+        return jsonify({"error": "Não foi possível apagar esta opinião."}), 500
 
 
 # ================= ROTAS PÁGINAS =================
@@ -3272,11 +3302,14 @@ def home():
         for url, filename, folder in gallery
     ) or '<p class="muted">As imagens da galeria serão apresentadas assim que estiverem disponíveis na pasta static.</p>'
     current_user = mobile_user_atual() if "mobile_user_atual" in globals() else None
+    can_manage_feedback = bool(
+        current_user and "_aeron_is_admin" in globals() and _aeron_is_admin(current_user)
+    )
     account_avatar = "/avatar/" + os.path.basename(str(getattr(current_user, "avatar", "") or "default.png")) if current_user else ""
     if current_user and str(getattr(current_user, "avatar", "") or "").startswith(("http://", "https://")):
         account_avatar = current_user.avatar
     account_profile_url = _aeron_profile_url(current_user) if current_user and "_aeron_profile_url" in globals() else "/web/home"
-    account_open_url = "/web/home"
+    account_open_url = _aeron_home_url() if current_user and "_aeron_home_url" in globals() else "/web/home"
     account_open_label = "ABRIR AERON"
     return render_template_string(r"""<!doctype html>
 <html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -3297,6 +3330,10 @@ main{min-width:0}.hero{min-height:690px;padding:70px clamp(25px,7vw,100px);displ
 section.content{padding:75px clamp(25px,7vw,100px);border-bottom:1px solid #1e2d43}.content h2{font-size:clamp(28px,4vw,48px);margin:10px 0 22px;color:#f2d77e}.content h3{color:#e5c76b;letter-spacing:2px;font-size:12px}.content p,.content li{line-height:1.9;color:#c4cfdd}.content p{max-width:950px}.split{display:grid;grid-template-columns:1fr 1fr;gap:35px;align-items:center}.split img{width:100%;max-height:440px;object-fit:contain;border-radius:16px;background:#0b1423}.gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:18px}.gallery-card{margin:0;background:#101b2c;border:1px solid #263b58;border-radius:14px;overflow:hidden}.gallery-card img{width:100%;height:220px;object-fit:contain;background:#070d18}.gallery-card figcaption{padding:12px;color:#d9c477;font-size:12px}
 .feedback{background:linear-gradient(145deg,#13243b,#080f1c);border:1px solid #334b6b;border-radius:18px;padding:25px;max-width:760px}.feedback input,.feedback textarea{width:100%;padding:13px;margin:7px 0 14px;border:1px solid #435b7b;border-radius:9px;background:#07101e;color:white;font:inherit}.feedback button{border:0;cursor:pointer}
 .feedback-stars{display:flex;flex-direction:row-reverse;justify-content:flex-end;gap:5px;margin:9px 0 16px}.feedback-stars input{position:absolute;opacity:0;width:1px;height:1px}.feedback-stars label{font-size:34px;line-height:1;color:#53647b;cursor:pointer;transition:color .15s}.feedback-stars label:hover,.feedback-stars label:hover~label,.feedback-stars input:checked~label{color:#f2cc62}.feedback-stars input:focus-visible+label{outline:2px solid #fff;outline-offset:3px;border-radius:4px}.feedback-list{max-width:900px;margin:28px 0 0}.feedback-list h3{margin-bottom:16px}.feedback-review{padding:18px;margin:12px 0;background:#0d192b;border:1px solid #2b405e;border-radius:14px}.feedback-review-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.feedback-review-name{font-weight:900;color:#f1d77e}.feedback-review-stars{color:#f2cc62;letter-spacing:2px}.feedback-review-choice{display:inline-block;margin-top:8px;padding:5px 9px;border-radius:20px;background:#1a2c45;color:#d8c477;font-size:12px}.feedback-review p{margin:10px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}.feedback-empty{color:#9aa9bd;padding:18px;border:1px dashed #435b7b;border-radius:12px}
+.feedback-admin-actions{display:flex;justify-content:flex-end;margin-top:12px}
+.feedback-delete{padding:9px 13px;border:1px solid #a94343;border-radius:9px;background:#351719;color:#ffb5b5;font-weight:800;cursor:pointer}
+.feedback-delete:hover{background:#572326}
+.feedback-delete:disabled{opacity:.55;cursor:wait}
 footer{padding:45px 25px;text-align:center;color:#9aa9bd;line-height:1.9}footer img{width:90px;height:90px;object-fit:contain}
 /* Botão flutuante para regressar ao início depois de visitar as secções inferiores. */
 #aeron-back-to-top{position:fixed;right:24px;bottom:24px;z-index:1000;display:inline-flex;align-items:center;gap:9px;padding:12px 16px;border:1px solid #d6b65b;border-radius:999px;background:rgba(16,27,44,.96);color:#f2d77e;font:800 13px Arial,sans-serif;box-shadow:0 8px 26px #0008;cursor:pointer;opacity:0;visibility:hidden;transform:translateY(12px);transition:opacity .22s ease,transform .22s ease,visibility .22s ease,background .2s ease}
@@ -3364,6 +3401,7 @@ footer{padding:45px 25px;text-align:center;color:#9aa9bd;line-height:1.9}footer 
  });
 })();
 (function(){
+ const CAN_MANAGE_FEEDBACK={{ 'true' if can_manage_feedback else 'false' }};
  const form=document.getElementById('aeron-feedback-form');
  const list=document.getElementById('aeron-feedback-items');
  const status=document.getElementById('feedback-status');
@@ -3380,6 +3418,26 @@ footer{padding:45px 25px;text-align:center;color:#9aa9bd;line-height:1.9}footer 
      const choice=document.createElement('span');choice.className='feedback-review-choice';choice.textContent=item.choice;card.appendChild(choice);
      const message=document.createElement('p');message.textContent=item.message;card.appendChild(message);
      if(item.created_at){const date=document.createElement('small');date.className='muted';date.textContent=item.created_at;card.appendChild(date);}
+     if(CAN_MANAGE_FEEDBACK && item.id){
+       const actions=document.createElement('div');actions.className='feedback-admin-actions';
+       const deleteButton=document.createElement('button');deleteButton.type='button';deleteButton.className='feedback-delete';deleteButton.textContent='🗑️ Apagar opinião';
+       deleteButton.addEventListener('click',async function(){
+         if(!window.confirm('Tens a certeza de que queres apagar esta opinião?'))return;
+         deleteButton.disabled=true;deleteButton.textContent='A apagar...';
+         try{
+           const response=await fetch('/api/public-feedback/'+encodeURIComponent(item.id),{
+             method:'DELETE',credentials:'same-origin',headers:{'Accept':'application/json'}
+           });
+           const result=await response.json();
+           if(!response.ok)throw new Error(result.error||'Não foi possível apagar a opinião.');
+           await loadFeedback();
+         }catch(error){
+           window.alert(error.message||'Ocorreu um erro ao apagar a opinião.');
+           deleteButton.disabled=false;deleteButton.textContent='🗑️ Apagar opinião';
+         }
+       });
+       actions.appendChild(deleteButton);card.appendChild(actions);
+     }
      list.appendChild(card);
    });
  }
@@ -3404,7 +3462,8 @@ footer{padding:45px 25px;text-align:center;color:#9aa9bd;line-height:1.9}footer 
 </script></body></html>""",
         hero_image=hero_image, engine_image=engine_image, design_image=design_image, logo_design_image=logo_design_image, gallery_html=gallery_html,
         current_user=current_user, account_avatar=account_avatar, account_profile_url=account_profile_url,
-        account_open_url=account_open_url, account_open_label=account_open_label
+        account_open_url=account_open_url, account_open_label=account_open_label,
+        can_manage_feedback=can_manage_feedback
     )
 
 # ============================================================================
@@ -17407,7 +17466,7 @@ def qr_login_authorize(token):
             // ==========================================
 
             function abrirAeronWeb() {
-                window.location.replace("/web/home");
+                window.location.replace("/mobile/home");
             }
 
             // ==========================================
