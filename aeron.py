@@ -3303,8 +3303,8 @@ footer{padding:45px 25px;text-align:center;color:#9aa9bd;line-height:1.9}footer 
 #aeron-back-to-top.aeron-top-visible{opacity:1;visibility:visible;transform:translateY(0)}
 #aeron-back-to-top:hover{background:#d7b85f;color:#101827}
 #aeron-back-to-top .aeron-top-arrow{font-size:20px;line-height:1}
-@media(max-width:520px){#aeron-back-to-top{right:15px;bottom:15px;padding:11px 14px;font-size:12px;box-shadow:0 6px 20px #0009}}
-@media(prefers-reduced-motion:reduce){#aeron-back-to-top{transition:none}}
+@media(max-width:520px){ #aeron-back-to-top{right:15px;bottom:15px;padding:11px 14px;font-size:12px;box-shadow:0 6px 20px #0009}}
+@media(prefers-reduced-motion:reduce){ #aeron-back-to-top{transition:none}}
 @media(max-width:1050px){aside{position:relative;align-items:center;flex-wrap:wrap;gap:10px;padding:12px 16px}.brand img{width:38px;height:38px}.site-nav{order:3;flex:1 1 100%;overflow-x:auto;flex-wrap:nowrap;padding-bottom:3px}.site-nav a{white-space:nowrap;padding:9px 10px}.top-actions{margin-left:auto}.hero{min-height:560px;padding:55px 25px}.split{grid-template-columns:1fr}.content{padding:55px 24px}}@media(max-width:520px){aside{align-items:flex-start}.top-actions{gap:6px}.login,.register-top{font-size:11px;padding:9px 10px}.site-nav{gap:2px}.site-nav a{font-size:11px}}
 </style></head><body><div class="shell">
 <aside><a class="brand" href="/"><img src="/static/LOGO/AERON.png" alt="AERON">AERON</a>
