@@ -276,6 +276,11 @@ small{color:#9eacc0}
 <p>Ferramentas e serviços utilizados no desenvolvimento, alojamento, armazenamento e monitorização da AERON. Cada serviço é independente e está sujeito aos seus próprios termos e políticas.</p>
 <section><h2>Android IDE</h2><p>Ambiente de desenvolvimento Android utilizado no trabalho da aplicação móvel.</p><p>Projeto: <a href="https://github.com/AndroidIDEOfficial/AndroidIDE" target="_blank" rel="noopener noreferrer">AndroidIDE no GitHub</a>.</p></section>
 <section><h2>Cloudinary</h2><p>Serviço externo utilizado para armazenamento e entrega de conteúdos multimédia, quando configurado no servidor. O Cloudinary é um fornecedor independente e não é proprietário da AERON.</p><p>Website oficial: <a href="https://cloudinary.com/" target="_blank" rel="noopener noreferrer">cloudinary.com</a>.</p></section>
+<section><h2>LiveKit</h2><p>Infraestrutura utilizada nas chamadas de voz e vídeo em tempo real da AERON, incluindo a transmissão de áudio, vídeo e partilha de ecrã.</p><p>Website oficial: <a href="https://livekit.io/" target="_blank" rel="noopener noreferrer">livekit.io</a>.</p></section>
+<section><h2>Google Cloud</h2><p>Serviços de cloud e infraestrutura Google utilizados quando ativados/configurados no projeto AERON. A utilização depende das credenciais e serviços definidos pelo projeto.</p><p>Website oficial: <a href="https://cloud.google.com/" target="_blank" rel="noopener noreferrer">cloud.google.com</a>.</p></section>
+<section><h2>Google Gemini</h2><p>Modelos e ferramentas de inteligência artificial da Google, identificados como tecnologia utilizada no desenvolvimento/funcionalidades da AERON.</p><p>Website oficial: <a href="https://gemini.google.com/" target="_blank" rel="noopener noreferrer">gemini.google.com</a>.</p></section>
+<section><h2>Microsoft PowerPoint</h2><p>Ferramenta de produtividade utilizada para criar e editar apresentações relacionadas com o projeto.</p><p>Website oficial: <a href="https://www.microsoft.com/microsoft-365/powerpoint" target="_blank" rel="noopener noreferrer">Microsoft PowerPoint</a>.</p></section>
+<section><h2>Criação e leitura de PDF</h2><p>O projeto pode utilizar ferramentas e bibliotecas de criação e leitura de documentos PDF. Os ficheiros PDF anexados são tratados como documentos enviados pelos utilizadores.</p></section>
 <section><h2>UptimeRobot</h2><p>Serviço de monitorização da disponibilidade do website e dos serviços online, caso esteja ativo na configuração da AERON.</p><p>Website oficial: <a href="https://uptimerobot.com/" target="_blank" rel="noopener noreferrer">uptimerobot.com</a>.</p></section>
 <section><h2>Render</h2><p>Plataforma de alojamento e publicação dos serviços web da AERON.</p><p>Website oficial: <a href="https://render.com/" target="_blank" rel="noopener noreferrer">render.com</a>.</p></section>
 <section><h2>GitHub</h2><p>Plataforma de alojamento e gestão de código-fonte utilizada no desenvolvimento do projeto, quando aplicável.</p><p>Website oficial: <a href="https://github.com/" target="_blank" rel="noopener noreferrer">github.com</a>.</p></section>
@@ -1186,7 +1191,7 @@ def _aeron_current_ui_mode():
 
 def _aeron_home_url():
     mode = _aeron_current_ui_mode()
-    return {"mobile": "/mobile/home", "tkinter": "/tkinter/home", "desktop": "/desktop/home"}[mode]
+    return {"mobile": "/mobile/home", "tkinter": "/app/home", "desktop": "/pc/home"}[mode]
 
 def _aeron_admin_profile_is_public(user):
     return bool(
@@ -1198,7 +1203,7 @@ def _aeron_admin_profile_is_public(user):
 def _aeron_profile_url(user):
     if not user:
         return _aeron_home_url()
-    prefix = {"mobile": "/mobile/profile/", "tkinter": "/tkinter/profile/", "desktop": "/desktop/profile/"}[_aeron_current_ui_mode()]
+    prefix = {"mobile": "/mobile/profile/", "tkinter": "/app/profile/", "desktop": "/pc/profile/"}[_aeron_current_ui_mode()]
     return prefix + str(_aeron_profile_identifier(user))
 
 
@@ -5656,6 +5661,25 @@ def apagar_comentario(comment_id):
         app.logger.exception("Erro ao apagar comentário %s", comment_id)
         return jsonify(error="Não foi possível apagar o comentário."), 500
 
+@app.route("/comments/<comment_id>/reaction", methods=["GET"])
+def obter_reacao_comentario(comment_id):
+    user = mobile_user_atual()
+    if not user:
+        return jsonify(error="Inicia sessão para consultar reações."), 401
+    comment = db.session.get(Comment, comment_id)
+    if not comment:
+        return jsonify(error="Comentário não encontrado."), 404
+    rows = CommentReaction.query.filter_by(comment_id=comment.id).all()
+    counts = {}
+    mine = None
+    for row in rows:
+        counts[row.emoji] = counts.get(row.emoji, 0) + 1
+        if row.user_id == user.id:
+            mine = row.emoji
+    return jsonify(total=len(rows), my_reaction=mine,
+                   reactions=[{"emoji": e, "count": n} for e, n in sorted(counts.items())]), 200
+
+
 @app.route("/comments/<comment_id>/reaction", methods=["POST", "DELETE"])
 def reagir_a_comentario(comment_id):
     user = mobile_user_atual()
@@ -5688,8 +5712,18 @@ def reagir_a_comentario(comment_id):
             current.created_at = datetime.utcnow()
         else:
             db.session.add(CommentReaction(comment_id=comment.id, user_id=user.id, emoji=emoji))
+        db.session.flush()
+        saved_rows = CommentReaction.query.filter_by(comment_id=comment.id).all()
+        counts = {}
+        mine = None
+        for saved in saved_rows:
+            counts[saved.emoji] = counts.get(saved.emoji, 0) + 1
+            if saved.user_id == user.id:
+                mine = saved.emoji
         db.session.commit()
-        return jsonify(status="ok", emoji=emoji)
+        return jsonify(status="ok", emoji=mine,
+                       total=len(saved_rows),
+                       reactions=[{"emoji": e, "count": n} for e, n in sorted(counts.items())])
     except Exception:
         db.session.rollback()
         app.logger.exception("Erro ao reagir ao comentário %s", comment_id)
@@ -23770,7 +23804,7 @@ def aeron_mobile_home():
                 anexosVideo.forEach(anexo => {
                     const url = String(anexo.url || "");
                     const nome = String(anexo.nome || "");
-                    if (!url || (!/\.(mp4|webm|mov)(?:$|[?#])/i.test(url) && !/\.(mp4|webm|mov)$/i.test(nome))) return;
+                    if (!url || (!/\\.(mp4|webm|mov)(?:$|[?#])/i.test(url) && !/\\.(mp4|webm|mov)$/i.test(nome))) return;
                     if (urlsVideoRenderizadas.has(url)) return;
                     urlsVideoRenderizadas.add(url);
                     const video = document.createElement("video");
@@ -23868,6 +23902,15 @@ def aeron_mobile_home():
                 reactionButton.className = "like-button";
                 reactionButton.textContent = "☺ Reagir";
                 reactionButton.title = "Adicionar uma reação (independente do gosto)";
+                // Recuperar a reação guardada no servidor sempre que o feed é reconstruído.
+                fetch("/posts/" + encodeURIComponent(post.id) + "/reactions", {credentials:"same-origin", cache:"no-store"})
+                    .then(r => r.ok ? r.json() : null)
+                    .then(d => {
+                        if (!d) return;
+                        reactionButton.textContent = d.my_reaction ? "☺ " + d.my_reaction : "☺ Reagir";
+                        const total = Number(d.total) || 0;
+                        reactionButton.title = total ? "Reações guardadas: " + total : "Adicionar uma reação (independente do gosto)";
+                    }).catch(() => {});
                 reactionButton.onclick = () => {
                     const existing = card.querySelector(".aeron-post-reaction-picker");
                     if (existing) { existing.remove(); return; }
@@ -24557,14 +24600,74 @@ def aeron_mobile_home():
                 });
             }
 
+            function removerFicheiroSelecionado(tipo, indice) {
+                const input = tipo === "imagem" ? postImage : postFiles;
+                if (!input) return;
+                const atuais = Array.from(input.files || []);
+                atuais.splice(indice, 1);
+                const transfer = new DataTransfer();
+                atuais.forEach(file => transfer.items.add(file));
+                input.files = transfer.files;
+                atualizarListaAnexos();
+                if (tipo === "imagem") {
+                    const first = input.files && input.files[0];
+                    const preview = document.getElementById("preview-image");
+                    const box = document.getElementById("image-preview");
+                    if (first && preview && box) {
+                        preview.src = URL.createObjectURL(first);
+                        box.style.display = "block";
+                    } else if (box && preview) {
+                        preview.src = "";
+                        box.style.display = "none";
+                    }
+                }
+            }
+
             function atualizarListaAnexos() {
-                const items = [
-                    ...Array.from(postImage.files || []).map(f => "🖼 " + f.name),
-                    ...Array.from(postFiles.files || []).map(f => "📎 " + f.name),
-                    ...postSelectedVideos.map(f => "🎬 " + f.name),
-                    ...(postRecordedVideo ? ["🎥 " + postRecordedVideo.name] : [])
+                const box = document.getElementById("post-attachments-list");
+                if (!box) return;
+                box.innerHTML = "";
+                const grupos = [
+                    {tipo:"imagem", icon:"🖼️", files:Array.from(postImage.files || [])},
+                    {tipo:"ficheiro", icon:"📎", files:Array.from(postFiles.files || [])},
+                    {tipo:"video", icon:"🎬", files:postSelectedVideos.slice()},
+                    {tipo:"gravacao", icon:"🎥", files:postRecordedVideo ? [postRecordedVideo] : []}
                 ];
-                document.getElementById("post-attachments-list").textContent = items.join(" · ");
+                let total = 0;
+                grupos.forEach(grupo => grupo.files.forEach((file, index) => {
+                    total++;
+                    const row = document.createElement("div");
+                    row.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;max-width:100%;padding:7px 9px;margin:5px 0;background:#101d30;border:1px solid #344b69;border-radius:8px";
+                    const name = document.createElement("span");
+                    name.textContent = grupo.icon + " " + file.name;
+                    name.style.cssText = "min-width:0;overflow-wrap:anywhere;text-align:left";
+                    const remove = document.createElement("button");
+                    remove.type = "button";
+                    remove.textContent = "🗑️ Apagar";
+                    remove.setAttribute("aria-label", "Apagar anexo " + file.name);
+                    remove.style.cssText = "flex:0 0 auto;padding:6px 9px;border:1px solid #9d3943;border-radius:7px;background:#501b25;color:#fff;cursor:pointer";
+                    remove.addEventListener("click", () => {
+                        if (grupo.tipo === "imagem" || grupo.tipo === "ficheiro") {
+                            removerFicheiroSelecionado(grupo.tipo, index);
+                        } else if (grupo.tipo === "video") {
+                            postSelectedVideos.splice(index, 1);
+                            if (postSelectedVideos.length) mostrarVideoSelecionado(Math.min(index, postSelectedVideos.length - 1));
+                            else limparPreviewVideoSelecionado();
+                            atualizarBotoesGravacaoVideoPost();
+                            atualizarListaAnexos();
+                        } else {
+                            apagarGravacaoVideoPost();
+                            atualizarListaAnexos();
+                        }
+                    });
+                    row.append(name, remove);
+                    box.appendChild(row);
+                }));
+                if (!total) {
+                    const empty = document.createElement("span");
+                    empty.textContent = "Ainda não existem ficheiros anexados.";
+                    box.appendChild(empty);
+                }
             }
 
 
@@ -29695,8 +29798,8 @@ def _aeron_remember_interface_mode():
     # mantém-no também nas restantes páginas internas do painel.
     if path == "/admin" or path.startswith("/admin/"):
         requested_mode = str(request.args.get("ui") or "").strip().lower()
-        if requested_mode in ("mobile", "desktop", "tkinter"):
-            session["aeron_ui_mode"] = requested_mode
+        if requested_mode in ("mobile", "desktop", "tkinter", "pc", "app"):
+            session["aeron_ui_mode"] = {"pc": "desktop", "app": "tkinter"}.get(requested_mode, requested_mode)
         return
 
     # /mobile/me é apenas uma API partilhada pelas três interfaces.
@@ -29706,9 +29809,9 @@ def _aeron_remember_interface_mode():
 
     if path == "/mobile" or path.startswith("/mobile/"):
         session["aeron_ui_mode"] = "mobile"
-    elif path == "/tkinter" or path.startswith("/tkinter/"):
+    elif path == "/tkinter" or path.startswith("/tkinter/") or path == "/app" or path.startswith("/app/"):
         session["aeron_ui_mode"] = "tkinter"
-    elif path == "/desktop" or path.startswith("/desktop/"):
+    elif path == "/desktop" or path.startswith("/desktop/") or path == "/pc" or path.startswith("/pc/"):
         session["aeron_ui_mode"] = "desktop"
 
 @app.after_request
@@ -29736,7 +29839,7 @@ def _aeron_restore_interface_links(response):
     # mobile/Tkinter/desktop em vez de devolverem sempre ao desktop.
     mode = _aeron_current_ui_mode()
     home = _aeron_home_url()
-    profile_prefix = {"mobile": "/mobile/profile/", "tkinter": "/tkinter/profile/", "desktop": "/desktop/profile/"}[mode]
+    profile_prefix = {"mobile": "/mobile/profile/", "tkinter": "/app/profile/", "desktop": "/pc/profile/"}[mode]
     if response.mimetype == "text/html" and response.status_code == 200:
         try:
             body = response.get_data(as_text=True)
@@ -34415,27 +34518,68 @@ def aeron_private_call_page(call_id):
     return render_template_string(r'''<!doctype html>
 <html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>AERON · Chamada</title>
 <style>
-*{box-sizing:border-box}html,body{margin:0;min-height:100%;background:#080d18;color:#eef4ff;font:15px Arial,sans-serif}body{min-height:100vh;min-height:100dvh;padding:env(safe-area-inset-top) 12px env(safe-area-inset-bottom);display:grid;place-items:center}.card{width:min(1440px,100%);min-height:min(92dvh,1100px);background:#101d30;border:1px solid #806d3b;border-radius:20px;padding:clamp(18px,3vw,34px);text-align:center;box-shadow:0 20px 70px #0008}.card h1{font-size:clamp(25px,3vw,38px)}.brand{color:#e7c96d;font-size:12px;letter-spacing:3px;font-weight:800}.muted{color:#a9bad1;line-height:1.5}.status{background:#0a1627;border:1px solid #304762;border-radius:12px;padding:11px;overflow-wrap:anywhere}.stage{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:16px 0}.video-wrap{position:relative;min-width:0;background:#020617;border:1px solid #293d59;border-radius:15px;overflow:hidden;min-height:190px}.video{display:block;width:100%;height:clamp(300px,62vh,760px);object-fit:contain;background:#020617}#remote-video,#local-video{transform:scaleX(-1)}.video-label{position:absolute;left:10px;bottom:10px;background:#07101dcc;padding:6px 9px;border-radius:8px;font-size:12px}.media-state{position:absolute;right:10px;top:10px;display:flex;gap:6px;z-index:3}.media-state span{display:inline-flex;align-items:center;justify-content:center;min-width:32px;height:30px;padding:0 7px;border-radius:9px;background:#07101ddd;border:1px solid #526987;font-size:17px}.media-state span.off{color:#ff8585;border-color:#a92d36;text-decoration:line-through;background:#4b151ddd}.screen-wrap{width:100%;margin:12px 0;padding:10px;border:1px solid #526987;border-radius:14px;background:#081426}.screen-title{font-weight:700;color:#e7c96d;margin-bottom:8px}.screen-video{display:block;width:100%;max-height:62vh;object-fit:contain;background:#020617;border-radius:10px}.screen-share-btn{display:inline-flex}.controls{display:flex;justify-content:center;gap:8px;flex-wrap:wrap}.btn{border:1px solid #425976;border-radius:12px;padding:13px 16px;min-height:46px;cursor:pointer;background:#263b59;color:white;font-weight:700}.gold{background:#e4c46a;color:#111827;border-color:#e4c46a}.red{background:#a92d36;border-color:#e05b64}.btn:disabled{opacity:.55;cursor:not-allowed}@media(max-width:620px){.screen-share-btn{display:none!important}body{display:block;padding:calc(env(safe-area-inset-top) + 5px) 5px calc(env(safe-area-inset-bottom) + 8px)}.card{width:100%;min-height:calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 12px);padding:12px 8px;border-radius:13px;display:flex;flex-direction:column;justify-content:flex-start}.card h1{font-size:21px;margin:8px 0}.brand{font-size:10px;letter-spacing:2px}.stage{display:block;position:relative;margin:10px 0;min-height:0;flex:1}.stage .video-wrap:first-child{width:100%;height:72dvh;min-height:420px;max-height:820px;border-radius:14px}.stage .video-wrap:first-child .video{width:100%;height:100%;min-height:0;object-fit:contain}.stage .video-wrap:nth-child(2){position:absolute;right:9px;bottom:9px;width:31%;height:22%;min-height:115px;max-height:190px;border:2px solid #e4c46a;border-radius:12px;box-shadow:0 6px 22px #000b}.stage .video-wrap:nth-child(2) .video{width:100%;height:100%;object-fit:cover}.stage .video-label{left:6px;bottom:6px;padding:4px 6px;font-size:10px}.controls{gap:7px}.btn{flex:1 1 calc(50% - 8px);padding:12px 8px;font-size:13px}.btn.red{flex-basis:100%}}
+*{box-sizing:border-box}html,body{margin:0;min-height:100%;background:#080d18;color:#eef4ff;font:15px Arial,sans-serif}body{min-height:100vh;min-height:100dvh;padding:env(safe-area-inset-top) 12px env(safe-area-inset-bottom);display:grid;place-items:center}.card{width:min(1440px,100%);min-height:min(92dvh,1100px);background:#101d30;border:1px solid #806d3b;border-radius:20px;padding:clamp(18px,3vw,34px);text-align:center;box-shadow:0 20px 70px #0008}.card h1{font-size:clamp(25px,3vw,38px)}.brand{color:#e7c96d;font-size:12px;letter-spacing:3px;font-weight:800}.muted{color:#a9bad1;line-height:1.5}.status{background:#0a1627;border:1px solid #304762;border-radius:12px;padding:11px;overflow-wrap:anywhere}.stage{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:16px 0}.video-wrap{position:relative;min-width:0;background:#020617;border:1px solid #293d59;border-radius:15px;overflow:hidden;min-height:190px}.video{display:block;width:100%;height:clamp(300px,62vh,760px);object-fit:contain;background:#020617}#remote-video,#local-video{transform:scaleX(-1)}.video-label{position:absolute;left:10px;bottom:10px;background:#07101dcc;padding:6px 9px;border-radius:8px;font-size:12px}.media-state{position:absolute;right:10px;top:10px;display:flex;gap:6px;z-index:3}.media-state span{display:inline-flex;align-items:center;justify-content:center;min-width:32px;height:30px;padding:0 7px;border-radius:9px;background:#07101ddd;border:1px solid #526987;font-size:17px}.media-state span.off{color:#ff8585;border-color:#a92d36;text-decoration:line-through;background:#4b151ddd}.screen-wrap{width:100%;margin:12px 0;padding:10px;border:1px solid #526987;border-radius:14px;background:#081426}.screen-title{font-weight:700;color:#e7c96d;margin-bottom:8px}.screen-video{display:block;width:100%;max-height:62vh;object-fit:contain;background:#020617;border-radius:10px}.screen-share-btn{display:inline-flex!important}.controls{display:flex;justify-content:center;gap:8px;flex-wrap:wrap}.btn{border:1px solid #425976;border-radius:12px;padding:13px 16px;min-height:46px;cursor:pointer;background:#263b59;color:white;font-weight:700}.gold{background:#e4c46a;color:#111827;border-color:#e4c46a}.red{background:#a92d36;border-color:#e05b64}.btn:disabled{opacity:.55;cursor:not-allowed}@media(max-width:620px){.screen-share-btn{display:inline-flex!important}body{display:block;padding:calc(env(safe-area-inset-top) + 5px) 5px calc(env(safe-area-inset-bottom) + 8px)}.card{width:100%;min-height:calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 12px);padding:12px 8px;border-radius:13px;display:flex;flex-direction:column;justify-content:flex-start}.card h1{font-size:21px;margin:8px 0}.brand{font-size:10px;letter-spacing:2px}.stage{display:block;position:relative;margin:10px 0;min-height:0;flex:1}.stage .video-wrap:first-child{width:100%;height:72dvh;min-height:420px;max-height:820px;border-radius:14px}.stage .video-wrap:first-child .video{width:100%;height:100%;min-height:0;object-fit:contain}.stage .video-wrap:nth-child(2){position:absolute;right:9px;bottom:9px;width:31%;height:22%;min-height:115px;max-height:190px;border:2px solid #e4c46a;border-radius:12px;box-shadow:0 6px 22px #000b}.stage .video-wrap:nth-child(2) .video{width:100%;height:100%;object-fit:cover}.stage .video-label{left:6px;bottom:6px;padding:4px 6px;font-size:10px}.controls{gap:7px}.btn{flex:1 1 calc(50% - 8px);padding:12px 8px;font-size:13px}.btn.red{flex-basis:100%}}
 </style></head><body><main class="card"><div class="brand">A E R O N · PRIVATE CONNECTION</div><h1 id="heading">📞 Chamada AERON</h1><p id="status" class="muted status" role="status" aria-live="polite">A preparar chamada com {{ peer_name }}…</p>
 <div class="stage"><div class="video-wrap"><video id="remote-video" class="video" autoplay playsinline></video><div class="media-state" id="remote-media-state" aria-live="polite"><span id="remote-mic-state">🎙️</span><span id="remote-camera-state">📷</span></div><span class="video-label">Outro participante</span></div><div class="video-wrap"><video id="local-video" class="video" autoplay playsinline muted></video><div class="media-state" id="local-media-state" aria-live="polite"><span id="local-mic-state">🎙️</span><span id="local-camera-state">📷</span></div><span class="video-label">A tua câmara</span></div></div>
 <div id="remote-screen-wrap" class="screen-wrap" hidden><div class="screen-title">🖥️ Ecrã partilhado pelo outro participante</div><video id="remote-screen-video" class="screen-video" autoplay playsinline></video></div>
 <div id="local-screen-wrap" class="screen-wrap" hidden><div class="screen-title">🖥️ Pré-visualização do teu ecrã</div><video id="local-screen-video" class="screen-video" autoplay playsinline muted></video></div>
-<div class="controls"><button id="enable-audio" class="btn gold">🔊 Ativar som</button><button id="mute" class="btn">🎙️ Mutar</button><button id="camera" class="btn">📷 Ligar câmara</button><button id="share-screen" class="btn screen-share-btn">🖥️ Partilhar ecrã</button><button id="end" class="btn red">☎️ Desligar chamada</button></div><p class="muted">Permite o acesso ao microfone e à câmara. Mantém esta página aberta durante a chamada.</p></main>
+<div id="incoming-actions" class="controls" style="display:{{ 'flex' if is_callee else 'none' }};margin:10px 0"><button id="accept-call" class="btn gold">✓ Aceitar chamada</button><button id="decline-call" class="btn red">✕ Recusar chamada</button></div><div class="controls"><button id="prepare-media" class="btn gold">🎥 Preparar câmara e microfone</button><button id="enable-audio" class="btn">🔊 Ativar som</button><button id="mute" class="btn">🎙️ Mutar</button><button id="camera" class="btn">📷 Ligar câmara</button><button id="share-screen" class="btn screen-share-btn">🖥️ Partilhar ecrã</button><button id="end" class="btn red">☎️ Desligar chamada</button></div><p class="muted">Permite o acesso ao microfone e à câmara. Mantém esta página aberta durante a chamada.</p></main>
 <script type="module">
 import {Room,RoomEvent,Track} from 'https://cdn.jsdelivr.net/npm/livekit-client@2.15.6/dist/livekit-client.esm.mjs';
-const CALL_ID={{ call_id|tojson }}, MODE={{ mode|tojson }}, HOME_URL={{ home_url|tojson }};
-const $=id=>document.getElementById(id);let room=null,localAudio=null,localVideo=null,muted=false,cameraOn=false,screenOn=false,finished=false;
+const CALL_ID={{ call_id|tojson }}, MODE={{ mode|tojson }}, HOME_URL={{ home_url|tojson }}, IS_CALLEE={{ is_callee|tojson }};
+const $=id=>document.getElementById(id);let room=null,localAudio=null,localVideo=null,preflightStream=null,muted=false,cameraOn=false,screenOn=false,finished=false;
 async function api(url,opts={}){const r=await fetch(url,{credentials:'same-origin',cache:'no-store',...opts,headers:{'Content-Type':'application/json',...(opts.headers||{})}});let d={};try{d=await r.json()}catch(e){}if(!r.ok)throw Error(d.error||d.msg||('Pedido recusado ('+r.status+').'));return d}
 function status(s){$('status').textContent=s}
+if(IS_CALLEE){
+ $('accept-call').onclick=async()=>{try{$('accept-call').disabled=true;$('decline-call').disabled=true;await api('/api/aeron/private-calls/'+encodeURIComponent(CALL_ID)+'/respond',{method:'POST',body:JSON.stringify({action:'accept'})});$('incoming-actions').style.display='none';status('Chamada aceite. A estabelecer ligação…');}catch(e){$('accept-call').disabled=false;$('decline-call').disabled=false;status('Não foi possível aceitar a chamada: '+e.message)}};
+ $('decline-call').onclick=async()=>{try{$('accept-call').disabled=true;$('decline-call').disabled=true;await api('/api/aeron/private-calls/'+encodeURIComponent(CALL_ID)+'/respond',{method:'POST',body:JSON.stringify({action:'decline'})});stopPreflightMedia();status('Chamada recusada.');setTimeout(()=>location.replace(HOME_URL),1200);}catch(e){$('accept-call').disabled=false;$('decline-call').disabled=false;status('Não foi possível recusar a chamada: '+e.message)}};
+}
+async function prepareMediaBeforeAccept(){
+ try{
+  if(preflightStream){status('Câmara e microfone já estão preparados. Podes aguardar a aceitação.');return}
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw Error('Este navegador não permite aceder à câmara e ao microfone.');
+  status('A pedir permissões da câmara e do microfone…');
+  preflightStream=await navigator.mediaDevices.getUserMedia({audio:true,video:MODE==='video'?{facingMode:'user'}:false});
+  const preview=$('local-video');
+  if(preview&&MODE==='video'){preview.srcObject=preflightStream;preview.muted=true;preview.play().catch(()=>{});}
+  $('prepare-media').textContent='✓ Câmara e microfone preparados';
+  $('prepare-media').disabled=true;
+  status('Câmara e microfone preparados. Continuam desligados para o outro participante até a chamada ser aceite e ligada.');
+ }catch(e){preflightStream=null;status('Não foi possível preparar os dispositivos: '+e.message);}
+}
+$('prepare-media').addEventListener('click',prepareMediaBeforeAccept);
+function stopPreflightMedia(){
+ if(preflightStream){preflightStream.getTracks().forEach(t=>{try{t.stop()}catch(e){}});preflightStream=null;}
+}
 function attach(track,el){if(!track||!el)return;track.attach(el);el.autoplay=true;el.playsInline=true;if(el.tagName==='VIDEO')el.muted=(el.id==='local-video'||el.id==='local-screen-video');const p=el.play();if(p&&p.catch)p.catch(()=>status('A ligação está ativa. Toca em “Ativar som” para permitir o áudio.'))}
 function setIndicator(id,enabled,onIcon,offIcon){const el=$(id);if(!el)return;el.textContent=enabled?onIcon:offIcon;el.classList.toggle('off',!enabled);el.title=enabled?'Ativo':'Desligado';}
 function refreshMediaIndicators(){if(!room)return;const local=room.localParticipant;setIndicator('local-mic-state',!!local.isMicrophoneEnabled,'🎙️','🎙️̸');setIndicator('local-camera-state',!!local.isCameraEnabled,'📷','📷̸');const peers=Array.from(room.remoteParticipants.values());const peer=peers[0];setIndicator('remote-mic-state',!!(peer&&peer.isMicrophoneEnabled),'🎙️','🎙️̸');setIndicator('remote-camera-state',!!(peer&&peer.isCameraEnabled),'📷','📷̸');}
 function onTrackSubscribed(track,publication,participant){if(track.kind===Track.Kind.Video){if(publication&&publication.source===Track.Source.ScreenShare){$('remote-screen-wrap').hidden=false;attach(track,$('remote-screen-video'));}else{attach(track,$('remote-video'));}refreshMediaIndicators();}else if(track.kind===Track.Kind.Audio){const el=document.createElement('audio');el.autoplay=true;el.playsInline=true;el.dataset.livekitAudio='1';document.body.appendChild(el);attach(track,el);refreshMediaIndicators()}}
 function onTrackUnsubscribed(track,publication){track.detach().forEach(el=>{if(el.dataset&&el.dataset.livekitAudio)el.remove()});if(publication&&publication.source===Track.Source.ScreenShare){$('remote-screen-wrap').hidden=true;$('remote-screen-video').srcObject=null;}refreshMediaIndicators()}
-async function connect(){try{let callInfo=null;while(!finished){callInfo=await api('/api/aeron/private-calls/'+encodeURIComponent(CALL_ID)+'/status');if(callInfo.call_status==='declined'||callInfo.call_status==='ended'){status(callInfo.call_status==='declined'?'Chamada recusada.':'Chamada acabada.');finished=true;setTimeout(()=>location.replace(HOME_URL),1500);return}if(callInfo.call_status==='active')break;status('A aguardar que o outro participante aceite…');await new Promise(resolve=>setTimeout(resolve,1200))}if(finished)return;const info=await api('/api/aeron/private-calls/'+encodeURIComponent(CALL_ID)+'/livekit-token',{method:'POST',body:'{}'});room=new Room({adaptiveStream:true,dynacast:true});room.on(RoomEvent.TrackSubscribed,onTrackSubscribed);room.on(RoomEvent.TrackUnsubscribed,onTrackUnsubscribed);room.on(RoomEvent.TrackMuted,refreshMediaIndicators);room.on(RoomEvent.TrackUnmuted,refreshMediaIndicators);room.on(RoomEvent.ParticipantConnected,refreshMediaIndicators);room.on(RoomEvent.ParticipantDisconnected,refreshMediaIndicators);room.on(RoomEvent.LocalTrackPublished,refreshMediaIndicators);room.on(RoomEvent.LocalTrackUnpublished,refreshMediaIndicators);room.on(RoomEvent.Disconnected,()=>{if(!finished)status('Ligação interrompida. A tentar recuperar…')});room.on(RoomEvent.Reconnecting,()=>status('A recuperar ligação…'));room.on(RoomEvent.Reconnected,()=>status('Ligação restabelecida.'));
+async function connect(){try{let callInfo=null;while(!finished){callInfo=await api('/api/aeron/private-calls/'+encodeURIComponent(CALL_ID)+'/status');if(callInfo.call_status==='declined'||callInfo.call_status==='ended'){status(callInfo.call_status==='declined'?'Chamada recusada.':'Chamada acabada.');finished=true;stopPreflightMedia();setTimeout(()=>location.replace(HOME_URL),1500);return}if(callInfo.call_status==='active')break;status('A aguardar que o outro participante aceite…');await new Promise(resolve=>setTimeout(resolve,1200))}if(finished)return;const info=await api('/api/aeron/private-calls/'+encodeURIComponent(CALL_ID)+'/livekit-token',{method:'POST',body:'{}'});room=new Room({adaptiveStream:true,dynacast:true});room.on(RoomEvent.TrackSubscribed,onTrackSubscribed);room.on(RoomEvent.TrackUnsubscribed,onTrackUnsubscribed);room.on(RoomEvent.TrackMuted,refreshMediaIndicators);room.on(RoomEvent.TrackUnmuted,refreshMediaIndicators);room.on(RoomEvent.ParticipantConnected,refreshMediaIndicators);room.on(RoomEvent.ParticipantDisconnected,refreshMediaIndicators);room.on(RoomEvent.LocalTrackPublished,refreshMediaIndicators);room.on(RoomEvent.LocalTrackUnpublished,refreshMediaIndicators);room.on(RoomEvent.Disconnected,()=>{if(!finished)status('Ligação interrompida. A tentar recuperar…')});room.on(RoomEvent.Reconnecting,()=>status('A recuperar ligação…'));room.on(RoomEvent.Reconnected,()=>status('Ligação restabelecida.'));
 await room.connect(info.url,info.token,{autoSubscribe:true});status('Ligação estabelecida · '+(MODE==='video'?'vídeo':'voz'));
-try{localAudio=await room.localParticipant.setMicrophoneEnabled(true);status('Microfone ativo. '+(MODE==='video'?'A preparar vídeo…':''));}catch(e){console.warn(e);status('Ligado, mas não foi possível ativar o microfone: '+e.message)}
-if(MODE==='video'){try{await room.localParticipant.setCameraEnabled(true);cameraOn=true;$('camera').textContent='📷 Desligar câmara';const pubs=room.localParticipant.videoTrackPublications;for(const p of pubs.values())if(p.track)attach(p.track,$('local-video'));}catch(e){console.warn(e);status('Ligado. Permite o acesso à câmara para enviar vídeo.')}}
+try{
+ if(preflightStream){
+  for(const mediaTrack of preflightStream.getTracks()){
+   await room.localParticipant.publishTrack(mediaTrack,{source:mediaTrack.kind==='audio'?Track.Source.Microphone:Track.Source.Camera});
+  }
+  localAudio=true;
+  cameraOn=MODE==='video'&&preflightStream.getVideoTracks().length>0;
+  $('prepare-media').textContent='✓ Dispositivos ligados';
+  $('prepare-media').disabled=true;
+  if(cameraOn)$('camera').textContent='📷 Desligar câmara';
+  status('Ligação estabelecida · dispositivos preparados antes da aceitação.');
+ }else{
+  localAudio=await room.localParticipant.setMicrophoneEnabled(true);
+  status('Microfone ativo. '+(MODE==='video'?'A preparar vídeo…':''));
+  if(MODE==='video'){
+   await room.localParticipant.setCameraEnabled(true);cameraOn=true;
+   $('camera').textContent='📷 Desligar câmara';
+   const pubs=room.localParticipant.videoTrackPublications;
+   for(const p of pubs.values())if(p.track)attach(p.track,$('local-video'));
+  }
+ }
+}catch(e){console.warn(e);status('Ligação estabelecida, mas não foi possível ativar todos os dispositivos: '+e.message)}
 for(const p of room.remoteParticipants.values())for(const pub of p.trackPublications.values())if(pub.track)onTrackSubscribed(pub.track,pub,p);refreshMediaIndicators();
 }catch(e){console.error('AERON LiveKit:',e);status('Não foi possível iniciar a chamada: '+e.message+'. Confirma as credenciais LiveKit e as permissões do dispositivo.')}}
 roomEventPoll();async function roomEventPoll(){try{const d=await api('/api/aeron/private-calls/'+encodeURIComponent(CALL_ID)+'/status');if(d.call_status==='ended'||d.call_status==='declined'){status(d.call_status==='declined'?'Chamada recusada.':'Chamada acabada.');await finish(false);setTimeout(()=>location.replace(HOME_URL),1600);return}}catch(e){}if(!finished)setTimeout(roomEventPoll,1500)}
@@ -34443,10 +34587,11 @@ $('mute').onclick=async()=>{try{if(!room)throw Error('A chamada ainda não está
 $('camera').onclick=async()=>{try{if(!room)throw Error('A chamada ainda não está ligada.');cameraOn=!cameraOn;await room.localParticipant.setCameraEnabled(cameraOn);$('camera').textContent=cameraOn?'📷 Desligar câmara':'📷 Ligar câmara';if(!cameraOn)$('local-video').srcObject=null;else{for(const p of room.localParticipant.videoTrackPublications.values())if(p.track)attach(p.track,$('local-video'))}refreshMediaIndicators()}catch(e){cameraOn=!cameraOn;status('Não foi possível alterar a câmara: '+e.message)}};
 $('share-screen').onclick=async()=>{try{if(!room)throw Error('A chamada ainda não está ligada.');if(!navigator.mediaDevices||!navigator.mediaDevices.getDisplayMedia)throw Error('A partilha de ecrã não está disponível neste navegador. Usa Chrome ou Edge no computador.');screenOn=!screenOn;await room.localParticipant.setScreenShareEnabled(screenOn,{audio:false});$('share-screen').textContent=screenOn?'⏹ Parar partilha':'🖥️ Partilhar ecrã';$('local-screen-wrap').hidden=!screenOn;if(screenOn){for(const p of room.localParticipant.videoTrackPublications.values())if(p.source===Track.Source.ScreenShare&&p.track)attach(p.track,$('local-screen-video'));const pub=room.localParticipant.getTrackPublication(Track.Source.ScreenShare);if(pub&&pub.track){pub.track.on('ended',()=>{screenOn=false;$('local-screen-wrap').hidden=true;$('local-screen-video').srcObject=null;$('share-screen').textContent='🖥️ Partilhar ecrã';});}}else{$('local-screen-video').srcObject=null;}status(screenOn?'Estás a partilhar o teu ecrã.':'Partilha de ecrã terminada.');}catch(e){screenOn=false;$('share-screen').textContent='🖥️ Partilhar ecrã';$('local-screen-wrap').hidden=true;status('Não foi possível partilhar o ecrã: '+e.message)}};
 $('enable-audio').onclick=async()=>{try{if(room)await room.startAudio();for(const el of document.querySelectorAll('audio'))await el.play();$('enable-audio').textContent='🔊 Som ativo';status('Som ativado.')}catch(e){status('Toca novamente para ativar o som: '+e.message)}};
-async function finish(notify=true){if(finished)return;finished=true;if(notify)await api('/api/aeron/private-calls/'+encodeURIComponent(CALL_ID)+'/end',{method:'POST',body:'{}'}).catch(()=>{});if(room){try{await room.disconnect()}catch(e){}}room=null}
+async function finish(notify=true){if(finished)return;finished=true;if(notify)await api('/api/aeron/private-calls/'+encodeURIComponent(CALL_ID)+'/end',{method:'POST',body:'{}'}).catch(()=>{});if(room){try{await room.disconnect()}catch(e){}}room=null;stopPreflightMedia()}
 $('end').onclick=async()=>{status('A terminar chamada…');await finish(true);status('Chamada acabada.');setTimeout(()=>location.replace(HOME_URL),1400)};
-window.addEventListener('pagehide',()=>{if(room)room.disconnect()});connect();
-</script></body></html>''', call_id=call.id, mode=call.mode, home_url=_aeron_home_url(), peer_name=peer_name)
+window.addEventListener('pagehide',()=>{if(room)room.disconnect();stopPreflightMedia()});connect();
+</script></body></html>''', call_id=call.id, mode=call.mode, home_url=_aeron_home_url(), peer_name=peer_name,
+        is_callee=(user.id == call.callee_id))
 
 
 
@@ -35302,3 +35447,116 @@ def aeron_admin_send_user_recovery_link(user_id):
     except Exception:
         app.logger.exception("Falha ao registar envio de recuperação")
     return redirect(f"/admin/user/{user_id}/edit")
+
+
+# ============================================================================
+# AERON PAGE TRANSITION LOADER — mobile / pc / app
+# ============================================================================
+def _aeron_page_transition_loader(response):
+    try:
+        if response.status_code != 200 or response.mimetype != "text/html":
+            return response
+        path = (request.path or "").lower()
+        if not (path == "/mobile" or path.startswith("/mobile/") or
+                path == "/desktop" or path.startswith("/desktop/") or
+                path == "/pc" or path.startswith("/pc/") or
+                path == "/tkinter" or path.startswith("/tkinter/") or
+                path == "/app" or path.startswith("/app/")):
+            return response
+        html = response.get_data(as_text=True)
+        if "id=\"aeron-page-loader\"" in html:
+            return response
+        style = """
+<style id="aeron-page-loader-style">
+#aeron-page-loader{position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:18px;background:#050914;color:#e8eef8;opacity:1;visibility:visible;transition:opacity .28s ease,visibility .28s ease}
+#aeron-page-loader.aeron-loader-hidden{opacity:0;visibility:hidden;pointer-events:none}
+#aeron-page-loader img{width:clamp(90px,18vw,150px);height:auto;object-fit:contain;animation:aeron-loader-pulse 1.4s ease-in-out infinite}
+#aeron-page-loader .aeron-loader-ring{width:27px;height:27px;border:3px solid #53627a;border-top-color:#e5c76b;border-radius:50%;animation:aeron-loader-spin .8s linear infinite}
+#aeron-page-loader span{font:700 10px Arial,sans-serif;letter-spacing:3px;color:#d9bd68}
+@keyframes aeron-loader-spin{to{transform:rotate(360deg)}}
+@keyframes aeron-loader-pulse{50%{opacity:.55;transform:scale(.94)}}
+@media(prefers-reduced-motion:reduce){#aeron-page-loader img,#aeron-page-loader .aeron-loader-ring{animation:none}}
+</style>"""
+        overlay = """
+<div id="aeron-page-loader" role="status" aria-live="polite" aria-label="A carregar AERON">
+<img src="/static/LOGO/AERON.png" alt="AERON" onerror="this.style.display='none'">
+<div class="aeron-loader-ring" aria-hidden="true"></div><span>AERON · A CARREGAR</span>
+</div>
+<script>
+(function(){
+ const loader=document.getElementById('aeron-page-loader');
+ if(!loader)return;
+ let hidden=false;
+ function hide(){if(hidden)return;hidden=true;loader.classList.add('aeron-loader-hidden');setTimeout(()=>loader.remove(),350);}
+ window.addEventListener('load',()=>setTimeout(hide,180),{once:true});
+ window.addEventListener('pageshow',()=>setTimeout(hide,180),{once:true});
+ setTimeout(hide,6500);
+})();
+</script>"""
+        if "</head>" in html:
+            html = html.replace("</head>", style + "</head>", 1)
+        if "<body" in html:
+            match = re.search(r"<body\b[^>]*>", html, flags=re.I)
+            if match:
+                html = html[:match.end()] + overlay + html[match.end():]
+        response.set_data(html)
+        response.headers["Cache-Control"] = "no-store, private, max-age=0"
+    except Exception:
+        app.logger.exception("Falha ao adicionar o carregamento de transição AERON.")
+    return response
+
+# Executar depois dos restantes hooks para preservar as rotas e os links reescritos.
+app.after_request_funcs.setdefault(None, []).insert(0, _aeron_page_transition_loader)
+
+
+
+# ============================================================================
+# AERON ROUTE ALIASES — /pc substitui /desktop e /app substitui /tkinter
+# Os caminhos antigos continuam ativos para não quebrar bookmarks, apps antigas
+# ou ligações externas já partilhadas.
+# ============================================================================
+def _aeron_register_interface_route_aliases():
+    existing = list(app.url_map.iter_rules())
+    for rule in existing:
+        path = rule.rule
+        if path.startswith("/desktop"):
+            alias = "/pc" + path[len("/desktop"):]
+        elif path.startswith("/tkinter"):
+            alias = "/app" + path[len("/tkinter"):]
+        else:
+            continue
+        endpoint = rule.endpoint
+        view = app.view_functions.get(endpoint)
+        if view is None:
+            continue
+        if any(r.rule == alias and r.endpoint == endpoint for r in app.url_map.iter_rules()):
+            continue
+        methods = set(rule.methods or {"GET"})
+        app.add_url_rule(alias, endpoint=endpoint, view_func=view,
+                         methods=methods, defaults=rule.defaults,
+                         provide_automatic_options=False)
+
+try:
+    _aeron_register_interface_route_aliases()
+except Exception:
+    app.logger.exception("Não foi possível registar todos os aliases /pc e /app.")
+
+
+
+def _aeron_prefer_new_interface_urls(response):
+    try:
+        if response.status_code != 200 or response.mimetype != "text/html":
+            return response
+        mode = _aeron_current_ui_mode()
+        html = response.get_data(as_text=True)
+        if mode == "desktop":
+            html = html.replace("/desktop", "/pc")
+        elif mode == "tkinter":
+            html = html.replace("/tkinter", "/app")
+        response.set_data(html)
+    except Exception:
+        app.logger.exception("Falha ao atualizar ligações para /pc e /app.")
+    return response
+
+app.after_request_funcs.setdefault(None, []).insert(0, _aeron_prefer_new_interface_urls)
+
