@@ -17407,7 +17407,7 @@ def qr_login_authorize(token):
             // ==========================================
 
             function abrirAeronWeb() {
-                window.location.replace("/mobile/home");
+                window.location.replace("/web/home");
             }
 
             // ==========================================
