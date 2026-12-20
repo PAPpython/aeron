@@ -3396,7 +3396,7 @@ footer{padding:45px 25px;text-align:center;color:#9aa9bd;line-height:1.9}footer 
 <div class="download-actions">
 <a class="btn" href="https://github.com/PAPpython/aeron/releases/download/v0.1/AERON.exe">↓ AERON PARA WINDOWS</a>
 <a class="btn alt" href="https://github.com/PAPpython/aeron/raw/refs/heads/main/APLICA%C3%87%C3%83O.exe/AERON.apk">↓ AERON PARA ANDROID</a>
-<a class="btn alt" href="https://github.com/PAPpython/aeron/raw/refs/heads/main/APLICA%C3%87%C3%83O.exe/Authenticador%20AERON.apk">📲Authenticador AERON Mobile</a>
+<a class="btn alt" href="/downloads/authenticador-aeron" download="Authenticador AERON.apk">📲Authenticador AERON Mobile</a>
 </div></header>
 <section class="content" id="historia"><h3>A ORIGEM DA MARCA</h3><h2>Uma ideia que começou em 1 de julho de 2024.</h2>
 <p>A ideia que deu origem ao projeto AERON surgiu em 01/07/2024. Criada por Rúben Cordeiro, a AERON nasceu da vontade de desenvolver um hypercar original, reunindo referências de engenharia, estética e arquitetura automóvel num protótipo próprio. A visão é que, no futuro, este conceito possa inspirar uma construção real e uma marca com identidade própria.</p>
@@ -35202,6 +35202,43 @@ def aeron_confirm_account_data_correct(confirmed_user_id, issued_at, signature):
             "<h1 style='color:#d7bd69'>✓ Dados confirmados</h1><p>Obrigado! Registámos que confirmaste que os dados apresentados no email estão corretos.</p>"
             "<a href='/mobile' style='color:#d7bd69'>Voltar à AERON</a></main></body></html>"), 200
 
+
+# Download do Authenticador AERON: o ficheiro permanece na pasta do GitHub.
+@app.route("/downloads/authenticador-aeron", methods=["GET"])
+def aeron_download_authenticador_apk():
+    from flask import Response, stream_with_context
+    upstream = ("https://raw.githubusercontent.com/PAPpython/aeron/refs/heads/main/"
+                "APLICA%C3%87%C3%83O.exe/Authenticador%20AERON.apk")
+    try:
+        req = urllib.request.Request(upstream, headers={
+            "User-Agent": "AERON-Download/1.0",
+            "Accept": "application/octet-stream",
+        })
+        remote = urllib.request.urlopen(req, timeout=60)
+        first = remote.read(4)
+        if first != b"PK\x03\x04":
+            remote.close()
+            return "O ficheiro disponibilizado não é um APK válido.", 502
+        def chunks():
+            try:
+                yield first
+                while True:
+                    data = remote.read(64 * 1024)
+                    if not data:
+                        break
+                    yield data
+            finally:
+                remote.close()
+        response = Response(stream_with_context(chunks()),
+                            mimetype="application/vnd.android.package-archive")
+        response.headers["Content-Disposition"] = 'attachment; filename="Authenticador AERON.apk"'
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
+    except (urllib.error.URLError, OSError):
+        app.logger.exception("Falha ao obter o APK do Authenticador AERON")
+        return "Não foi possível descarregar o Authenticador AERON. Tenta novamente mais tarde.", 502
+
 if __name__ == "__main__":
     with app.app_context():
         db.create_all()
@@ -36095,7 +36132,7 @@ def aeron_authenticator_page(section="home"):
 <section id="setup" class="panel"><h2>Associar autenticador</h2><p class="muted">Guarda esta chave numa aplicação autenticadora. A futura app Android AERON poderá associar a conta através deste segredo ou do QR de configuração.</p><div id="secret" class="secret"></div><p class="small muted">Nome da conta: <span id="accountlabel"></span><br>Tipo: TOTP · SHA-1 · 6 dígitos · 30 segundos</p><label>Código apresentado pela aplicação</label><input id="setupcode" class="code" inputmode="numeric" maxlength="6" placeholder="000000"><button onclick="confirmSetup()">ATIVAR PROTEÇÃO</button><div id="setupmsg" class="msg"></div></section>
 <section id="disable-panel" class="panel"><h2>Desativar proteção 2FA</h2><p class="muted">Confirma a palavra-passe da conta. Serão enviados avisos para os emails associados.</p><label>Palavra-passe</label><input id="disable-password" type="password" autocomplete="current-password"><button onclick="disableProtection()">CONFIRMAR DESATIVAÇÃO</button><button class="secondary" onclick="showDashboard()">CANCELAR</button><div id="disable-msg" class="msg"></div></section>
 <section id="recovery-settings" class="panel"><h2>Recuperação da conta</h2><p class="muted">O novo email só fica ativo depois de confirmares a ligação recebida.</p><label>Email de recuperação</label><input id="recovery-email" type="email" autocomplete="email"><label>Palavra-passe da conta</label><input id="recovery-password" type="password" autocomplete="current-password"><button onclick="saveRecoveryEmail()">ADICIONAR / ALTERAR EMAIL</button><h3>Perguntas de recuperação</h3><div id="recovery-questions"></div><button class="secondary" onclick="addRecoveryQuestion()">+ ADICIONAR PERGUNTA</button><button onclick="saveRecoveryQuestions()">GUARDAR PERGUNTAS</button><button class="secondary" onclick="showDashboard()">VOLTAR</button><div id="recovery-settings-msg" class="msg"></div></section>
-<section id="mobile-setup" class="panel"><h2>Ativar na aplicação móvel</h2><p class="muted">Abre o Authenticador AERON no telemóvel, escolhe Iniciar sem conta e obtém o código de associação. Introduz esse código na área Associar um novo dispositivo. A proteção só deve ser ativada num dispositivo que controlas.</p><a href="https://github.com/PAPpython/aeron/raw/refs/heads/main/APLICA%C3%87%C3%83O.exe/Authenticador%20AERON.apk">Descarregar Authenticador AERON (Android)</a><button onclick="showDashboard()">CONTINUAR PARA ASSOCIAÇÃO</button></section>
+<section id="mobile-setup" class="panel"><h2>Ativar na aplicação móvel</h2><p class="muted">Abre o Authenticador AERON no telemóvel, escolhe Iniciar sem conta e obtém o código de associação. Introduz esse código na área Associar um novo dispositivo. A proteção só deve ser ativada num dispositivo que controlas.</p><a href="/downloads/authenticador-aeron" download="Authenticador AERON.apk">Descarregar Authenticador AERON (Android)</a><button onclick="showDashboard()">CONTINUAR PARA ASSOCIAÇÃO</button></section>
 <section id="recovery" class="panel"><h2>Códigos de recuperação</h2><p class="muted">Guarda estes códigos fora do telemóvel. Cada código só pode ser utilizado uma vez.</p><div id="recoverycodes" class="secret" style="font-size:14px;line-height:2"></div><button onclick="showDashboard()">JÁ GUARDEI OS CÓDIGOS</button></section>
 <nav class="auth-nav" aria-label="Navegação"><button onclick="authTab('home')">⌂<small>Início</small></button><button onclick="authTab('notifications')">♧<small>Notificações</small></button><button onclick="authTab('sessions')">▣<small>Sessões</small></button><button onclick="authTab('activity')">◷<small>Atividades</small></button></nav>
 </main><script>
