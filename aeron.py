@@ -3396,7 +3396,7 @@ footer{padding:45px 25px;text-align:center;color:#9aa9bd;line-height:1.9}footer 
 <div class="download-actions">
 <a class="btn" href="https://github.com/PAPpython/aeron/releases/download/v0.1/AERON.exe">↓ AERON PARA WINDOWS</a>
 <a class="btn alt" href="https://github.com/PAPpython/aeron/raw/refs/heads/main/APLICA%C3%87%C3%83O.exe/AERON.apk">↓ AERON PARA ANDROID</a>
-<a class="btn alt" href="https://github.com/PAPpython/aeron/raw/refs/heads/main/APLICA%C3%87%C3%83O.exe/Authenticador%20AERON.apk">📲Authenticador AERON</a>
+<a class="btn alt" href="https://github.com/PAPpython/aeron/raw/refs/heads/main/APLICA%C3%87%C3%83O.exe/Authenticador%20AERON.apk">📲 Instalar Authenticador AERON</a>
 </div></header>
 <section class="content" id="historia"><h3>A ORIGEM DA MARCA</h3><h2>Uma ideia que começou em 1 de julho de 2024.</h2>
 <p>A ideia que deu origem ao projeto AERON surgiu em 01/07/2024. Criada por Rúben Cordeiro, a AERON nasceu da vontade de desenvolver um hypercar original, reunindo referências de engenharia, estética e arquitetura automóvel num protótipo próprio. A visão é que, no futuro, este conceito possa inspirar uma construção real e uma marca com identidade própria.</p>
@@ -10509,7 +10509,24 @@ def aeron_admin_manage_sponsors():
 def aeron_desktop_switch_account():
     if not mobile_user_atual():
         return redirect("/mobile" if request.path.startswith("/mobile/") else ("/pc" if request.path.startswith("/pc/") else "/web"))
-    return render_template_string(r'''<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Trocar de conta</title><body style="background:#080d18;color:#edf4ff;font-family:Arial;padding:30px"><main style="max-width:460px;margin:8vh auto;background:#101d30;border:1px solid #36547a;border-radius:18px;padding:24px"><img src="/static/LOGO/AERON.png" style="width:65px"><h1>Trocar de conta</h1><p style="color:#9eafc7">Escolhe ou introduz o nome de utilizador e volta a autenticar-te. Por segurança, as palavras-passe nunca ficam guardadas neste dispositivo.</p><form id="switch-form"><label>Contas usadas neste dispositivo<select id="switch-saved-account" style="display:block;width:100%;padding:12px;margin:8px 0;background:#081322;color:white;border:1px solid #475569;border-radius:8px"><option value="">Escolher uma conta guardada...</option></select></label><label>Utilizador ou email<input id="switch-user" required autocomplete="username" style="display:block;width:100%;padding:12px;margin:8px 0;background:#081322;color:white;border:1px solid #475569;border-radius:8px"></label><label>Palavra-passe<input id="switch-pass" type="password" required autocomplete="current-password" style="display:block;width:100%;padding:12px;margin:8px 0;background:#081322;color:white;border:1px solid #475569;border-radius:8px"></label><label><input id="switch-remember" type="checkbox" checked> Manter sessão iniciada</label><button style="width:100%;padding:13px;margin-top:14px;background:#d7b85f;border:0;border-radius:9px;font-weight:900">Entrar nesta conta</button></form><p id="switch-error" style="color:#ffaaaa"></p><a id="switch-cancel" href="/web/home" style="color:#e7c96d">Cancelar</a></main><script>(function(){const select=document.getElementById('switch-saved-account');try{const list=JSON.parse(localStorage.getItem('aeron_saved_accounts')||'[]');for(const name of list){const o=document.createElement('option');o.value=name;o.textContent=name;select.appendChild(o)}}catch(e){}select.addEventListener('change',()=>{document.getElementById('switch-user').value=select.value})})();const aeronHome=location.pathname.startsWith('/mobile/')?'/mobile/home':(location.pathname.startsWith('/pc/')?'/pc/home':'/web/home');document.getElementById('switch-cancel').href=aeronHome;document.getElementById('switch-form').addEventListener('submit',async e=>{e.preventDefault();const out=document.getElementById('switch-error');try{const r=await fetch('/login',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:document.getElementById('switch-user').value,password:document.getElementById('switch-pass').value,remember_me:document.getElementById('switch-remember').checked,platform:'AERON '+(location.pathname.startsWith('/mobile/')?'Mobile':(location.pathname.startsWith('/pc/')?'Tkinter':'Desktop'))+' · Troca de conta'})});const d=await r.json();if(!r.ok||d.status!=='ok')throw new Error(d.msg||'Não foi possível iniciar sessão.');try{const list=JSON.parse(localStorage.getItem('aeron_saved_accounts')||'[]');const name=String(d.username||document.getElementById('switch-user').value).trim();localStorage.setItem('aeron_saved_accounts',JSON.stringify([name,...list.filter(x=>String(x).toLowerCase()!==name.toLowerCase())].slice(0,5)))}catch(e){}location.href=aeronHome}catch(x){out.textContent=x.message}});</script></body></html>''')
+    return render_template_string(r'''<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Trocar de conta</title><body style="background:#080d18;color:#edf4ff;font-family:Arial;padding:30px"><main style="max-width:460px;margin:8vh auto;background:#101d30;border:1px solid #36547a;border-radius:18px;padding:24px"><img src="/static/LOGO/AERON.png" style="width:65px"><h1>Trocar de conta</h1><p style="color:#9eafc7">Escolhe ou introduz o nome de utilizador e volta a autenticar-te. Por segurança, as palavras-passe nunca ficam guardadas neste dispositivo.</p><form id="switch-form"><label>Contas usadas neste dispositivo<select id="switch-saved-account" style="display:block;width:100%;padding:12px;margin:8px 0;background:#081322;color:white;border:1px solid #475569;border-radius:8px"><option value="">Escolher uma conta guardada...</option></select></label><label>Utilizador ou email<input id="switch-user" required autocomplete="username" style="display:block;width:100%;padding:12px;margin:8px 0;background:#081322;color:white;border:1px solid #475569;border-radius:8px"></label><label>Palavra-passe<input id="switch-pass" type="password" required autocomplete="current-password" style="display:block;width:100%;padding:12px;margin:8px 0;background:#081322;color:white;border:1px solid #475569;border-radius:8px"></label><label><input id="switch-remember" type="checkbox" checked> Manter sessão iniciada</label><button style="width:100%;padding:13px;margin-top:14px;background:#d7b85f;border:0;border-radius:9px;font-weight:900">Entrar nesta conta</button></form><p id="switch-error" style="color:#ffaaaa"></p><a id="switch-cancel" href="/web/home" style="color:#e7c96d">Cancelar</a></main><script>(function(){const select=document.getElementById('switch-saved-account');try{const list=JSON.parse(localStorage.getItem('aeron_saved_accounts')||'[]');for(const name of list){const o=document.createElement('option');o.value=name;o.textContent=name;select.appendChild(o)}}catch(e){}select.addEventListener('change',()=>{document.getElementById('switch-user').value=select.value})})();async function aeronWaitApproval(data, message) {
+ const deadline=Date.now()+Math.min(Number(data.expires_in)||300,300)*1000;
+ message.textContent='A aguardar aprovação no Authenticador AERON…';
+ while(Date.now()<deadline){
+  await new Promise(resolve=>setTimeout(resolve,2000));
+  const r=await fetch('/api/authenticator/challenge/status',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({challenge:data.challenge})});
+  const d=await r.json();
+  if(!r.ok)throw new Error(d.msg||'Pedido expirado. Inicia sessão novamente.');
+  if(d.status==='rejected')throw new Error('Pedido recusado no autenticador.');
+  if(d.status==='approved'){
+   const v=await fetch('/api/authenticator/challenge/verify',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({challenge:data.challenge,code:''})});
+   const result=await v.json(); if(!v.ok||result.status!=='ok')throw new Error(result.msg||'Não foi possível concluir o login.');
+   return result;
+  }
+ }
+ throw new Error('Pedido expirado. Inicia sessão novamente.');
+}
+const aeronHome=location.pathname.startsWith('/mobile/')?'/mobile/home':(location.pathname.startsWith('/pc/')?'/pc/home':'/web/home');document.getElementById('switch-cancel').href=aeronHome;document.getElementById('switch-form').addEventListener('submit',async e=>{e.preventDefault();const out=document.getElementById('switch-error');try{const r=await fetch('/login',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:document.getElementById('switch-user').value,password:document.getElementById('switch-pass').value,remember_me:document.getElementById('switch-remember').checked,platform:'AERON '+(location.pathname.startsWith('/mobile/')?'Mobile':(location.pathname.startsWith('/pc/')?'Tkinter':'Desktop'))+' · Troca de conta'})});let d=await r.json();if(r.ok&&d.status==='2fa_required')d=await aeronWaitApproval(d,out);if(!r.ok||d.status!=='ok')throw new Error(d.msg||'Não foi possível iniciar sessão.');try{const list=JSON.parse(localStorage.getItem('aeron_saved_accounts')||'[]');const name=String(d.username||document.getElementById('switch-user').value).trim();localStorage.setItem('aeron_saved_accounts',JSON.stringify([name,...list.filter(x=>String(x).toLowerCase()!==name.toLowerCase())].slice(0,5)))}catch(e){}location.href=d.onboarding_required?'/onboarding/referral':'/session/confirm?next='+encodeURIComponent(aeronHome)}catch(x){out.textContent=x.message}});</script></body></html>''')
 
 @app.route("/admin/tickets")
 
@@ -17671,6 +17688,24 @@ def qr_login_authorize(token):
             }
 
             // ==========================================
+async function aeronWaitApproval(data, message) {
+ const deadline=Date.now()+Math.min(Number(data.expires_in)||300,300)*1000;
+ message.textContent='A aguardar aprovação no Authenticador AERON…';
+ while(Date.now()<deadline){
+  await new Promise(resolve=>setTimeout(resolve,2000));
+  const r=await fetch('/api/authenticator/challenge/status',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({challenge:data.challenge})});
+  const d=await r.json();
+  if(!r.ok)throw new Error(d.msg||'Pedido expirado. Inicia sessão novamente.');
+  if(d.status==='rejected')throw new Error('Pedido recusado no autenticador.');
+  if(d.status==='approved'){
+   const v=await fetch('/api/authenticator/challenge/verify',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({challenge:data.challenge,code:''})});
+   const result=await v.json(); if(!v.ok||result.status!=='ok')throw new Error(result.msg||'Não foi possível concluir o login.');
+   return result;
+  }
+ }
+ throw new Error('Pedido expirado. Inicia sessão novamente.');
+}
+
             // LOGIN NO TELEMÓVEL
             // ==========================================
 
@@ -17722,7 +17757,8 @@ def qr_login_authorize(token):
                             }
                         );
 
-                        const data = await response.json();
+                        let data = await response.json();
+                        if(response.ok && data.status === "2fa_required") data = await aeronWaitApproval(data, message);
 
                         if (
                             !response.ok ||
@@ -17747,7 +17783,7 @@ def qr_login_authorize(token):
                             window.location.href = "/onboarding/referral";
                             return;
                         }
-                        await checkAccount();
+                        window.location.replace("/session/confirm?next=" + encodeURIComponent("/mobile/home"));
 
                     } catch (error) {
 
@@ -19854,6 +19890,24 @@ def aeron_mobile():
                 }
             });
 
+async function aeronWaitApproval(data, message) {
+ const deadline=Date.now()+Math.min(Number(data.expires_in)||300,300)*1000;
+ message.textContent='A aguardar aprovação no Authenticador AERON…';
+ while(Date.now()<deadline){
+  await new Promise(resolve=>setTimeout(resolve,2000));
+  const r=await fetch('/api/authenticator/challenge/status',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({challenge:data.challenge})});
+  const d=await r.json();
+  if(!r.ok)throw new Error(d.msg||'Pedido expirado. Inicia sessão novamente.');
+  if(d.status==='rejected')throw new Error('Pedido recusado no autenticador.');
+  if(d.status==='approved'){
+   const v=await fetch('/api/authenticator/challenge/verify',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({challenge:data.challenge,code:''})});
+   const result=await v.json(); if(!v.ok||result.status!=='ok')throw new Error(result.msg||'Não foi possível concluir o login.');
+   return result;
+  }
+ }
+ throw new Error('Pedido expirado. Inicia sessão novamente.');
+}
+
             async function aeronReenviarConfirmacaoPrincipal() {
                 const identifier = document.getElementById("username").value.trim();
                 const messageNode = document.getElementById("message");
@@ -19893,6 +19947,9 @@ def aeron_mobile():
                     try { data = responseText ? JSON.parse(responseText) : {}; }
                     catch (_) { throw new Error("O servidor devolveu uma resposta inválida (HTTP " + response.status + "). Verifica os registos do servidor."); }
 
+                    if(response.ok && data.status === "2fa_required") {
+                        data = await aeronWaitApproval(data, message);
+                    }
                     if (!response.ok || data.status !== "ok") {
 
                         const mensagens = {
@@ -19920,7 +19977,7 @@ def aeron_mobile():
                     document.getElementById("password").value = "";
 
                     const destino = desktopMode ? "/web/home" : "/mobile/home";
-                    window.location.replace("/session/confirm?next=" + encodeURIComponent(destino));
+                    window.location.replace(data.onboarding_required ? "/onboarding/referral" : "/session/confirm?next=" + encodeURIComponent(destino));
 
                 } catch (error) {
 
@@ -35994,7 +36051,14 @@ def _aeron_auth_complete_login(user, platform="AERON Authenticator", remember_me
     session["user_id"] = user.id
     session["session_token"] = token
     session["security_user"] = user.id
-    session["aeron_ui_mode"] = "mobile"
+    platform_name = str(platform or "").lower()
+    if "tkinter" in platform_name or "native" in platform_name:
+        session["aeron_ui_mode"] = "tkinter"
+        session["aeron_tkinter_native"] = True
+    elif "pc" in platform_name or "desktop" in platform_name or "web" in platform_name:
+        session["aeron_ui_mode"] = "desktop"
+    else:
+        session["aeron_ui_mode"] = "mobile"
     session.permanent = bool(remember_me)
     try:
         if "_aeron_notify_login" in globals():
@@ -36008,7 +36072,8 @@ def _aeron_auth_user_payload(user, session_token):
     return {
         "status": "ok", "id": user.id, "username": user.username, "email": user.email,
         "avatar": getattr(user, "avatar", None), "role": getattr(user, "role", "user"),
-        "session_token": session_token, "authenticator_enabled": _aeron_authenticator_is_enabled(user)
+        "session_token": session_token, "authenticator_enabled": _aeron_authenticator_is_enabled(user),
+        "onboarding_required": (AeronOnboardingReferral.query.filter_by(user_id=user.id, completed=True).first() is None) if "AeronOnboardingReferral" in globals() else False
     }
 
 
@@ -36046,7 +36111,8 @@ async function init(){await refreshCSRF();if(challengeToken){show('challenge');}
 function show(id){document.querySelectorAll('.panel').forEach(x=>x.classList.remove('active'));document.getElementById(id).classList.add('active')}
 async function api(url,body){const r=await fetch(url,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify(body||{})});const d=await r.json().catch(()=>({msg:'Resposta inválida do servidor.'}));if(!r.ok)throw new Error(d.msg||'Não foi possível concluir.');return d}
 async function claimPairCode(){const m=document.getElementById('pairclaimmsg');m.textContent='A associar dispositivo…';try{const d=await api('/api/authenticator/pair/claim',{code:document.getElementById('pairclaimcode').value});m.textContent=d.msg||'Dispositivo associado e proteção 2FA ativada.';await loadStatus();}catch(e){m.textContent=e.message}}
-async function login(){const m=document.getElementById('loginmsg');m.textContent='A validar…';try{const d=await api('/api/authenticator/login',{username:document.getElementById('identity').value,password:document.getElementById('password').value});if(d.two_factor_required){challengeToken=d.challenge;show('challenge');return;}await checkAuthenticatorPinGate();}catch(e){m.textContent=e.message}}
+async function login(){const m=document.getElementById('loginmsg');m.textContent='A validar…';try{const d=await api('/api/authenticator/login',{username:document.getElementById('identity').value,password:document.getElementById('password').value});if(d.two_factor_required){challengeToken=d.challenge;show('challenge');await waitForAuthenticatorApproval(challengeToken);return;}await checkAuthenticatorPinGate();}catch(e){m.textContent=e.message}}
+async function waitForAuthenticatorApproval(token){const m=document.getElementById('challengemsg');m.textContent='A aguardar aprovação…';const until=Date.now()+300000;while(challengeToken===token&&Date.now()<until){await new Promise(r=>setTimeout(r,2000));if(challengeToken!==token)return;try{const d=await api('/api/authenticator/challenge/status',{challenge:token});if(d.status==='approved'){document.getElementById('totp').value='';await verifyChallenge();return;}if(d.status==='rejected'){m.textContent='Pedido recusado.';challengeToken='';return;}}catch(e){m.textContent=e.message;challengeToken='';return;}}if(challengeToken===token)m.textContent='Pedido expirado. Inicia sessão novamente.';}
 async function verifyChallenge(){const m=document.getElementById('challengemsg');m.textContent='A verificar…';try{await api('/api/authenticator/challenge/verify',{challenge:challengeToken,code:document.getElementById('totp').value});challengeToken='';await checkAuthenticatorPinGate();}catch(e){m.textContent=e.message}}
 async function checkApproval(){const m=document.getElementById('challengemsg');m.textContent='A verificar autorização…';try{const d=await api('/api/authenticator/challenge/status',{challenge:challengeToken});if(d.status==='approved'){document.getElementById('totp').value='';await verifyChallenge();}else if(d.status==='rejected'){m.textContent='O pedido foi recusado.';}else{m.textContent='Ainda está pendente. Aprova o pedido na aplicação autenticadora.';}}catch(e){m.textContent=e.message}}
 async function checkAuthenticatorPinGate(){try{const r=await fetch('/api/authenticator/pin/status',{credentials:'same-origin',cache:'no-store'});const d=await r.json();if(!r.ok){show('login');return;}if(!d.configured){show('pin-setup');return;}if(!d.verified){show('pin-unlock');return;}await loadStatus();applyAuthenticatorPage();}catch(e){show('login')}}
