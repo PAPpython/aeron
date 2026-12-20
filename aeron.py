@@ -10347,7 +10347,6 @@ Estatísticas Admin</button></div>
 Respostas de formulário</button></div>
 <div class="card"><button onclick="location.href='/admin/aeron/candidaturas'">📝 Respostas formulário verificado / criador de conteúdo</button></div>
 <div class="card"><button onclick="location.href='/admin/avisos-comunidade'">📢 Enviar aviso à comunidade</button></div>
-<div class="card"><button style="background:#b42332;border:2px solid #ef4444" onclick="location.href='/admin/aeron/moderation-words'">🚫 Palavras proibidas/restritas</button></div>
 
 </div><div id="notice" class="notice" role="status"></div></main>
 <script>
@@ -23395,6 +23394,8 @@ def aeron_mobile_home():
                         Segurança da conta
                     </h3>
 
+                    <button class="publish-button" type="button" style="width:100%;margin-bottom:10px" onclick="window.location.href='/authenticator'">🔐 Ativar / gerir autenticação de dois fatores</button>
+                    <a class="publish-button" href="https://github.com/PAPpython/aeron/raw/refs/heads/main/APLICA%C3%87%C3%83O.exe/AERON.apk" style="display:block;width:100%;box-sizing:border-box;margin-bottom:12px;text-align:center;text-decoration:none;background:#172b43;color:#dce9f8;border:1px solid #45617f">📲 Descarregar aplicação AERON (Android)</a>
                     <button class="publish-button"
                             style="width:100%;margin-bottom:12px"
                             onclick="alterarPassword()">
@@ -24334,7 +24335,7 @@ def aeron_mobile_home():
                             const like=document.createElement("button"); like.type="button"; like.style.cssText=buttonStyle; like.textContent=(c.liked_by_me?"♥":"♡")+" Gostar · "+(Number(c.likes)||0); like.onclick=async()=>{try{const rr=await fetch("/comments/"+encodeURIComponent(c.id)+"/like",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({})});const dd=await rr.json();if(!rr.ok)throw Error(dd.error||"Não foi possível curtir.");await load()}catch(e){alert(e.message)}}; actions.appendChild(like);
                             const react=document.createElement("button"); react.type="button"; react.style.cssText=buttonStyle; react.textContent=c.my_reaction?"☺ "+c.my_reaction:"☺ Reagir"; react.onclick=()=>{const old=item.querySelector(".aeron-comment-reaction-picker");if(old){old.remove();return;}const picker=document.createElement("div");picker.className="aeron-comment-reaction-picker";picker.style.cssText="display:flex;gap:5px;flex-wrap:wrap;margin-top:6px";["👍","❤️","😂","😮","😢","🙏","🔥","👏","😍","🎉"].forEach(emoji=>{const b=document.createElement("button");b.type="button";b.textContent=emoji;b.style.cssText=buttonStyle+"font-size:18px";b.onclick=async()=>{try{const rr=await fetch("/comments/"+encodeURIComponent(c.id)+"/reaction",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({emoji})});const dd=await rr.json();if(!rr.ok)throw Error(dd.error||"Não foi possível reagir.");await load()}catch(e){alert(e.message)}};picker.appendChild(b)});const remove=document.createElement("button");remove.type="button";remove.textContent="× Remover";remove.style.cssText=buttonStyle;remove.onclick=async()=>{try{const rr=await fetch("/comments/"+encodeURIComponent(c.id)+"/reaction",{method:"DELETE",credentials:"same-origin"});if(!rr.ok)throw Error("Não foi possível remover a reação.");await load()}catch(e){alert(e.message)}};picker.appendChild(remove);item.appendChild(picker)}; actions.appendChild(react);
                             const reply=document.createElement("button"); reply.type="button"; reply.style.cssText=buttonStyle; reply.textContent="↩ Responder"; reply.onclick=()=>{replyParentId=c.id;replyNotice.style.display="block";replyNotice.textContent="A responder a @"+(c.autor?.username||"utilizador")+" · ";const cancel=document.createElement("button");cancel.type="button";cancel.textContent="Cancelar";cancel.style.cssText=buttonStyle;cancel.onclick=()=>{replyParentId=null;replyNotice.style.display="none"};replyNotice.appendChild(cancel);input.focus()}; actions.appendChild(reply);
-                            if(c.can_delete){const del=document.createElement("button");del.type="button";del.style.cssText=buttonStyle+"color:#ffb4b4;border-color:#78434a";del.textContent="🗑 Apagar";del.onclick=async()=>{if(!confirm("Queres apagar este comentário? As respostas associadas também serão apagadas."))return;try{const rr=await fetch("/comments/"+encodeURIComponent(c.id),{method:"DELETE",credentials:"same-origin"});const dd=await rr.json();if(!rr.ok)throw Error(dd.error||"Não foi possível apagar.");if(String(replyParentId)===String(c.id)){replyParentId=null;replyNotice.style.display="none"}await load();await carregarFeed()}catch(e){alert(e.message)}};actions.appendChild(del)}
+                            if(c.can_delete){const del=document.createElement("button");del.type="button";del.style.cssText=buttonStyle+"color:#ffb4b4;border-color:#78434a";del.textContent="🗑 Apagar";del.onclick=async()=>{if(!await aeronDialogo({titulo:"Apagar comentário",texto:"As respostas associadas também serão apagadas. Queres continuar?",botoes:[{label:"Cancelar",value:null},{label:"Apagar comentário",value:true,primary:true}]}))return;try{const rr=await fetch("/comments/"+encodeURIComponent(c.id),{method:"DELETE",credentials:"same-origin"});const dd=await rr.json();if(!rr.ok)throw Error(dd.error||"Não foi possível apagar.");if(String(replyParentId)===String(c.id)){replyParentId=null;replyNotice.style.display="none"}await load();await carregarFeed()}catch(e){alert(e.message)}};actions.appendChild(del)}
                             item.appendChild(actions); list.appendChild(item);
                             (children.get(String(c.id))||[]).forEach(child=>render(child,depth+1));
                         };
@@ -24409,8 +24410,12 @@ def aeron_mobile_home():
 
                     if (!publicacoes.length) {
 
-                        feed.innerHTML =
-                            '<div class="empty">Ainda não existem publicações.</div>';
+                        const diaAeron = new Date().toLocaleDateString("en-CA");
+                        const chaveAvisoPublicar = "aeron-hide-publish-reminder-" + diaAeron;
+                        const avisoPublicar = localStorage.getItem(chaveAvisoPublicar) !== "1"
+                            ? '<aside id="aeron-publish-reminder" style="position:relative;margin:0 0 12px;padding:15px 48px 15px 16px;border:1px solid #b99a4e;border-radius:14px;background:linear-gradient(135deg,#252013,#111d30);color:#f4e5b7"><button type="button" aria-label="Fechar aviso" title="Fechar até amanhã" onclick="(function(){localStorage.setItem(\'aeron-hide-publish-reminder-\'+new Date().toLocaleDateString(\'en-CA\'),\'1\');document.getElementById(\'aeron-publish-reminder\')?.remove()})()" style="position:absolute;right:10px;top:8px;border:0;background:transparent;color:#f4e5b7;font-size:23px;cursor:pointer">×</button><strong style="display:block;margin-bottom:5px">✨ Ainda não fizeste a tua publicação de hoje?</strong><span style="font-size:13px;line-height:1.5">Partilha algo com a comunidade AERON e podes ganhar 500 moedas.</span><div style="margin-top:10px"><button type="button" onclick="mostrarCriar()" style="padding:8px 13px;border:0;border-radius:8px;background:#d4af37;color:#101827;font-weight:800;cursor:pointer">＋ Criar publicação</button></div></aside>'
+                            : "";
+                        feed.innerHTML = avisoPublicar + '<div class="empty">Ainda não existem publicações.</div>';
 
                         document.getElementById("profile-post-count").textContent = "0";
 
@@ -25142,11 +25147,8 @@ def aeron_mobile_home():
 
             async function apagarPublicacao(postId) {
 
-                if (!confirm(
-                    "Tens a certeza que queres apagar esta publicação?"
-                )) {
-                    return;
-                }
+                const confirmarApagar = await aeronDialogo({titulo:"Apagar publicação",texto:"Tens a certeza de que queres apagar esta publicação? Esta ação não pode ser desfeita.",botoes:[{label:"Cancelar",value:null},{label:"Apagar publicação",value:true,primary:true}]});
+                if (!confirmarApagar) return;
 
                 try {
 
@@ -25991,7 +25993,7 @@ def aeron_mobile_home():
             async function enviarReacaoMensagemAeron(id,emoji,remover){const r=await fetch("/messages/"+encodeURIComponent(id)+"/reaction",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({user_id:utilizador.id,emoji:emoji||"👍",remove:!!remover})});const d=await r.json();if(!r.ok)alert(d.error||"Não foi possível atualizar a reação.");else await carregarHistoricoConversa();}
             function alternarSeletorReacao(id,actions,atual){const old=actions.parentElement.querySelector(".aeron-reaction-picker");if(old){old.remove();return;}const picker=document.createElement("div");picker.className="aeron-reaction-picker";AERON_MESSAGE_EMOJIS.forEach(emoji=>{const b=document.createElement("button");b.type="button";b.textContent=emoji;b.title=emoji;if(emoji===atual)b.classList.add("active");b.onclick=()=>enviarReacaoMensagemAeron(id,emoji,emoji===atual);picker.appendChild(b);});actions.parentElement.appendChild(picker);}
             function alternarOpcoesApagar(id,minha,actions){const old=actions.parentElement.querySelector(".aeron-delete-pop");if(old){old.remove();return;}const pop=document.createElement("div");pop.className="aeron-delete-pop";const mine=document.createElement("button");mine.type="button";mine.textContent="Apagar para mim";mine.onclick=()=>apagarMensagemAeron(id,false);pop.appendChild(mine);if(minha){const all=document.createElement("button");all.type="button";all.textContent="Apagar para todos";all.onclick=()=>apagarMensagemAeron(id,true);pop.appendChild(all);}actions.parentElement.appendChild(pop);}
-            async function apagarMensagemAeron(id,todos){if(!confirm(todos?"Apagar esta mensagem para todos? Esta ação não pode ser desfeita.":"Apagar esta mensagem apenas para ti?"))return;const url="/messages/"+encodeURIComponent(id)+(todos?"/delete-for-everyone":"/delete-for-me");const r=await fetch(url,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({user_id:utilizador.id})});const d=await r.json();if(!r.ok)alert(d.error||"Não foi possível apagar.");else await carregarHistoricoConversa();}
+            async function apagarMensagemAeron(id,todos){if(!await aeronDialogo({titulo:"Apagar mensagem",texto:todos?"A mensagem será apagada para todos e esta ação não pode ser desfeita.":"A mensagem será apagada apenas para ti.",botoes:[{label:"Cancelar",value:null},{label:"Apagar mensagem",value:true,primary:true}]}))return;const url="/messages/"+encodeURIComponent(id)+(todos?"/delete-for-everyone":"/delete-for-me");const r=await fetch(url,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({user_id:utilizador.id})});const d=await r.json();if(!r.ok)alert(d.error||"Não foi possível apagar.");else await carregarHistoricoConversa();}
             async function enviarAnexoMensagem(input,tipo,viewOnce){if(!input.files||!input.files[0]||!conversaAtual)return;const fd=new FormData();fd.append("file",input.files[0]);fd.append("to_user_id",conversaAtual.id);fd.append("tipo",tipo);fd.append("view_once",viewOnce?"1":"0");try{const r=await fetch("/messages/upload",{method:"POST",credentials:"same-origin",body:fd});const d=await r.json();if(!r.ok)throw new Error(d.error||"Falha no envio.");input.value="";await carregarHistoricoConversa();}catch(e){alert(e.message||"Erro no envio do ficheiro.");}}
             let aeronRecordingStream=null,aeronRecordingChunks=[],aeronRecordingTimer=null,aeronRecordingStarted=0,aeronRecordingCancelled=false,aeronAudioContext=null,aeronAnalyser=null,aeronMeterTimer=null;
             function pararMedidorAeron(){if(aeronMeterTimer)clearInterval(aeronMeterTimer);aeronMeterTimer=null;if(aeronAudioContext){aeronAudioContext.close().catch(()=>{});aeronAudioContext=null;}aeronAnalyser=null;}
@@ -26020,11 +26022,11 @@ def aeron_mobile_home():
             });
 
 
-            function menuConversaPessoa(pessoa) {
+            async function menuConversaPessoa(pessoa) {
                 if (!pessoa || !pessoa.id) return;
                 conversaAtual = pessoa;
-                const escolha = prompt("Opções da conversa\\n1 · 🚩 Denunciar\\n2 · ⛔ Bloquear\\n3 · 🗑️ Apagar conversa\\nEscolhe 1, 2 ou 3:");
-                if (escolha === "1" || escolha === "2" || escolha === "3") menuConversaAeron(escolha);
+                const escolha=await aeronDialogo({titulo:"Opções da conversa",texto:"Escolhe a ação que pretendes realizar dentro da AERON.",botoes:[{label:"Cancelar",value:null},{label:"🚩 Denunciar",value:"1"},{label:"⛔ Bloquear",value:"2"},{label:"🗑 Apagar conversa",value:"3"}]});
+                if(escolha) await menuConversaAeron(escolha);
             }
 
             function alternarMenuAnexos() {
@@ -26038,14 +26040,14 @@ def aeron_mobile_home():
 
             async function menuConversaAeron(escolhaForcada) {
                 if (!conversaAtual) return;
-                const escolha = escolhaForcada || prompt("Opções da conversa:\\n1 — Denunciar utilizador\\n2 — Bloquear utilizador\\n3 — Apagar conversa\\nEscreve 1, 2 ou 3:");
+                const escolha=escolhaForcada;
                 if (escolha === "1") {
-                    const motivo = prompt("Indica o motivo da denúncia (obrigatório):");
-                    if (!motivo || motivo.trim().length < 5) { alert("O motivo é obrigatório (mínimo 5 caracteres)."); return; }
-                    const r=await fetch("/messages/report/"+Math.min(utilizador.id,conversaAtual.id)+"/"+Math.max(utilizador.id,conversaAtual.id),{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({user_id:utilizador.id,reason:motivo,context:"Denúncia iniciada a partir da conversa privada."})});
-                    const d=await r.json(); alert(r.ok ? "Denúncia enviada para revisão administrativa." : (d.error||"Não foi possível denunciar."));
-                } else if (escolha === "2") await bloquearConversaAtual();
-                else if (escolha === "3") { if(confirm("Apagar esta conversa apenas para ti?")) { const r=await fetch("/messages/conversation/"+conversaAtual.id+"/delete-for-me",{method:"POST",credentials:"same-origin"}); const d=await r.json(); if(!r.ok) alert(d.error||"Não foi possível apagar."); else {fecharConversa();carregarMensagens("accepted");} } }
+                    const dados=await aeronDialogo({titulo:"Denunciar conversa",texto:"Explica à equipa AERON o motivo da denúncia. A conversa será analisada pela moderação.",campos:[{name:"motivo",label:"Motivo da denúncia",multiline:true,required:true,maxLength:1000}],botoes:[{label:"Cancelar",value:null},{label:"Enviar denúncia",value:true,primary:true}]});
+                    if(!dados||dados.motivo.trim().length<5)return;
+                    const r=await fetch("/messages/report/"+Math.min(utilizador.id,conversaAtual.id)+"/"+Math.max(utilizador.id,conversaAtual.id),{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({user_id:utilizador.id,reason:dados.motivo,context:"Denúncia iniciada a partir da conversa privada."})});
+                    const d=await r.json();await aeronDialogo({titulo:r.ok?"Denúncia enviada":"Erro na denúncia",texto:r.ok?"A denúncia foi enviada para revisão pela equipa AERON.":(d.error||"Não foi possível denunciar."),botoes:[{label:"Fechar",value:null}]});
+                } else if (escolha === "2") await bloquearConversaAtual(true);
+                else if (escolha === "3") { const ok=await aeronDialogo({titulo:"Apagar conversa",texto:"A conversa será apagada apenas para ti. A outra pessoa continuará a ter acesso ao respetivo histórico.",botoes:[{label:"Cancelar",value:null},{label:"Apagar conversa",value:true,primary:true}]});if(ok){const r=await fetch("/messages/conversation/"+conversaAtual.id+"/delete-for-me",{method:"POST",credentials:"same-origin"});const d=await r.json();if(!r.ok)await aeronDialogo({titulo:"Erro",texto:d.error||"Não foi possível apagar.",botoes:[{label:"Fechar",value:null}]});else{fecharConversa();carregarMensagens("accepted");}} }
             }
 
             async function abrirMediaUnica(id) {
@@ -26053,8 +26055,9 @@ def aeron_mobile_home():
                 try { const r=await fetch("/messages/"+encodeURIComponent(id)+"/open-once",{method:"POST",credentials:"same-origin"}); const d=await r.json(); if(!r.ok) throw new Error(d.error||"Conteúdo indisponível."); if(janela){janela.opener=null;janela.location.href=d.url;} else if(d.url){alert("O navegador bloqueou a nova janela. Permite pop-ups para abrir a fotografia de visualização única.");} await carregarHistoricoConversa(); } catch(e){if(janela)janela.close();alert(e.message||"Não foi possível abrir.");}
             }
 
-            async function bloquearConversaAtual() {
-                if (!conversaAtual || !confirm("Queres bloquear este utilizador?")) return;
+            async function bloquearConversaAtual(confirmado=false) {
+                if (!conversaAtual) return;
+                if(!confirmado){const ok=await aeronDialogo({titulo:"Bloquear utilizador",texto:"Queres bloquear este utilizador? Poderás gerir os bloqueios nas definições de segurança.",botoes:[{label:"Cancelar",value:null},{label:"Bloquear",value:true,primary:true}]});if(!ok)return;}
                 try {
                     const r = await fetch("/users/" + encodeURIComponent(conversaAtual.id) + "/block", {
                         method:"POST", credentials:"same-origin",
@@ -26557,7 +26560,7 @@ def aeron_mobile_home():
                     const voice = document.createElement("button"); voice.className = "publish-button"; voice.style.background = "#263b57"; voice.style.color = "#f5d77e"; voice.textContent = "📞 Ligar"; voice.onclick = () => iniciarChamadaPrivada(p.id,"voice");
                     const video = document.createElement("button"); video.className = "publish-button"; video.style.background = "#263b57"; video.style.color = "#f5d77e"; video.textContent = "📹 Videochamada"; video.onclick = () => iniciarChamadaPrivada(p.id,"video");
                     const options=document.createElement("button");options.className="publish-button";options.style.background="#334155";options.style.color="white";options.textContent="⋮ Opções";
-                    options.onclick=async()=>{const choice=prompt("Escreve: SOBRE, BLOQUEAR ou DENUNCIAR");if(!choice)return;const c=choice.trim().toUpperCase();if(c==="SOBRE"){aboutDetails.open=true;aboutDetails.scrollIntoView({behavior:"smooth",block:"center"});return}if(c==="BLOQUEAR"){if(!confirm("Queres bloquear @"+p.username+"?"))return;const br=await fetch("/users/"+p.id+"/block",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({user_id:utilizador.id})});const bd=await br.json();if(!br.ok)alert(bd.error||"Não foi possível bloquear.");else{alert("Utilizador bloqueado.");mostrarFeed()}return}if(c==="DENUNCIAR"){const motivo=prompt("Indica o motivo da denúncia:");if(!motivo)return;const rr=await fetch("/users/"+p.id+"/report",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({user_id:utilizador.id,motivo})});const rd=await rr.json();alert(rd.error||"Denúncia enviada.");return}alert("Opção inválida.")};
+                    options.onclick=async()=>{const escolha=await aeronDialogo({titulo:"Opções do perfil",texto:"Escolhe uma ação para este membro.",botoes:[{label:"Cancelar",value:null},{label:"Sobre",value:"SOBRE"},{label:"Bloquear",value:"BLOQUEAR"},{label:"Denunciar",value:"DENUNCIAR"}]});if(!escolha)return;if(escolha==="SOBRE"){aboutDetails.open=true;aboutDetails.scrollIntoView({behavior:"smooth",block:"center"});return}if(escolha==="BLOQUEAR"){if(!await aeronDialogo({titulo:"Bloquear @"+p.username,texto:"Este membro deixará de poder interagir contigo diretamente.",botoes:[{label:"Cancelar",value:null},{label:"Bloquear",value:true,primary:true}]}))return;const br=await fetch("/users/"+p.id+"/block",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({user_id:utilizador.id})});const bd=await br.json();await aeronDialogo({titulo:br.ok?"Utilizador bloqueado":"Erro",texto:br.ok?"O utilizador foi bloqueado.":(bd.error||"Não foi possível bloquear."),botoes:[{label:"Fechar",value:null}]});if(br.ok)mostrarFeed();return}if(escolha==="DENUNCIAR"){const dados=await aeronDialogo({titulo:"Denunciar utilizador",texto:"Indica o motivo para a equipa de moderação analisar o perfil.",campos:[{name:"motivo",label:"Motivo",multiline:true,required:true,maxLength:1000}],botoes:[{label:"Cancelar",value:null},{label:"Enviar denúncia",value:true,primary:true}]});if(!dados)return;const rr=await fetch("/users/"+p.id+"/report",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({user_id:utilizador.id,motivo:dados.motivo})});const rd=await rr.json();await aeronDialogo({titulo:rr.ok?"Denúncia enviada":"Erro na denúncia",texto:rd.error||rd.msg||(rr.ok?"A denúncia foi enviada à equipa AERON.":"Não foi possível enviar a denúncia."),botoes:[{label:"Fechar",value:null}]});return}};
                     actions.append(follow,msg,voice,video,options); card.appendChild(actions);
                     if (!p.pode_ver_publicacoes) {
                         postsBox.innerHTML = '<div class="empty">Esta conta é privada. Tens de aguardar que o teu pedido seja aceite.</div>';
@@ -26925,75 +26928,31 @@ def aeron_mobile_home():
                 try{const r=await fetch('/api/aeron/profile/extra',{method:'PUT',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({external_links:links})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível guardar.');await carregarSobreMim();alert('Links atualizados.');}catch(e){alert(e.message)}
             }
 
+            // Diálogos nativos da AERON: formulários e confirmações dentro da própria interface.
+            function aeronDialogo({titulo, texto="", campos=[], botoes=[{label:"Cancelar",value:null},{label:"Confirmar",value:true,primary:true}]}) {
+                return new Promise(resolve => {
+                    const overlay=document.createElement("div");overlay.style.cssText="position:fixed;inset:0;z-index:100000;background:#020817d9;display:flex;align-items:center;justify-content:center;padding:18px";
+                    const panel=document.createElement("section");panel.style.cssText="width:min(460px,100%);max-height:90vh;overflow:auto;background:#101d30;border:1px solid #45617f;border-radius:18px;padding:22px;box-shadow:0 24px 80px #0009;color:#edf4ff;font-family:Arial,sans-serif";
+                    const h=document.createElement("h3");h.textContent=titulo;h.style.cssText="margin:0 0 8px;color:#e8c96f";panel.appendChild(h);
+                    if(texto){const p=document.createElement("p");p.textContent=texto;p.style.cssText="color:#aebed2;font-size:13px;line-height:1.5";panel.appendChild(p)}
+                    const values={};campos.forEach(c=>{const label=document.createElement("label");label.textContent=c.label;label.style.cssText="display:block;margin:12px 0 5px;font-size:12px;color:#c9d7e8";const el=c.multiline?document.createElement("textarea"):document.createElement("input");if(!c.multiline)el.type=c.type||"text";el.placeholder=c.placeholder||"";el.autocomplete=c.autocomplete||"off";el.required=!!c.required;el.maxLength=c.maxLength||500;el.style.cssText="display:block;box-sizing:border-box;width:100%;min-height:"+(c.multiline?"105px":"43px")+";padding:11px;border:1px solid #405776;border-radius:9px;background:#071321;color:#fff;font:14px Arial";label.appendChild(el);panel.appendChild(label);values[c.name]=el});
+                    const actions=document.createElement("div");actions.style.cssText="display:flex;justify-content:flex-end;gap:9px;flex-wrap:wrap;margin-top:18px";
+                    botoes.forEach(b=>{const btn=document.createElement("button");btn.type="button";btn.textContent=b.label;btn.style.cssText="padding:10px 15px;border:1px solid #45617f;border-radius:9px;background:"+(b.primary?"#d4af37":"#263b56")+";color:"+(b.primary?"#101827":"#edf4ff")+";font-weight:800;cursor:pointer";btn.onclick=()=>{const result={};for(const [k,v] of Object.entries(values)){if(v.required&&!v.value.trim()){v.focus();return}result[k]=v.value}overlay.remove();resolve(b.value===null?null:(b.value===true?result:b.value))};actions.appendChild(btn)});
+                    panel.appendChild(actions);overlay.appendChild(panel);overlay.addEventListener("click",e=>{if(e.target===overlay){overlay.remove();resolve(null)}});document.addEventListener("keydown",function esc(e){if(e.key==="Escape"&&overlay.isConnected){overlay.remove();resolve(null);document.removeEventListener("keydown",esc)}});document.body.appendChild(overlay);const first=Object.values(values)[0];if(first)first.focus();
+                });
+            }
+
             // =============================================
             // ALTERAR PALAVRA-PASSE
             // =============================================
-
             async function alterarPassword() {
-
-                const atual = prompt("Introduz a palavra-passe atual:");
-
-                if (atual === null) return;
-
-                const nova = prompt("Introduz a nova palavra-passe:");
-
-                if (nova === null) return;
-
-                const confirmar = prompt("Confirma a nova palavra-passe:");
-
-                if (confirmar === null) return;
-
-                if (nova !== confirmar) {
-
-                    alert("As palavras-passe não coincidem.");
-
-                    return;
-                }
-
-                if (nova.length < 8) {
-
-                    alert("A nova palavra-passe deve ter pelo menos 8 caracteres.");
-
-                    return;
-                }
-
-                try {
-
-                    const response = await fetch(
-                        "/mobile/change-password",
-                        {
-                            method: "POST",
-                            credentials: "same-origin",
-                            headers: {
-                                "Content-Type": "application/json"
-                            },
-                            body: JSON.stringify({
-                                old_password: atual,
-                                new_password: nova
-                            })
-                        }
-                    );
-
-                    const result = await response.json();
-
-                    if (!response.ok || result.status !== "ok") {
-
-                        alert(
-                            result.msg ||
-                            "Não foi possível alterar a palavra-passe."
-                        );
-
-                        return;
-                    }
-
-                    alert("Palavra-passe alterada com sucesso.");
-
-                } catch (error) {
-
-                    alert("Erro de ligação ao servidor.");
-                }
+                const dados=await aeronDialogo({titulo:"Alterar palavra-passe",texto:"Introduz a palavra-passe atual e escolhe uma nova palavra-passe segura.",campos:[{name:"atual",label:"Palavra-passe atual",type:"password",required:true},{name:"nova",label:"Nova palavra-passe",type:"password",required:true},{name:"confirmar",label:"Confirmar nova palavra-passe",type:"password",required:true}],botoes:[{label:"Cancelar",value:null},{label:"Guardar palavra-passe",value:true,primary:true}]});
+                if(!dados)return;
+                if(dados.nova!==dados.confirmar){await aeronDialogo({titulo:"Dados diferentes",texto:"As novas palavras-passe não coincidem.",botoes:[{label:"Fechar",value:null}]});return;}
+                if(dados.nova.length<8){await aeronDialogo({titulo:"Palavra-passe demasiado curta",texto:"A nova palavra-passe deve ter pelo menos 8 caracteres.",botoes:[{label:"Fechar",value:null}]});return;}
+                try{const response=await fetch("/mobile/change-password",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({old_password:dados.atual,new_password:dados.nova})});const result=await response.json();if(!response.ok||result.status!=="ok")throw new Error(result.msg||"Não foi possível alterar a palavra-passe.");await aeronDialogo({titulo:"Palavra-passe atualizada",texto:"A palavra-passe foi alterada com sucesso.",botoes:[{label:"Concluir",value:null}]});}
+                catch(error){await aeronDialogo({titulo:"Não foi possível alterar",texto:error.message||"Erro de ligação ao servidor.",botoes:[{label:"Fechar",value:null}]});}
             }
-
 
             // =============================================
             // ELIMINAR CONTA
@@ -27001,17 +26960,9 @@ def aeron_mobile_home():
 
             async function eliminarConta() {
 
-                const password = prompt(
-                    "Para confirmar, introduz a tua palavra-passe:"
-                );
-
-                if (password === null) return;
-
-                if (!confirm(
-                    "Tens a certeza que pretendes eliminar a tua conta?"
-                )) {
-                    return;
-                }
+                const confirmacaoConta = await aeronDialogo({titulo:"Eliminar conta",texto:"Esta operação desativa a tua conta. Introduz a palavra-passe e confirma apenas se tens a certeza.",campos:[{name:"password",label:"Palavra-passe",type:"password",required:true}],botoes:[{label:"Cancelar",value:null},{label:"Eliminar conta",value:true,primary:true}]});
+                if (!confirmacaoConta) return;
+                const password = confirmacaoConta.password;
 
                 try {
 
@@ -36037,7 +35988,7 @@ async function refreshPairCode(){if(!pairBrowserToken)return;try{const d=await a
 function cancelPairing(){if(pairPoll)clearInterval(pairPoll);pairBrowserToken='';show('login')}
 let csrf='',challengeToken=''' + _aeron_auth_json.dumps(challenge) + r''', pendingSecret='';
 async function refreshCSRF(){try{const r=await fetch('/api/csrf',{credentials:'same-origin',cache:'no-store'});const d=await r.json();csrf=d.csrf_token||'';}catch(e){csrf='';}}
-async function init(){await refreshCSRF();if(challengeToken){show('challenge');} }
+async function init(){await refreshCSRF();if(challengeToken){show('challenge');}else{await loadStatus();} }
 function show(id){document.querySelectorAll('.panel').forEach(x=>x.classList.remove('active'));document.getElementById(id).classList.add('active')}
 async function api(url,body){const r=await fetch(url,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify(body||{})});const d=await r.json().catch(()=>({msg:'Resposta inválida do servidor.'}));if(!r.ok)throw new Error(d.msg||'Não foi possível concluir.');return d}
 async function claimPairCode(){const m=document.getElementById('pairclaimmsg');m.textContent='A associar dispositivo…';try{const d=await api('/api/authenticator/pair/claim',{code:document.getElementById('pairclaimcode').value});m.textContent=d.msg||'Dispositivo associado e proteção 2FA ativada.';await loadStatus();}catch(e){m.textContent=e.message}}
@@ -36045,7 +35996,7 @@ async function login(){const m=document.getElementById('loginmsg');m.textContent
 async function verifyChallenge(){const m=document.getElementById('challengemsg');m.textContent='A verificar…';try{const d=await api('/api/authenticator/challenge/verify',{challenge:challengeToken,code:document.getElementById('totp').value});challengeToken='';showDashboard(d);}catch(e){m.textContent=e.message}}
 async function checkApproval(){const m=document.getElementById('challengemsg');m.textContent='A verificar autorização…';try{const d=await api('/api/authenticator/challenge/status',{challenge:challengeToken});if(d.status==='approved'){document.getElementById('totp').value='';await verifyChallenge();}else if(d.status==='rejected'){m.textContent='O pedido foi recusado.';}else{m.textContent='Ainda está pendente. Aprova o pedido na aplicação autenticadora.';}}catch(e){m.textContent=e.message}}
 async function showDashboard(d){show('dashboard');await refreshCSRF();await loadRequests();await loadSessions();await loadActivity();if(d){document.getElementById('account').textContent='Conta: @'+(d.username||'');document.getElementById('status').textContent=d.authenticator_enabled?'A proteção de dois fatores está ativa.':'A proteção de dois fatores ainda não está configurada.';document.getElementById('setupbtn').style.display=d.authenticator_enabled?'none':'block';}else{await loadStatus()}}
-async function loadStatus(){try{const r=await fetch('/api/authenticator/status',{credentials:'same-origin',cache:'no-store'});const d=await r.json();if(!r.ok)throw new Error(d.msg);document.getElementById('account').textContent='Conta: @'+d.username;document.getElementById('status').textContent=d.enabled?'A proteção de dois fatores está ativa.':'A proteção de dois fatores ainda não está configurada.';document.getElementById('setupbtn').style.display=d.enabled?'none':'block';}catch(e){show('login')}}
+async function loadStatus(){try{const r=await fetch('/api/authenticator/status',{credentials:'same-origin',cache:'no-store'});const d=await r.json();if(!r.ok)throw new Error(d.msg);document.getElementById('account').textContent='Conta: @'+d.username;document.getElementById('status').textContent=d.enabled?'A proteção de dois fatores está ativa.':'A proteção de dois fatores ainda não está configurada.';document.getElementById('setupbtn').style.display=d.enabled?'none':'block';show('dashboard');await loadRequests();await loadSessions();await loadActivity();}catch(e){show('login')}}
 async function loadRequests(){const el=document.getElementById('requests');try{const r=await fetch('/api/authenticator/requests',{credentials:'same-origin',cache:'no-store'});const d=await r.json();if(!r.ok)throw new Error(d.msg);el.innerHTML='';if(!d.requests.length){el.textContent='Sem pedidos pendentes.';return;}d.requests.forEach(item=>{const box=document.createElement('div');box.style.cssText='padding:12px;margin:8px 0;background:#071321;border:1px solid #294563;border-radius:12px';const title=document.createElement('b');title.textContent='Pedido de '+item.platform;const detail=document.createElement('p');detail.textContent='Recebido: '+item.created_at+' · IP: '+item.ip;const yes=document.createElement('button');yes.textContent='ACEITAR';yes.onclick=()=>respondRequest(item.id,'approve');const no=document.createElement('button');no.className='secondary';no.textContent='RECUSAR';no.onclick=()=>respondRequest(item.id,'reject');box.append(title,detail,yes,no);el.append(box);});}catch(e){el.textContent=e.message}}
 async function respondRequest(id,action){try{await api('/api/authenticator/requests/'+id+'/respond',{action});await loadRequests();}catch(e){document.getElementById('dashmsg').textContent=e.message}}
 async function loadSessions(){const el=document.getElementById('sessions');try{const r=await fetch('/api/authenticator/sessions',{credentials:'same-origin',cache:'no-store'});const d=await r.json();if(!r.ok)throw new Error(d.msg);el.innerHTML='';if(!d.sessions.length){el.textContent='Sem sessões ativas.';return;}d.sessions.forEach(x=>{const box=document.createElement('div');box.style.cssText='padding:10px;margin:7px 0;background:#071321;border:1px solid #294563;border-radius:10px';const t=document.createElement('b');t.textContent=x.platform+(x.current?' · ESTE DISPOSITIVO':'');const p=document.createElement('p');p.textContent=x.created_at;box.append(t,p);if(!x.current){const b=document.createElement('button');b.className='secondary';b.textContent='TERMINAR SESSÃO';b.onclick=()=>revokeSession(x.id);box.append(b)}el.append(box)});}catch(e){el.textContent=e.message}}
@@ -36742,14 +36693,13 @@ def aeron_missions_summary():
     today = _aeron_date.today()
     mission = obter_missoes_diarias(user.id)
     claimed = AeronDailyCoinClaim.query.filter_by(user_id=user.id, claim_date=today).first()
-    promo_count = AeronOnboardingReward.query.filter_by(creator_user_id=user.id).count()
     return jsonify(status="ok", balance=int(user.moedas or 0),
         daily_visit={"reward":5,"completed":bool(claimed)},
         publish={"reward":500,"completed":bool(mission.primeiro_post)},
         follow={"reward":500,"completed":bool(mission.seguiu_alguem)},
         follower={"reward":1000,"completed":bool(mission.ganhou_seguidor)},
         share={"reward":2500,"completed":bool(AeronRewardLedger.query.filter_by(event_key=f"aeron-share:{user.id}:{today.isoformat()}").first())},
-        promo={"reward":5000,"completed":bool(promo_count),"uses":int(promo_count)})
+        promo={"reward":5000})
 
 
 @app.route("/ajuda", methods=["GET"])
@@ -36795,13 +36745,10 @@ def aeron_help_faq_page():
     ]
     blocks = []
     for category, questions in categories:
-        items = "".join("<details class='question'><summary>" + str(_aeron_escape(q)) + "</summary><p>" + str(_aeron_escape(a)) + "</p></details>" for q,a in questions)
-        blocks.append("<details class='category'><summary>" + str(_aeron_escape(category)) + "</summary>" + items + "</details>")
+        items = "".join("<details class='question'><summary>" + _aeron_escape(q) + "</summary><p>" + _aeron_escape(a) + "</p></details>" for q,a in questions)
+        blocks.append("<details class='category'><summary>" + _aeron_escape(category) + "</summary>" + items + "</details>")
     html = """<!doctype html><html lang='pt'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Ajuda AERON</title><style>body{margin:0;padding:24px;background:#07111f;color:#eef6ff;font:15px Arial;line-height:1.65}.wrap{max-width:900px;margin:auto}.muted{color:#a9bad1}.category{background:#101d30;border:1px solid #344d70;border-radius:14px;margin:12px 0;padding:14px 18px}.category>summary{font-size:20px;font-weight:700;color:#e7c96d;cursor:pointer}.question{border-top:1px solid #2b405e;margin-top:12px;padding:10px 4px}.question summary{font-size:17px;font-weight:650;cursor:pointer}.question p{font-size:16px;color:#c5d2e3;margin:10px 0 4px}.back{color:#e7c96d}</style></head><body><main class='wrap'><a class='back' href='/'>← Voltar à AERON</a><h1>Centro de Ajuda AERON</h1><p class='muted'>Escolhe uma categoria para abrir as perguntas. Cada pergunta contém uma explicação detalhada sobre a funcionalidade.</p>""" + "".join(blocks) + "</main></body></html>"
-    resp = app.response_class(html, status=200, mimetype="text/html; charset=utf-8")
-    resp.headers["Content-Type"] = "text/html; charset=utf-8"
-    resp.headers["X-Content-Type-Options"] = "nosniff"
-    return resp
+    return app.make_response(html)
 
 
 @app.route("/api/aeron/tutorial", methods=["GET", "POST"])
@@ -36970,11 +36917,8 @@ def aeron_profile_qr_page():
         return redirect("/login")
     profile_url = request.url_root.rstrip("/") + "/profile/" + str(user.id)
     safe_url = json.dumps(profile_url)
-    html = '''<!doctype html><html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · QR do perfil</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#07111f;color:#eef6ff;font:15px Arial;padding:20px}.card{width:min(420px,100%);text-align:center;background:#101d30;border:1px solid #35516f;border-radius:20px;padding:26px}#qr{background:white;padding:14px;border-radius:14px;display:inline-block;margin:18px auto}a,button{display:inline-block;padding:12px 16px;border:0;border-radius:10px;background:#d7b85f;color:#111827;font-weight:bold;text-decoration:none;cursor:pointer;margin:6px}</style></head><body><main class="card"><img src="/static/LOGO/AERON.png" width="72" alt="AERON"><h1>Partilhar perfil</h1><p>@''' + str(_aeron_escape(user.username)) + '''</p><div id="qr"></div><p>Digitaliza este código para abrir o teu perfil AERON.</p><a id="open" href="''' + str(_aeron_escape(profile_url)) + '''">Abrir perfil</a><button onclick="window.print()">Imprimir QR</button><script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script><script>new QRCode(document.getElementById('qr'),{text:''' + safe_url + ''',width:220,height:220});</script></main></body></html>'''
-    resp = app.response_class(html, status=200, mimetype="text/html; charset=utf-8")
-    resp.headers["Content-Type"] = "text/html; charset=utf-8"
-    resp.headers["X-Content-Type-Options"] = "nosniff"
-    return resp
+    html = '''<!doctype html><html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · QR do perfil</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#07111f;color:#eef6ff;font:15px Arial;padding:20px}.card{width:min(420px,100%);text-align:center;background:#101d30;border:1px solid #35516f;border-radius:20px;padding:26px}#qr{background:white;padding:14px;border-radius:14px;display:inline-block;margin:18px auto}a,button{display:inline-block;padding:12px 16px;border:0;border-radius:10px;background:#d7b85f;color:#111827;font-weight:bold;text-decoration:none;cursor:pointer;margin:6px}</style></head><body><main class="card"><img src="/static/LOGO/AERON.png" width="72" alt="AERON"><h1>Partilhar perfil</h1><p>@''' + _aeron_escape(user.username) + '''</p><div id="qr"></div><p>Digitaliza este código para abrir o teu perfil AERON.</p><a id="open" href="''' + _aeron_escape(profile_url) + '''">Abrir perfil</a><button onclick="window.print()">Imprimir QR</button><script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script><script>new QRCode(document.getElementById('qr'),{text:''' + safe_url + ''',width:220,height:220});</script></main></body></html>'''
+    return app.make_response(html)
 
 
 @app.after_request
@@ -37004,40 +36948,34 @@ def _aeron_global_ui_and_engagement(response):
             if "</head>" in body:
                 css = '''<style id="aeron-global-controls">button,input[type=submit],input[type=button]{border-radius:10px;transition:filter .15s,transform .15s}button:hover,input[type=submit]:hover,input[type=button]:hover{filter:brightness(1.12)}button:active{transform:translateY(1px)}input,textarea,select{border-radius:9px}button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid #62b7ff;outline-offset:2px}</style>'''
                 body = body.replace("</head>", css + "</head>", 1)
-            public_or_standalone = request.path in ("/", "/login", "/mobile/login", "/desktop/login", "/authenticator", "/profile/qr") or request.path.startswith(("/authenticator/", "/api/"))
-            if "</body>" in body and session.get("user_id") and not public_or_standalone:
+            if "</body>" in body and session.get("user_id") and not request.path.startswith(("/authenticator", "/api/")):
                 script = r'''<script id="aeron-onboarding-and-password-meter">(function(){
-const steps=[['Bem-vindo à AERON','A AERON é a tua comunidade automóvel. Explora as áreas e personaliza a experiência.'],['Feed','Acompanha publicações, gostos, comentários e novidades da comunidade.'],['Criar publicação','Ainda não publicaste? Esta é uma boa altura para partilhares a tua primeira publicação com a comunidade! Partilha texto e imagens relevantes. As publicações elegíveis podem dar 500 moedas por dia.'],['Pesquisar membros','Encontra outros utilizadores e visita os respetivos perfis.'],['Seguir membros','Segue contas para acompanhar a atividade. A recompensa elegível é de 500 moedas por dia.'],['Perfil','Personaliza o avatar, banner, biografia e informações que pretendes mostrar.'],['Partilhar perfil','Acima de As minhas publicações podes escolher partilhar o perfil por QR Code ou por link.'],['Garagem','Adiciona os teus automóveis, organiza a garagem e gere a lista de desejos.'],['Marketplace','Consulta anúncios e utiliza as opções de contacto, denúncia e segurança.'],['Mensagens','Gere conversas e pedidos de contacto com outros membros.'],['Notificações','Consulta avisos, novos seguidores e outras atividades da tua conta.'],['Moedas AERON','Abre o botão moeda no topo para consultar saldo, missões e recompensas.'],['Privacidade e segurança','Configura a privacidade, bloqueios, palavra-passe e autenticação de dois fatores.'],['Ajuda e suporte','Consulta as categorias de ajuda ou contacta o suporte se precisares de assistência.']];
+const steps=[['Bem-vindo à AERON','A AERON é a tua comunidade automóvel. Explora as áreas e personaliza a experiência.'],['Feed','Acompanha publicações, gostos, comentários e novidades da comunidade.'],['Criar publicação','Partilha texto e imagens relevantes. As publicações elegíveis podem dar 500 moedas por dia.'],['Pesquisar membros','Encontra outros utilizadores e visita os respetivos perfis.'],['Seguir membros','Segue contas para acompanhar a atividade. A recompensa elegível é de 500 moedas por dia.'],['Perfil','Personaliza o avatar, banner, biografia e informações que pretendes mostrar.'],['Partilhar perfil','Acima de As minhas publicações podes escolher partilhar o perfil por QR Code ou por link.'],['Garagem','Adiciona os teus automóveis, organiza a garagem e gere a lista de desejos.'],['Marketplace','Consulta anúncios e utiliza as opções de contacto, denúncia e segurança.'],['Mensagens','Gere conversas e pedidos de contacto com outros membros.'],['Notificações','Consulta avisos, novos seguidores e outras atividades da tua conta.'],['Moedas AERON','Abre o botão moeda no topo para consultar saldo, missões e recompensas.'],['Privacidade e segurança','Configura a privacidade, bloqueios, palavra-passe e autenticação de dois fatores.'],['Ajuda e suporte','Consulta as categorias de ajuda ou contacta o suporte se precisares de assistência.']];
 fetch('/api/aeron/tutorial',{credentials:'same-origin',cache:'no-store'}).then(r=>r.ok?r.json():null).then(d=>{if(!d||!d.required)return;let n=Math.max(0,Math.min(13,Number(d.step)||0));const shade=document.createElement('div');shade.style.cssText='position:fixed;inset:0;z-index:999999;background:#020817dd;display:grid;place-items:center;padding:20px';const card=document.createElement('section');card.style.cssText='width:min(440px,100%);background:#101d30;color:#eef6ff;border:1px solid #c9a84f;border-radius:18px;padding:24px;font:15px Arial;box-shadow:0 20px 60px #0009';const title=document.createElement('h2'),desc=document.createElement('p'),count=document.createElement('p'),btn=document.createElement('button'),skip=document.createElement('button');[title,desc,count,btn,skip].forEach(x=>card.append(x));desc.style.color='#b8c8dc';count.style.color='#d7b85f';btn.style.cssText='padding:12px 16px;background:#d7b85f;color:#111827;border:0;border-radius:9px;font-weight:bold;cursor:pointer';skip.style.cssText='padding:12px 16px;margin-left:8px;background:#263a54;color:white;border:0;border-radius:9px;cursor:pointer';function render(){title.textContent=steps[n][0];desc.textContent=steps[n][1];count.textContent='Passo '+(n+1)+' de 14';btn.textContent=n===13?'Concluir':'Seguinte'}async function save(done){await fetch('/api/aeron/tutorial',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(done?{complete:true}:{step:n+1})});shade.remove()}btn.onclick=async()=>{if(n===13){await save(true);return}n++;await fetch('/api/aeron/tutorial',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({step:n})});render()};skip.textContent='Saltar tutorial';skip.onclick=()=>save(true);card.append(document.createElement('div'));card.append(btn,skip);shade.append(card);document.body.append(shade);render()}).catch(()=>{});
 document.querySelectorAll('input[type=password]').forEach(input=>{if(input.dataset.aeronMeter)return;input.dataset.aeronMeter='1';const wrap=document.createElement('div');wrap.style.cssText='margin-top:7px;font:12px Arial;color:#9db1c9';const bar=document.createElement('div');bar.style.cssText='height:6px;background:#263a54;border-radius:8px;overflow:hidden;margin:6px 0';const fill=document.createElement('div');fill.style.cssText='height:100%;width:0%;background:#e5b94e;transition:width .15s';const label=document.createElement('span');label.textContent='Força da palavra-passe';bar.append(fill);wrap.append(bar,label);input.insertAdjacentElement('afterend',wrap);input.addEventListener('input',()=>{const p=input.value||'';let s=[p.length>=12,/[a-z]/.test(p),/[A-Z]/.test(p),/\d/.test(p),/[^A-Za-z0-9]/.test(p)].filter(Boolean).length;fill.style.width=(s*20)+'%';label.textContent=['Muito fraca','Fraca','Média','Boa','Forte','Muito forte'][s]})});
 })();</script>'''
                 body = body.replace("</body>", script + "</body>", 1)
-            if session.get("user_id") and not public_or_standalone and not request.path.startswith(("/admin", "/share-aeron")):
+            if session.get("user_id") and not request.path.startswith(("/admin", "/api/", "/share-aeron")):
                 coins_script = r"""<script id="aeron-global-coins-ui">(function(){
 if(document.getElementById('aeron-coins-launcher'))return;
-const path=(location.pathname||'').replace(/\/$/,'');
-const coinPages=new Set(['/mobile/feed','/mobile/home','/mobile/messages','/mobile/mensagens','/mobile/notificacoes','/mobile/notifications','/mobile/auto','/mobile/profile','/web/feed','/web/home','/web/messages','/web/mensagens','/web/notificacoes','/web/notifications','/web/auto','/web/profile','/pc/feed','/pc/home','/pc/messages','/pc/mensagens','/pc/notificacoes','/pc/notifications','/pc/auto','/pc/profile']);
-if(!coinPages.has(path))return;
-const feedPages=new Set(['/mobile/feed','/mobile/home','/web/feed','/web/home','/pc/feed','/pc/home']);
-if(feedPages.has(path)){fetch('/api/aeron/missions',{credentials:'same-origin',cache:'no-store'}).then(r=>r.ok?r.json():null).then(d=>{if(!d||!d.publish||d.publish.completed||document.getElementById('aeron-first-post-suggestion'))return;const note=document.createElement('aside');note.id='aeron-first-post-suggestion';note.style.cssText='max-width:900px;margin:12px auto;padding:14px 16px;border:1px solid #9a7a35;border-radius:12px;background:#172941;color:#eef6ff;font:14px Arial;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap';const msg=document.createElement('span');msg.textContent='Ainda não fizeste a tua publicação de hoje? Partilha algo com a comunidade AERON e podes ganhar 500 moedas.';const link=document.createElement('a');link.href=path.startsWith('/mobile')?'/mobile/create':path.startsWith('/pc')?'/pc/create':'/web/create';link.textContent='Criar publicação';link.style.cssText='padding:9px 13px;border-radius:9px;background:#d7b85f;color:#111827;font-weight:bold;text-decoration:none';note.append(msg,link);const target=document.querySelector('main')||document.body;target.insertBefore(note,target.firstChild)}).catch(()=>{});}
+const path=location.pathname||'';if(path.startsWith('/admin'))return;
 const b=document.createElement('button');b.id='aeron-coins-launcher';b.type='button';b.textContent='🪙';b.title='Moedas AERON';b.setAttribute('aria-label','Abrir moedas AERON');
 b.style.cssText='position:relative;z-index:10001;width:42px;height:40px;border:1px solid #9a7a35;border-radius:11px;background:#101d30;color:#f1d27b;font-size:22px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;margin-right:8px;box-shadow:0 4px 14px #0005';
 const header=document.querySelector('header,.aeron-desktop-header,.topbar,.mobile-header,.app-header');
 let menu=header&&header.querySelector('.menu-button,button[aria-label*=menu i],button[aria-label*=Menu i],.hamburger,.menu-toggle');
 if(menu&&menu.parentElement){menu.parentElement.insertBefore(b,menu)}else{b.style.position='fixed';b.style.top='12px';b.style.right='64px';document.body.appendChild(b)}
 const panel=document.createElement('section');panel.id='aeron-coins-panel';panel.style.cssText='display:none;position:fixed;z-index:100000;top:64px;right:14px;width:min(390px,calc(100vw - 28px));max-height:78vh;overflow:auto;background:#101d30;color:#eef6ff;border:1px solid #9a7a35;border-radius:16px;padding:17px;box-shadow:0 18px 55px #000b;font:14px Arial';
-panel.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center;gap:12px"><strong style="font-size:18px;color:#e7c96d">🪙 Moedas AERON</strong><button type="button" id="aeron-coins-close" style="background:#263a54;color:white;border:0;border-radius:8px;padding:6px 10px">✕</button></div><p id="aeron-coins-balance" style="font-size:25px;font-weight:bold;margin:12px 0">A carregar saldo…</p><p id="aeron-coins-today" style="margin:0 0 12px;padding:10px;border-radius:9px;background:#172941;color:#e7c96d;font-weight:bold">A carregar progresso de hoje…</p><div id="aeron-coins-missions" style="line-height:1.5;color:#cbd5e1"></div><button id="aeron-daily-claim" type="button" style="margin-top:14px;width:100%;padding:11px;border:0;border-radius:9px;background:#d7b85f;color:#111827;font-weight:bold">Reclamar visita diária · 5 moedas</button><p id="aeron-coins-status" role="status" style="color:#9db1c9"></p>';
+panel.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center;gap:12px"><strong style="font-size:18px;color:#e7c96d">🪙 Moedas AERON</strong><button type="button" id="aeron-coins-close" style="background:#263a54;color:white;border:0;border-radius:8px;padding:6px 10px">✕</button></div><p id="aeron-coins-balance" style="font-size:25px;font-weight:bold;margin:12px 0">A carregar saldo…</p><div id="aeron-coins-missions" style="line-height:1.5;color:#cbd5e1"></div><button id="aeron-daily-claim" type="button" style="margin-top:14px;width:100%;padding:11px;border:0;border-radius:9px;background:#d7b85f;color:#111827;font-weight:bold">Reclamar visita diária · 5 moedas</button><p id="aeron-coins-status" role="status" style="color:#9db1c9"></p>';
 document.body.appendChild(panel);const close=()=>panel.style.display='none';panel.querySelector('#aeron-coins-close').onclick=close;
-async function load(){const r=await fetch('/api/aeron/missions',{credentials:'same-origin',cache:'no-store'});const d=await r.json();if(!r.ok)throw Error(d.msg||'Não foi possível carregar as moedas.');panel.querySelector('#aeron-coins-balance').textContent=Number(d.balance||0).toLocaleString('pt-PT')+' moedas';const claimed=!!(d.daily_visit&&d.daily_visit.completed);const rows=[['Visita diária',5,claimed],['Publicar na comunidade',500,d.publish&&d.publish.completed],['Seguir um membro',500,d.follow&&d.follow.completed],['Receber um novo seguidor',1000,d.follower&&d.follower.completed],['Partilhar a AERON',2500,d.share&&d.share.completed]];const done=rows.filter(x=>!!x[2]).length;panel.querySelector('#aeron-coins-today').textContent='Hoje: '+done+' de '+rows.length+' objetivos concluídos · '+rows.filter(x=>x[2]).reduce((a,x)=>a+x[1],0).toLocaleString('pt-PT')+' moedas em recompensas confirmadas';panel.querySelector('#aeron-coins-missions').innerHTML=rows.map(x=>'<div style="display:flex;justify-content:space-between;gap:10px;border-top:1px solid #2b405e;padding:9px 0"><span>'+x[0]+'</span><strong style="color:'+(x[2]?'#75d69a':'#e7c96d')+';white-space:nowrap">'+x[1].toLocaleString('pt-PT')+' 🪙 '+(x[2]?'✓ Concluído':'Pendente')+'</strong></div>').join('')+'<div style="border-top:1px solid #2b405e;padding:10px 0;color:#cbd5e1">Códigos promocionais utilizados: <strong style="color:#e7c96d">'+Number(d.promo&&d.promo.uses||0)+'</strong> · 5.000 moedas por utilização elegível</div>';const claim=panel.querySelector('#aeron-daily-claim');claim.disabled=claimed;claim.textContent=claimed?'Visita diária já reclamada':'Reclamar visita diária · 5 moedas'}
+async function load(){const r=await fetch('/api/aeron/missions',{credentials:'same-origin',cache:'no-store'});const d=await r.json();if(!r.ok)throw Error(d.msg||'Não foi possível carregar as moedas.');panel.querySelector('#aeron-coins-balance').textContent=Number(d.balance||0).toLocaleString('pt-PT')+' moedas';const rows=[['Publicar na comunidade',500,d.publish&&d.publish.completed],['Seguir um membro',500,d.follow&&d.follow.completed],['Receber um novo seguidor',1000,d.follower&&d.follower.completed],['Partilhar a AERON',2500,d.share&&d.share.completed],['Código promocional utilizado',5000,false]];panel.querySelector('#aeron-coins-missions').innerHTML=rows.map(x=>'<div style="display:flex;justify-content:space-between;gap:10px;border-top:1px solid #2b405e;padding:9px 0"><span>'+x[0]+'</span><strong style="color:#e7c96d;white-space:nowrap">'+x[1].toLocaleString('pt-PT')+' 🪙 '+(x[2]?'✓':'')+'</strong></div>').join('');const claimed=!!(d.daily_visit&&d.daily_visit.completed);const claim=panel.querySelector('#aeron-daily-claim');claim.disabled=claimed;claim.textContent=claimed?'Visita diária já reclamada':'Reclamar visita diária · 5 moedas'}
 b.onclick=async()=>{panel.style.display=panel.style.display==='block'?'none':'block';if(panel.style.display==='block'){try{await load()}catch(e){panel.querySelector('#aeron-coins-status').textContent=e.message}}};panel.querySelector('#aeron-daily-claim').onclick=async()=>{const btn=panel.querySelector('#aeron-daily-claim');btn.disabled=true;try{const r=await fetch('/api/aeron/daily-coins/claim',{method:'POST',credentials:'same-origin'});const d=await r.json();panel.querySelector('#aeron-coins-status').textContent=d.msg||'Pedido concluído.';await load()}catch(e){panel.querySelector('#aeron-coins-status').textContent='Não foi possível reclamar a recompensa.';btn.disabled=false}};
 })();</script>"""
                 if "</body>" in body and "aeron-global-coins-ui" not in body:
                     body = body.replace("</body>", coins_script + "</body>", 1)
-            if "</body>" in body and session.get("user_id") and not public_or_standalone and not request.path.startswith(("/admin", "/api/")) and "aeron-help-shortcut" not in body:
-                help_link = '<a id="aeron-help-shortcut" href="/ajuda" style="position:fixed;bottom:16px;right:16px;z-index:9999;background:#d7b85f;color:#111827;border:1px solid #f0d477;border-radius:10px;padding:9px 12px;text-decoration:none;font: bold 13px Arial">❔ Ajuda</a>'
+            if "</body>" in body and session.get("user_id") and not request.path.startswith(("/admin", "/api/")) and "aeron-help-shortcut" not in body:
+                help_link = '<a id="aeron-help-shortcut" href="/ajuda" style="position:fixed;bottom:16px;right:16px;z-index:9999;background:#101d30;color:#e7c96d;border:1px solid #405776;border-radius:10px;padding:9px 12px;text-decoration:none;font:13px Arial">❔ Ajuda</a>'
                 body = body.replace("</body>", help_link + "</body>", 1)
             response.set_data(body)
-            response.headers.pop("Content-Length", None)
             response.headers["Cache-Control"] = "no-store, private, max-age=0" if session.get("user_id") else response.headers.get("Cache-Control", "")
         except Exception:
             app.logger.exception("Falha ao aplicar UI transversal AERON.")
@@ -37057,7 +36995,7 @@ def aeron_admin_forbidden_words_page():
     if not admin or not _aeron_is_admin(admin):
         return redirect("/login")
     html = r'''<!doctype html><html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Filtro de palavras</title><style>body{margin:0;background:#07111f;color:#eef6ff;font:15px Arial;padding:22px}.card{max-width:760px;margin:4vh auto;background:#101d30;border:1px solid #35516f;border-radius:18px;padding:24px}input,button{padding:12px;border-radius:9px;border:1px solid #405776}input{background:#071321;color:white;width:min(65%,420px)}button{background:#d7b85f;color:#111827;font-weight:bold;cursor:pointer}li{padding:10px;border-bottom:1px solid #2b405e}small{color:#9db1c9}</style></head><body><main class="card"><a href="/admin" style="color:#e7c96d">← Painel de administração</a><h1>Filtro de palavras proibidas</h1><p><small>As palavras ativas são verificadas no servidor em publicações, comentários, mensagens, garagem e Marketplace.</small></p><form id="add"><input id="word" maxlength="100" placeholder="Palavra ou expressão" required><button>Adicionar</button></form><p id="status" aria-live="polite"></p><ul id="words"></ul></main><script>async function load(){const r=await fetch('/api/admin/aeron/forbidden-words',{credentials:'same-origin'});const d=await r.json();const ul=document.getElementById('words');ul.innerHTML='';(d.words||[]).forEach(w=>{const li=document.createElement('li');const t=document.createElement('span');t.textContent=w.word+' · '+(w.active?'Ativa':'Inativa');const b=document.createElement('button');b.textContent=w.active?'Desativar':'Ativar';b.style.marginLeft='12px';b.onclick=async()=>{await fetch('/api/admin/aeron/forbidden-words/'+w.id,{method:'PATCH',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({active:!w.active})});load()};const x=document.createElement('button');x.textContent='Apagar';x.style.marginLeft='6px';x.onclick=async()=>{await fetch('/api/admin/aeron/forbidden-words/'+w.id,{method:'DELETE',credentials:'same-origin'});load()};li.append(t,b,x);ul.append(li)})}document.getElementById('add').onsubmit=async e=>{e.preventDefault();const word=document.getElementById('word').value;const r=await fetch('/api/admin/aeron/forbidden-words',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({word})});const d=await r.json();document.getElementById('status').textContent=d.msg|| (r.ok?'Palavra adicionada.':'Não foi possível adicionar.');if(r.ok)document.getElementById('word').value='';load()};load();</script></body></html>'''
-    return app.response_class(html, status=200, mimetype="text/html")
+    return app.make_response(html)
 
 
 @app.route("/api/admin/aeron/reports/<int:report_id>/resolve", methods=["POST"])
