@@ -24436,8 +24436,19 @@ def aeron_mobile_home():
 
                     if (!publicacoes.length) {
 
-                        feed.innerHTML =
-                            '<section class="empty aeron-empty-feed" style="position:relative;padding:26px 18px;text-align:center;border:1px solid #344b69;border-radius:16px;background:#101d30"><button type="button" aria-label="Fechar sugestão" onclick="this.parentElement.innerHTML='<div style=&quot;font-size:28px;margin-bottom:8px&quot;>📰</div><strong>Sem publicações ainda.</strong><p style=&quot;color:#aabbd2;margin-top:8px&quot;>Quando houver novidades da comunidade, vão aparecer aqui.</p>'" style="position:absolute;right:10px;top:7px;background:transparent;border:0;color:#aabbd2;font-size:22px">×</button><div style="font-size:30px">💬</div><strong>Ainda não existem publicações.</strong><p style="color:#aabbd2">Que tal começares a conversa? Partilha uma novidade, uma fotografia ou uma pergunta com a comunidade.</p><button type="button" class="publish-button" onclick="aeronNavegarSecao(this.dataset.section)" data-section="create">Criar primeira publicação</button></section>';
+                        feed.innerHTML = `
+                            <section class="empty aeron-empty-feed" style="position:relative;padding:26px 18px;text-align:center;border:1px solid #344b69;border-radius:16px;background:#101d30">
+                                <button type="button" id="dismiss-empty-feed" aria-label="Fechar sugestão" style="position:absolute;right:10px;top:7px;background:transparent;border:0;color:#aabbd2;font-size:22px">×</button>
+                                <div style="font-size:30px">💬</div>
+                                <strong>Ainda não existem publicações.</strong>
+                                <p style="color:#aabbd2">Que tal começares a conversa? Partilha uma novidade, uma fotografia ou uma pergunta com a comunidade.</p>
+                                <button type="button" class="publish-button" onclick="aeronNavegarSecao('create')">Criar primeira publicação</button>
+                            </section>`;
+                        const dismissEmptyFeed = document.getElementById("dismiss-empty-feed");
+                        if (dismissEmptyFeed) dismissEmptyFeed.addEventListener("click", () => {
+                            const emptyFeed = dismissEmptyFeed.parentElement;
+                            emptyFeed.innerHTML = '<div style="font-size:28px;margin-bottom:8px">📰</div><strong>Sem publicações ainda.</strong><p style="color:#aabbd2;margin-top:8px">Quando houver novidades da comunidade, vão aparecer aqui.</p>';
+                        });
 
                         document.getElementById("profile-post-count").textContent = "0";
 
