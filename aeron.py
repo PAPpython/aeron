@@ -37072,12 +37072,80 @@ def aeron_profile_qr_page():
     user = mobile_user_atual()
     if not user:
         return redirect("/login")
+
     profile_url = request.url_root.rstrip("/") + "/profile/" + str(user.id)
-    safe_url = json.dumps(profile_url)
-    html = '''<!doctype html><html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · QR do perfil</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#07111f;color:#eef6ff;font:15px Arial;padding:20px}.card{width:min(420px,100%);text-align:center;background:#101d30;border:1px solid #35516f;border-radius:20px;padding:26px}#qr{background:white;padding:14px;border-radius:14px;display:inline-block;margin:18px auto}a,button{display:inline-block;padding:12px 16px;border:0;border-radius:10px;background:#d7b85f;color:#111827;font-weight:bold;text-decoration:none;cursor:pointer;margin:6px}</style></head><body><main class="card"><img src="/static/LOGO/AERON.png" width="72" alt="AERON"><h1>Partilhar perfil</h1><p>@''' + _aeron_escape(user.username) + '''</p><div id="qr"></div><p>Digitaliza este código para abrir o teu perfil AERON.</p><a id="open" href="''' + _aeron_escape(profile_url) + '''">Abrir perfil</a><button onclick="window.print()">Imprimir QR</button><a href="/mobile/profile">Voltar ao perfil</a><script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script><script>if(window.QRCode){new QRCode(document.getElementById('qr'),{text:''' + safe_url + ''',width:220,height:220});}else{document.getElementById('qr').textContent='Não foi possível carregar o gerador QR. Copia a ligação do perfil.';}</script></main></body></html>'''
-    response = app.make_response(html)
-    response.mimetype = "text/html"
+
+    # O Flask renderiza e devolve uma página HTML, sem expor o código-fonte
+    # como texto simples. Os valores são escapados pelo motor de templates.
+    page = render_template_string(r"""<!doctype html>
+<html lang="pt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AERON · QR do perfil</title>
+<style>
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:#07111f;color:#eef6ff;font:15px Arial;padding:20px}
+.card{width:min(420px,100%);text-align:center;background:#101d30;border:1px solid #35516f;border-radius:20px;padding:26px}
+#qr{background:white;padding:14px;border-radius:14px;display:inline-block;margin:18px auto;min-width:220px;min-height:220px;box-sizing:border-box}
+#qr img,#qr canvas{display:block;margin:auto}
+a,button{display:inline-block;padding:12px 16px;border:0;border-radius:10px;background:#d7b85f;color:#111827;font-weight:bold;text-decoration:none;cursor:pointer;margin:6px}
+</style>
+</head>
+<body>
+<main class="card">
+<img src="/static/LOGO/AERON.png" width="72" alt="AERON">
+<h1>Partilhar perfil</h1>
+<p>@{{ username }}</p>
+<div id="qr" aria-label="Código QR do perfil"></div>
+<p id="qr-status">A gerar o código QR...</p>
+<a id="open" href="{{ profile_url }}">Abrir perfil</a>
+<button type="button" onclick="window.print()">Imprimir QR</button>
+<a href="/mobile/profile">Voltar ao perfil</a>
+</main>
+<script>
+(function () {
+    const target = {{ profile_url|tojson }};
+    const box = document.getElementById("qr");
+    const status = document.getElementById("qr-status");
+
+    function gerarQR() {
+        if (typeof window.QRCode !== "function") {
+            status.textContent = "Não foi possível carregar o gerador QR. Atualiza a página.";
+            return;
+        }
+        box.replaceChildren();
+        new window.QRCode(box, {
+            text: target,
+            width: 220,
+            height: 220,
+            correctLevel: window.QRCode.CorrectLevel.M
+        });
+        status.textContent = "Digitaliza este código para abrir o teu perfil AERON.";
+    }
+
+    function carregar(url, fallback) {
+        const script = document.createElement("script");
+        script.src = url;
+        script.onload = gerarQR;
+        script.onerror = function () {
+            if (fallback) carregar(fallback, null);
+            else status.textContent = "Não foi possível carregar o gerador QR. Copia a ligação do perfil.";
+        };
+        document.head.appendChild(script);
+    }
+
+    carregar(
+        "https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js",
+        "https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"
+    );
+})();
+</script>
+</body>
+</html>""", username=user.username, profile_url=profile_url)
+
+    response = app.make_response(page)
     response.headers["Content-Type"] = "text/html; charset=utf-8"
+    response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Cache-Control"] = "no-store, private, max-age=0"
     return response
 
