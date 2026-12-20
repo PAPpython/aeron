@@ -10347,6 +10347,7 @@ Estatísticas Admin</button></div>
 Respostas de formulário</button></div>
 <div class="card"><button onclick="location.href='/admin/aeron/candidaturas'">📝 Respostas formulário verificado / criador de conteúdo</button></div>
 <div class="card"><button onclick="location.href='/admin/avisos-comunidade'">📢 Enviar aviso à comunidade</button></div>
+<div class="card"><button style="background:#b42332;border:2px solid #ef4444;color:white" onclick="location.href='/admin/aeron/moderation-words'">🚫 Palavras proibidas/restritas</button></div>
 
 </div><div id="notice" class="notice" role="status"></div></main>
 <script>
@@ -37011,7 +37012,7 @@ document.querySelectorAll('input[type=password]').forEach(input=>{if(input.datas
             if session.get("user_id") and not request.path.startswith(("/admin", "/api/", "/share-aeron")):
                 coins_script = r"""<script id="aeron-global-coins-ui">(function(){
 if(document.getElementById('aeron-coins-launcher'))return;
-const path=location.pathname||'';if(path.startsWith('/admin'))return;
+const path=location.pathname||'';if(path.startsWith('/admin'))return;const parts=path.split('/').filter(Boolean);const areas=['mobile','web','pc'];const allowed=['','home','feed','messages','mensagens','notifications','notificacoes','profile','auto'];const area=parts.length?parts[0]:'';const page=parts.length>1?parts[1]:'';const isAllowed=(areas.includes(area)&&allowed.includes(page))||(['home','feed','messages','mensagens','notifications','notificacoes','profile','auto'].includes(area)&&parts.length===1);if(!isAllowed)return;
 const b=document.createElement('button');b.id='aeron-coins-launcher';b.type='button';b.textContent='🪙';b.title='Moedas AERON';b.setAttribute('aria-label','Abrir moedas AERON');
 b.style.cssText='position:relative;z-index:10001;width:42px;height:40px;border:1px solid #9a7a35;border-radius:11px;background:#101d30;color:#f1d27b;font-size:22px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;margin-right:8px;box-shadow:0 4px 14px #0005';
 const header=document.querySelector('header,.aeron-desktop-header,.topbar,.mobile-header,.app-header');
