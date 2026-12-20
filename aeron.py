@@ -35841,6 +35841,15 @@ import struct as _aeron_auth_struct
 import time as _aeron_auth_time
 import urllib.parse as _aeron_auth_urlparse
 
+class AeronAuthenticatorPin(db.Model):
+    __tablename__ = "aeron_authenticator_pins"
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, unique=True, index=True)
+    pin_hash = db.Column(db.String(256), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    updated_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
 class AeronAuthenticatorDevice(db.Model):
     __tablename__ = "aeron_authenticator_devices"
     id = db.Column(db.Integer, primary_key=True)
@@ -35992,34 +36001,44 @@ def _aeron_auth_user_payload(user, session_token):
 
 
 @app.route("/authenticator", methods=["GET"])
-def aeron_authenticator_page():
+@app.route("/authenticator/<section>", methods=["GET"])
+def aeron_authenticator_page(section="home"):
+    if section not in {"home", "notifications", "sessions", "activity"}:
+        return redirect("/authenticator")
     challenge = (request.args.get("challenge") or "").strip()
     # No-store é aplicado pelo middleware global. O HTML é independente dos templates existentes.
     html = r'''<!doctype html><html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#07111f"><title>AERON Authenticator</title><style>
-*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(circle at 20% 0,#17365e,#07111f 55%,#030712);color:#eef6ff;font:15px Arial,sans-serif;display:grid;place-items:center;padding:22px}.wrap{width:min(470px,100%);background:#0b1728;border:1px solid #24415f;border-radius:24px;padding:28px;box-shadow:0 24px 80px #0008}.brand{text-align:center;margin-bottom:24px}.brand img{width:76px;height:76px;object-fit:contain}.brand h1{letter-spacing:5px;margin:8px 0}.brand p,.muted{color:#9db1c9}.panel{display:none}.panel.active{display:block}h2{font-size:21px;margin:0 0 10px}label{display:block;margin:15px 0 7px;color:#c7d8eb}input{width:100%;padding:14px;border:1px solid #2c4968;border-radius:12px;background:#071321;color:white;font-size:16px;outline:none}input:focus{border-color:#5bb7ff}button{width:100%;padding:14px;margin-top:16px;border:0;border-radius:12px;background:linear-gradient(90deg,#2c91dc,#2563eb);color:white;font-weight:700;cursor:pointer}button.secondary{background:#1b2c42;border:1px solid #35516f}button:disabled{opacity:.5}.msg{min-height:22px;margin-top:12px;color:#fca5a5}.secret{padding:14px;border-radius:12px;background:#071321;border:1px dashed #47729c;word-break:break-all;font: bold 18px monospace;letter-spacing:2px}.code{font-size:26px!important;letter-spacing:9px;text-align:center}.small{font-size:12px}.row{display:flex;gap:8px}.row button{flex:1}.pill{display:inline-block;padding:6px 10px;border-radius:30px;background:#15304a;color:#a8d8ff;font-size:12px}a{color:#8acbff}</style></head><body><main class="wrap"><header class="brand"><img src="/static/LOGO/AERON.png" alt="AERON" onerror="this.style.display='none'"><h1>AERON</h1><p>AUTHENTICATOR · PROTEÇÃO DE CONTA</p></header>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(circle at 20% 0,#17365e,#07111f 55%,#030712);color:#eef6ff;font:15px Arial,sans-serif;display:grid;place-items:center;padding:22px}.wrap{width:min(470px,100%);background:#0b1728;border:1px solid #24415f;border-radius:24px;padding:28px;box-shadow:0 24px 80px #0008}.brand{text-align:center;margin-bottom:24px}.brand img{width:76px;height:76px;object-fit:contain}.brand h1{letter-spacing:5px;margin:8px 0}.brand p,.muted{color:#9db1c9}.panel{display:none}.panel.active{display:block}h2{font-size:21px;margin:0 0 10px}label{display:block;margin:15px 0 7px;color:#c7d8eb}input{width:100%;padding:14px;border:1px solid #2c4968;border-radius:12px;background:#071321;color:white;font-size:16px;outline:none}input:focus{border-color:#5bb7ff}button{width:100%;padding:14px;margin-top:16px;border:0;border-radius:12px;background:linear-gradient(90deg,#2c91dc,#2563eb);color:white;font-weight:700;cursor:pointer}button.secondary{background:#1b2c42;border:1px solid #35516f}button:disabled{opacity:.5}.msg{min-height:22px;margin-top:12px;color:#fca5a5}.secret{padding:14px;border-radius:12px;background:#071321;border:1px dashed #47729c;word-break:break-all;font: bold 18px monospace;letter-spacing:2px}.code{font-size:26px!important;letter-spacing:9px;text-align:center}.small{font-size:12px}.row{display:flex;gap:8px}.row button{flex:1}.pill{display:inline-block;padding:6px 10px;border-radius:30px;background:#15304a;color:#a8d8ff;font-size:12px}a{color:#8acbff}.auth-nav{display:none;position:sticky;bottom:0;grid-template-columns:repeat(4,1fr);gap:5px;margin:20px -8px -12px;padding:10px 4px calc(10px + env(safe-area-inset-bottom));background:#081426ee;border-top:1px solid #294563;border-radius:14px}.auth-nav button{margin:0;padding:9px 3px;background:transparent;color:#cbd8e8;font-size:18px}.auth-nav small{display:block;font-size:10px;margin-top:3px}.auth-page-view{min-height:180px;padding-bottom:8px}</style></head><body><main class="wrap"><header class="brand"><img src="/static/LOGO/AERON.png" alt="AERON" onerror="this.style.display='none'"><h1>AERON</h1><p>AUTHENTICATOR · PROTEÇÃO DE CONTA</p></header>
 <section id="login" class="panel active"><h2>Bem-vindo ao AERON Authenticator</h2><p class="muted">Adiciona uma conta AERON ou começa sem conta para associar este dispositivo através de um código temporário.</p><button class="secondary" onclick="startWithoutAccount()">INICIAR SEM CONTA</button><div id="pairmsg" class="msg"></div><label>Username ou email</label><input id="identity" autocomplete="username"><label>Palavra-passe</label><input id="password" type="password" autocomplete="current-password"><button onclick="login()">VALIDAR CONTA</button><div id="loginmsg" class="msg"></div></section>
 <section id="pairing" class="panel"><h2>Associar dispositivo</h2><p class="muted">Introduz este código na tua conta AERON, em Privacidade e Segurança &gt; Autenticador. O código expira em 10 minutos.</p><div id="paircode" class="secret code">------</div><p id="pairtimer" class="small muted">A aguardar associação segura…</p><div id="pairresult" class="msg"></div><button class="secondary" onclick="cancelPairing()">CANCELAR</button></section>
 <section id="challenge" class="panel"><h2>Confirmar início de sessão</h2><p class="muted">Abre o autenticador associado à tua conta e introduz o código de 6 dígitos.</p><input id="totp" class="code" inputmode="numeric" maxlength="6" placeholder="000000"><button onclick="verifyChallenge()">CONFIRMAR CÓDIGO</button><button class="secondary" onclick="checkApproval()">JÁ APROVEI NOUTRO DISPOSITIVO</button><div id="challengemsg" class="msg"></div></section>
+<section id="pin-setup" class="panel"><h2>Definir PIN de proteção</h2><p class="muted">Cria um PIN numérico de 4 a 8 dígitos. Este código será pedido sempre que entrares no AERON Authenticator.</p><label>Novo PIN</label><input id="pin-new" class="code" type="password" inputmode="numeric" maxlength="8" autocomplete="new-password" placeholder="••••••"><label>Confirmar PIN</label><input id="pin-confirm" class="code" type="password" inputmode="numeric" maxlength="8" autocomplete="new-password" placeholder="••••••"><button onclick="saveAuthenticatorPin()">GUARDAR PIN</button><div id="pin-setup-msg" class="msg"></div><button class="secondary" onclick="logoutLocal()">SAIR</button></section>
+<section id="pin-unlock" class="panel"><h2>Authenticator protegido</h2><p class="muted">Introduz o teu PIN para continuares para o AERON Authenticator.</p><label>PIN de proteção</label><input id="pin-enter" class="code" type="password" inputmode="numeric" maxlength="8" autocomplete="current-password" placeholder="••••••"><button onclick="unlockAuthenticatorPin()">DESBLOQUEAR</button><div id="pin-unlock-msg" class="msg"></div><button class="secondary" onclick="logoutLocal()">TERMINAR SESSÃO</button></section>
 <section id="dashboard" class="panel"><span class="pill">CONTA VALIDADA</span><h2 style="margin-top:14px">Proteção AERON</h2><p id="account" class="muted"></p><p id="status" class="muted"></p><h3>Associar um novo dispositivo</h3><p class="muted small">No telemóvel, escolhe “Iniciar sem conta”. Introduz aqui o código de 6 dígitos apresentado para associar este dispositivo à conta AERON.</p><input id="pairclaimcode" class="code" inputmode="numeric" maxlength="6" placeholder="000000"><button class="secondary" onclick="claimPairCode()">ASSOCIAR DISPOSITIVO</button><div id="pairclaimmsg" class="msg"></div><h3>Pedidos de início de sessão</h3><div id="requests" class="muted small">Sem pedidos pendentes.</div><button class="secondary" onclick="loadRequests()">ATUALIZAR PEDIDOS</button><h3 style="margin-top:20px">Dispositivos e sessões</h3><div id="sessions" class="muted small">A carregar sessões…</div><button class="secondary" onclick="loadSessions()">ATUALIZAR SESSÕES</button><h3 style="margin-top:20px">Atividade da conta</h3><div id="activity" class="muted small">A carregar atividade…</div><button class="secondary" onclick="loadActivity()">ATUALIZAR ATIVIDADE</button><button id="setupbtn" onclick="startSetup()">ADICIONAR PROTEÇÃO 2FA</button><button class="secondary" onclick="logoutLocal()">TERMINAR SESSÃO</button><div id="dashmsg" class="msg"></div></section>
 <section id="setup" class="panel"><h2>Associar autenticador</h2><p class="muted">Guarda esta chave numa aplicação autenticadora. A futura app Android AERON poderá associar a conta através deste segredo ou do QR de configuração.</p><div id="secret" class="secret"></div><p class="small muted">Nome da conta: <span id="accountlabel"></span><br>Tipo: TOTP · SHA-1 · 6 dígitos · 30 segundos</p><label>Código apresentado pela aplicação</label><input id="setupcode" class="code" inputmode="numeric" maxlength="6" placeholder="000000"><button onclick="confirmSetup()">ATIVAR PROTEÇÃO</button><div id="setupmsg" class="msg"></div></section>
 <section id="recovery" class="panel"><h2>Códigos de recuperação</h2><p class="muted">Guarda estes códigos fora do telemóvel. Cada código só pode ser utilizado uma vez.</p><div id="recoverycodes" class="secret" style="font-size:14px;line-height:2"></div><button onclick="showDashboard()">JÁ GUARDEI OS CÓDIGOS</button></section>
 <nav class="auth-nav" aria-label="Navegação"><button onclick="authTab('home')">⌂<small>Início</small></button><button onclick="authTab('notifications')">♧<small>Notificações</small></button><button onclick="authTab('sessions')">▣<small>Sessões</small></button><button onclick="authTab('activity')">◷<small>Atividades</small></button></nav>
 </main><script>
-function authTab(tab){show('dashboard');if(tab==='home')window.scrollTo({top:0,behavior:'smooth'});else{const el=document.getElementById(tab==='notifications'?'requests':tab);if(el)el.scrollIntoView({behavior:'smooth',block:'center'});}}
+const authenticatorPage=''' + _aeron_auth_json.dumps(section) + r''';
+function authTab(tab){if(['home','notifications','sessions','activity'].includes(tab)){window.location.href='/authenticator/'+tab;}}
 let pairBrowserToken='',pairPoll=null;
 async function startWithoutAccount(){try{const d=await api('/api/authenticator/pair/start',{});pairBrowserToken=d.browser_token;document.getElementById('paircode').textContent=d.code;document.getElementById('pairresult').textContent=d.instructions;show('pairing');let left=d.expires_in||600;document.getElementById('pairtimer').textContent='Expira em 10:00';if(pairPoll)clearInterval(pairPoll);pairPoll=setInterval(async()=>{left--;document.getElementById('pairtimer').textContent='Expira em '+Math.floor(left/60)+':'+String(left%60).padStart(2,'0');try{const st=await api('/api/authenticator/pair/status',{browser_token:pairBrowserToken});if(st.status==='claimed'){clearInterval(pairPoll);document.getElementById('pairresult').textContent='Conta @'+st.username+' associada.';document.getElementById('paircode').textContent='------';await refreshPairCode();setInterval(refreshPairCode,1000);} }catch(e){clearInterval(pairPoll);document.getElementById('pairresult').textContent=e.message;}if(left<=0){clearInterval(pairPoll);document.getElementById('pairresult').textContent='Código expirado. Inicia novamente.'}},2000);}catch(e){document.getElementById('pairmsg').textContent=e.message}}
 async function refreshPairCode(){if(!pairBrowserToken)return;try{const d=await api('/api/authenticator/pair/code',{browser_token:pairBrowserToken});document.getElementById('paircode').textContent=d.code;document.getElementById('pairtimer').textContent='Novo código em '+d.seconds_remaining+' s · @'+d.username;}catch(e){document.getElementById('pairresult').textContent=e.message}}
 function cancelPairing(){if(pairPoll)clearInterval(pairPoll);pairBrowserToken='';show('login')}
 let csrf='',challengeToken=''' + _aeron_auth_json.dumps(challenge) + r''', pendingSecret='';
 async function refreshCSRF(){try{const r=await fetch('/api/csrf',{credentials:'same-origin',cache:'no-store'});const d=await r.json();csrf=d.csrf_token||'';}catch(e){csrf='';}}
-async function init(){await refreshCSRF();if(challengeToken){show('challenge');}else{await loadStatus();} }
+async function init(){await refreshCSRF();if(challengeToken){show('challenge');}else{await checkAuthenticatorPinGate();} }
 function show(id){document.querySelectorAll('.panel').forEach(x=>x.classList.remove('active'));document.getElementById(id).classList.add('active')}
 async function api(url,body){const r=await fetch(url,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify(body||{})});const d=await r.json().catch(()=>({msg:'Resposta inválida do servidor.'}));if(!r.ok)throw new Error(d.msg||'Não foi possível concluir.');return d}
 async function claimPairCode(){const m=document.getElementById('pairclaimmsg');m.textContent='A associar dispositivo…';try{const d=await api('/api/authenticator/pair/claim',{code:document.getElementById('pairclaimcode').value});m.textContent=d.msg||'Dispositivo associado e proteção 2FA ativada.';await loadStatus();}catch(e){m.textContent=e.message}}
-async function login(){const m=document.getElementById('loginmsg');m.textContent='A validar…';try{const d=await api('/api/authenticator/login',{username:document.getElementById('identity').value,password:document.getElementById('password').value});if(d.two_factor_required){challengeToken=d.challenge;show('challenge');return;}showDashboard(d);}catch(e){m.textContent=e.message}}
-async function verifyChallenge(){const m=document.getElementById('challengemsg');m.textContent='A verificar…';try{const d=await api('/api/authenticator/challenge/verify',{challenge:challengeToken,code:document.getElementById('totp').value});challengeToken='';showDashboard(d);}catch(e){m.textContent=e.message}}
+async function login(){const m=document.getElementById('loginmsg');m.textContent='A validar…';try{const d=await api('/api/authenticator/login',{username:document.getElementById('identity').value,password:document.getElementById('password').value});if(d.two_factor_required){challengeToken=d.challenge;show('challenge');return;}await checkAuthenticatorPinGate();}catch(e){m.textContent=e.message}}
+async function verifyChallenge(){const m=document.getElementById('challengemsg');m.textContent='A verificar…';try{await api('/api/authenticator/challenge/verify',{challenge:challengeToken,code:document.getElementById('totp').value});challengeToken='';await checkAuthenticatorPinGate();}catch(e){m.textContent=e.message}}
 async function checkApproval(){const m=document.getElementById('challengemsg');m.textContent='A verificar autorização…';try{const d=await api('/api/authenticator/challenge/status',{challenge:challengeToken});if(d.status==='approved'){document.getElementById('totp').value='';await verifyChallenge();}else if(d.status==='rejected'){m.textContent='O pedido foi recusado.';}else{m.textContent='Ainda está pendente. Aprova o pedido na aplicação autenticadora.';}}catch(e){m.textContent=e.message}}
-async function showDashboard(d){show('dashboard');await refreshCSRF();await loadRequests();await loadSessions();await loadActivity();if(d){document.getElementById('account').textContent='Conta: @'+(d.username||'');document.getElementById('status').textContent=d.authenticator_enabled?'A proteção de dois fatores está ativa.':'A proteção de dois fatores ainda não está configurada.';document.getElementById('setupbtn').style.display=d.authenticator_enabled?'none':'block';}else{await loadStatus()}}
+async function checkAuthenticatorPinGate(){try{const r=await fetch('/api/authenticator/pin/status',{credentials:'same-origin',cache:'no-store'});const d=await r.json();if(!r.ok){show('login');return;}if(!d.configured){show('pin-setup');return;}if(!d.verified){show('pin-unlock');return;}await loadStatus();applyAuthenticatorPage();}catch(e){show('login')}}
+async function saveAuthenticatorPin(){const m=document.getElementById('pin-setup-msg');const pin=document.getElementById('pin-new').value,confirm=document.getElementById('pin-confirm').value;m.textContent='A guardar PIN…';try{await api('/api/authenticator/pin/set',{pin,confirm});document.getElementById('pin-new').value='';document.getElementById('pin-confirm').value='';await showDashboard();}catch(e){m.textContent=e.message}}
+async function unlockAuthenticatorPin(){const m=document.getElementById('pin-unlock-msg');m.textContent='A validar PIN…';try{await api('/api/authenticator/pin/verify',{pin:document.getElementById('pin-enter').value});document.getElementById('pin-enter').value='';await showDashboard();}catch(e){m.textContent=e.message;document.getElementById('pin-enter').value='';}}
+async function showDashboard(d){show('dashboard');await refreshCSRF();if(d){document.getElementById('account').textContent='Conta: @'+(d.username||'');document.getElementById('status').textContent=d.authenticator_enabled?'A proteção de dois fatores está ativa.':'A proteção de dois fatores ainda não está configurada.';document.getElementById('setupbtn').style.display=d.authenticator_enabled?'none':'block';}else{await loadStatus()}await loadRequests();await loadSessions();await loadActivity();applyAuthenticatorPage()}
+function applyAuthenticatorPage(){const page=authenticatorPage;const dash=document.getElementById('dashboard');if(!dash)return;const existing=document.getElementById('auth-page-content');if(existing&&existing.querySelector('.auth-page-view')){existing.querySelectorAll('.auth-page-view').forEach(x=>x.style.display=x.dataset.page===page?'block':'none');const nav=document.querySelector('.auth-nav');if(nav)nav.style.display='grid';return;}let groups={home:[],notifications:[],sessions:[],activity:[]},current='home';const nodes=Array.from(dash.childNodes);nodes.forEach(n=>{if(n.nodeType===1&&n.tagName==='H3'){const t=(n.textContent||'').toLowerCase();if(t.includes('pedidos de início'))current='notifications';else if(t.includes('dispositivos e sessões'))current='sessions';else if(t.includes('atividade da conta'))current='activity';else if(t.includes('associar um novo'))current='home';}if(n.nodeType===1&&n.id==='setupbtn')current='home';if(n.nodeType===1&&n.classList&&n.classList.contains('auth-page-view'))return;groups[current].push(n)});let host=document.getElementById('auth-page-content');if(!host){host=document.createElement('div');host.id='auth-page-content';dash.appendChild(host)}host.innerHTML='';Object.keys(groups).forEach(k=>{const box=document.createElement('section');box.className='auth-page-view';box.dataset.page=k;box.style.display=k===page?'block':'none';groups[k].forEach(n=>box.appendChild(n));host.appendChild(box)});const labels={home:'Início',notifications:'Notificações',sessions:'Sessões',activity:'Atividades'};const h=document.createElement('p');h.className='muted small';h.textContent=labels[page]||'Início';host.insertBefore(h,host.firstChild);const nav=document.querySelector('.auth-nav');if(nav)nav.style.display='grid'}
 async function loadStatus(){try{const r=await fetch('/api/authenticator/status',{credentials:'same-origin',cache:'no-store'});const d=await r.json();if(!r.ok)throw new Error(d.msg);document.getElementById('account').textContent='Conta: @'+d.username;document.getElementById('status').textContent=d.enabled?'A proteção de dois fatores está ativa.':'A proteção de dois fatores ainda não está configurada.';document.getElementById('setupbtn').style.display=d.enabled?'none':'block';show('dashboard');await loadRequests();await loadSessions();await loadActivity();}catch(e){show('login')}}
 async function loadRequests(){const el=document.getElementById('requests');try{const r=await fetch('/api/authenticator/requests',{credentials:'same-origin',cache:'no-store'});const d=await r.json();if(!r.ok)throw new Error(d.msg);el.innerHTML='';if(!d.requests.length){el.textContent='Sem pedidos pendentes.';return;}d.requests.forEach(item=>{const box=document.createElement('div');box.style.cssText='padding:12px;margin:8px 0;background:#071321;border:1px solid #294563;border-radius:12px';const title=document.createElement('b');title.textContent='Pedido de '+item.platform;const detail=document.createElement('p');detail.textContent='Recebido: '+item.created_at+' · IP: '+item.ip;const yes=document.createElement('button');yes.textContent='ACEITAR';yes.onclick=()=>respondRequest(item.id,'approve');const no=document.createElement('button');no.className='secondary';no.textContent='RECUSAR';no.onclick=()=>respondRequest(item.id,'reject');box.append(title,detail,yes,no);el.append(box);});}catch(e){el.textContent=e.message}}
 async function respondRequest(id,action){try{await api('/api/authenticator/requests/'+id+'/respond',{action});await loadRequests();}catch(e){document.getElementById('dashmsg').textContent=e.message}}
@@ -36035,6 +36054,90 @@ init();
     response.headers["Cache-Control"] = "no-store, private, max-age=0"
     response.headers["X-Frame-Options"] = "SAMEORIGIN"
     return response
+
+
+@app.before_request
+def _aeron_authenticator_require_pin_before_api():
+    path = request.path or ""
+    if not path.startswith("/api/authenticator/"):
+        return None
+    exempt = {
+        "/api/authenticator/login", "/api/authenticator/challenge/status",
+        "/api/authenticator/challenge/verify", "/api/authenticator/pin/status",
+        "/api/authenticator/pin/set", "/api/authenticator/pin/verify"
+    }
+    if path in exempt or path.startswith("/api/authenticator/pair/"):
+        return None
+    user_id = session.get("user_id")
+    if not user_id:
+        return None
+    row = AeronAuthenticatorPin.query.filter_by(user_id=user_id).first()
+    if not row or session.get("aeron_authenticator_pin_verified") != user_id:
+        return jsonify(status="error", msg="Introduz o PIN de proteção do AERON Authenticator para continuar."), 423
+    return None
+
+
+@app.route("/api/authenticator/pin/status", methods=["GET"])
+def aeron_authenticator_pin_status():
+    user = db.session.get(User, session.get("user_id")) if session.get("user_id") else None
+    if not user:
+        return jsonify(status="error", msg="Inicia sessão."), 401
+    row = AeronAuthenticatorPin.query.filter_by(user_id=user.id).first()
+    return jsonify(status="ok", configured=bool(row), verified=bool(session.get("aeron_authenticator_pin_verified") == user.id)), 200
+
+
+@app.route("/api/authenticator/pin/set", methods=["POST"])
+def aeron_authenticator_pin_set():
+    user = db.session.get(User, session.get("user_id")) if session.get("user_id") else None
+    if not user:
+        return jsonify(status="error", msg="Inicia sessão."), 401
+    data = request.get_json(silent=True) or {}
+    pin = str(data.get("pin") or "")
+    confirm = str(data.get("confirm") or "")
+    if not re.fullmatch(r"[0-9]{4,8}", pin):
+        return jsonify(status="error", msg="O PIN deve ter entre 4 e 8 dígitos."), 400
+    if not _aeron_auth_hmac.compare_digest(pin, confirm):
+        return jsonify(status="error", msg="Os PINs não coincidem."), 400
+    salt = _aeron_auth_secrets.token_bytes(16)
+    digest = _aeron_auth_hashlib.pbkdf2_hmac("sha256", pin.encode("utf-8"), salt, 310000)
+    encoded = _aeron_auth_base64.urlsafe_b64encode(salt + digest).decode("ascii")
+    row = AeronAuthenticatorPin.query.filter_by(user_id=user.id).first()
+    if row and session.get("aeron_authenticator_pin_verified") != user.id:
+        return jsonify(status="error", msg="Desbloqueia primeiro o Authenticator com o PIN atual."), 403
+    row = row or AeronAuthenticatorPin(user_id=user.id)
+    row.pin_hash = encoded
+    db.session.add(row)
+    db.session.commit()
+    session["aeron_authenticator_pin_verified"] = user.id
+    return jsonify(status="ok", msg="PIN de proteção definido."), 200
+
+
+@app.route("/api/authenticator/pin/verify", methods=["POST"])
+def aeron_authenticator_pin_verify():
+    user = db.session.get(User, session.get("user_id")) if session.get("user_id") else None
+    if not user:
+        return jsonify(status="error", msg="Inicia sessão."), 401
+    data = request.get_json(silent=True) or {}
+    pin = str(data.get("pin") or "")
+    row = AeronAuthenticatorPin.query.filter_by(user_id=user.id).first()
+    attempts = int(session.get("aeron_authenticator_pin_attempts", 0) or 0)
+    if attempts >= 5:
+        return jsonify(status="error", msg="Limite de tentativas atingido. Termina a sessão e volta a autenticar-te."), 429
+    if not row or not re.fullmatch(r"[0-9]{4,8}", pin):
+        session["aeron_authenticator_pin_attempts"] = attempts + 1
+        return jsonify(status="error", msg="PIN incorreto."), 403
+    try:
+        raw = _aeron_auth_base64.urlsafe_b64decode(row.pin_hash.encode("ascii"))
+        salt, expected = raw[:16], raw[16:]
+        actual = _aeron_auth_hashlib.pbkdf2_hmac("sha256", pin.encode("utf-8"), salt, 310000)
+    except Exception:
+        return jsonify(status="error", msg="Não foi possível validar o PIN. Redefine a proteção."), 500
+    if not _aeron_auth_hmac.compare_digest(actual, expected):
+        session["aeron_authenticator_pin_attempts"] = attempts + 1
+        return jsonify(status="error", msg="PIN incorreto."), 403
+    session.pop("aeron_authenticator_pin_attempts", None)
+    session["aeron_authenticator_pin_verified"] = user.id
+    return jsonify(status="ok", msg="PIN correto."), 200
 
 
 @app.route("/api/authenticator/login", methods=["POST"])
@@ -36971,8 +37074,12 @@ def aeron_profile_qr_page():
         return redirect("/login")
     profile_url = request.url_root.rstrip("/") + "/profile/" + str(user.id)
     safe_url = json.dumps(profile_url)
-    html = '''<!doctype html><html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · QR do perfil</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#07111f;color:#eef6ff;font:15px Arial;padding:20px}.card{width:min(420px,100%);text-align:center;background:#101d30;border:1px solid #35516f;border-radius:20px;padding:26px}#qr{background:white;padding:14px;border-radius:14px;display:inline-block;margin:18px auto}a,button{display:inline-block;padding:12px 16px;border:0;border-radius:10px;background:#d7b85f;color:#111827;font-weight:bold;text-decoration:none;cursor:pointer;margin:6px}</style></head><body><main class="card"><img src="/static/LOGO/AERON.png" width="72" alt="AERON"><h1>Partilhar perfil</h1><p>@''' + _aeron_escape(user.username) + '''</p><div id="qr"></div><p>Digitaliza este código para abrir o teu perfil AERON.</p><a id="open" href="''' + _aeron_escape(profile_url) + '''">Abrir perfil</a><button onclick="window.print()">Imprimir QR</button><script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script><script>new QRCode(document.getElementById('qr'),{text:''' + safe_url + ''',width:220,height:220});</script></main></body></html>'''
-    return app.make_response(html)
+    html = '''<!doctype html><html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · QR do perfil</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#07111f;color:#eef6ff;font:15px Arial;padding:20px}.card{width:min(420px,100%);text-align:center;background:#101d30;border:1px solid #35516f;border-radius:20px;padding:26px}#qr{background:white;padding:14px;border-radius:14px;display:inline-block;margin:18px auto}a,button{display:inline-block;padding:12px 16px;border:0;border-radius:10px;background:#d7b85f;color:#111827;font-weight:bold;text-decoration:none;cursor:pointer;margin:6px}</style></head><body><main class="card"><img src="/static/LOGO/AERON.png" width="72" alt="AERON"><h1>Partilhar perfil</h1><p>@''' + _aeron_escape(user.username) + '''</p><div id="qr"></div><p>Digitaliza este código para abrir o teu perfil AERON.</p><a id="open" href="''' + _aeron_escape(profile_url) + '''">Abrir perfil</a><button onclick="window.print()">Imprimir QR</button><a href="/mobile/profile">Voltar ao perfil</a><script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script><script>if(window.QRCode){new QRCode(document.getElementById('qr'),{text:''' + safe_url + ''',width:220,height:220});}else{document.getElementById('qr').textContent='Não foi possível carregar o gerador QR. Copia a ligação do perfil.';}</script></main></body></html>'''
+    response = app.make_response(html)
+    response.mimetype = "text/html"
+    response.headers["Content-Type"] = "text/html; charset=utf-8"
+    response.headers["Cache-Control"] = "no-store, private, max-age=0"
+    return response
 
 
 @app.after_request
