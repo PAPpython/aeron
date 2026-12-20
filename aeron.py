@@ -24430,7 +24430,7 @@ def aeron_mobile_home():
                     if (!publicacoes.length) {
 
                         feed.innerHTML =
-                            '<section class="empty aeron-empty-feed" style="position:relative;padding:26px 18px;text-align:center;border:1px solid #344b69;border-radius:16px;background:#101d30"><button type="button" aria-label="Fechar sugestão" onclick="this.parentElement.remove()" style="position:absolute;right:10px;top:7px;background:transparent;border:0;color:#aabbd2;font-size:22px">×</button><div style="font-size:30px">💬</div><strong>Ainda não existem publicações.</strong><p style="color:#aabbd2">Que tal começares a conversa? Partilha uma novidade, uma fotografia ou uma pergunta com a comunidade.</p><button type="button" class="publish-button" onclick="aeronNavegarSecao('create')">Criar primeira publicação</button></section>';
+                            '<section class="empty aeron-empty-feed" style="position:relative;padding:26px 18px;text-align:center;border:1px solid #344b69;border-radius:16px;background:#101d30"><button type="button" aria-label="Fechar sugestão" onclick="this.parentElement.remove()" style="position:absolute;right:10px;top:7px;background:transparent;border:0;color:#aabbd2;font-size:22px">×</button><div style="font-size:30px">💬</div><strong>Ainda não existem publicações.</strong><p style="color:#aabbd2">Que tal começares a conversa? Partilha uma novidade, uma fotografia ou uma pergunta com a comunidade.</p><button type="button" class="publish-button" onclick="aeronNavegarSecao(this.dataset.section)" data-section="create">Criar primeira publicação</button></section>';
 
                         document.getElementById("profile-post-count").textContent = "0";
 
