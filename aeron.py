@@ -35203,47 +35203,54 @@ def aeron_confirm_account_data_correct(confirmed_user_id, issued_at, signature):
             "<a href='/mobile' style='color:#d7bd69'>Voltar à AERON</a></main></body></html>"), 200
 
 
-# Download do Authenticador AERON: procurar o APK na pasta do GitHub.
+# Download do Authenticador AERON
 @app.route("/downloads/authenticador-aeron", methods=["GET"])
 def aeron_download_authenticador_apk():
     from flask import Response
-    from urllib.parse import quote
-    folder = "APLICAÇÃO.exe"
-    api = ("https://api.github.com/repos/PAPpython/aeron/contents/"
-           + quote(folder, safe="") + "?ref=main")
-    headers = {"User-Agent": "AERON-Download/1.0", "Accept": "application/vnd.github+json"}
+
+    url = (
+        "https://raw.githubusercontent.com/PAPpython/aeron/"
+        "main/AUTHENTICADOR/AUTHENTICADOR_AERON.apk"
+    )
+
     try:
-        with urllib.request.urlopen(urllib.request.Request(api, headers=headers), timeout=30) as r:
-            entries = json.load(r)
-        if not isinstance(entries, list):
-            raise ValueError("A pasta do GitHub não está disponível.")
-        def normalizar(nome):
-            return re.sub(r"[^a-z0-9]", "", nome.lower())
-        candidatos = [e for e in entries if e.get("type") == "file"
-                      and e.get("name", "").lower().endswith(".apk")
-                      and normalizar(e["name"][:-4]) in
-                      ("authenticadoraeron", "autenticadoraeron", "authenticatoraeron")]
-        if len(candidatos) != 1:
-            app.logger.warning("APK do autenticador: %s correspondências", len(candidatos))
-            return "Não foi possível identificar o APK do Authenticador AERON na pasta do GitHub.", 404
-        nome = candidatos[0]["name"]
-        url = ("https://raw.githubusercontent.com/PAPpython/aeron/main/"
-               + quote(folder, safe="") + "/" + quote(nome, safe=""))
-        req = urllib.request.Request(url, headers={"User-Agent": "AERON-Download/1.0",
-                                                    "Accept": "application/octet-stream"})
+        req = urllib.request.Request(
+            url,
+            headers={
+                "User-Agent": "AERON-Download/1.0",
+                "Accept": "application/octet-stream"
+            }
+        )
+
         with urllib.request.urlopen(req, timeout=90) as r:
             data = r.read(100 * 1024 * 1024 + 1)
-        if len(data) > 100 * 1024 * 1024 or not data.startswith(b"PK\x03\x04"):
-            raise ValueError("O ficheiro recebido não é um APK válido ou excede o limite.")
-        response = Response(data, mimetype="application/vnd.android.package-archive")
-        response.headers["Content-Disposition"] = 'attachment; filename="Authenticador AERON.apk"'
+
+        if len(data) > 100 * 1024 * 1024:
+            raise ValueError("O APK excede o limite de 100 MB.")
+
+        if not data.startswith(b"PK\x03\x04"):
+            raise ValueError("O ficheiro recebido não tem formato APK.")
+
+        response = Response(
+            data,
+            mimetype="application/vnd.android.package-archive"
+        )
+        response.headers["Content-Disposition"] = (
+            'attachment; filename="AUTHENTICADOR_AERON.apk"'
+        )
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         return response
+
     except (urllib.error.URLError, OSError, ValueError, TypeError):
         app.logger.exception("Falha ao obter o APK do Authenticador AERON")
-        return "Não foi possível obter o APK do GitHub. Verifica a pasta e tenta novamente.", 502
+        return (
+            "Não foi possível obter o APK do GitHub. "
+            "Verifica a pasta e tenta novamente.",
+            502
+        )
 
+        
 if __name__ == "__main__":
     with app.app_context():
         db.create_all()
