@@ -37211,24 +37211,21 @@ document.body.appendChild(panel);const close=()=>panel.style.display='none';pane
 async function load(){const r=await fetch('/api/aeron/missions',{credentials:'same-origin',cache:'no-store'});const d=await r.json();if(!r.ok)throw Error(d.msg||'Não foi possível carregar as moedas.');panel.querySelector('#aeron-coins-balance').textContent=Number(d.balance||0).toLocaleString('pt-PT')+' moedas';const rows=[['Publicar na comunidade',500,d.publish&&d.publish.completed],['Seguir um membro',500,d.follow&&d.follow.completed],['Receber um novo seguidor',1000,d.follower&&d.follower.completed],['Partilhar a AERON',2500,d.share&&d.share.completed],['Código promocional utilizado',5000,false]];panel.querySelector('#aeron-coins-missions').innerHTML=rows.map(x=>'<div style="display:flex;justify-content:space-between;gap:10px;border-top:1px solid #2b405e;padding:9px 0"><span>'+x[0]+'</span><strong style="color:#e7c96d;white-space:nowrap">'+x[1].toLocaleString('pt-PT')+' 🪙 '+(x[2]?'✓':'')+'</strong></div>').join('');const claimed=!!(d.daily_visit&&d.daily_visit.completed);const claim=panel.querySelector('#aeron-daily-claim');claim.disabled=claimed;claim.textContent=claimed?'Visita diária já reclamada':'Reclamar visita diária · 5 moedas'}
 b.onclick=async()=>{panel.style.display=panel.style.display==='block'?'none':'block';if(panel.style.display==='block'){try{await load()}catch(e){panel.querySelector('#aeron-coins-status').textContent=e.message}}};panel.querySelector('#aeron-daily-claim').onclick=async()=>{const btn=panel.querySelector('#aeron-daily-claim');btn.disabled=true;try{const r=await fetch('/api/aeron/daily-coins/claim',{method:'POST',credentials:'same-origin'});const d=await r.json();panel.querySelector('#aeron-coins-status').textContent=d.msg||'Pedido concluído.';await load()}catch(e){panel.querySelector('#aeron-coins-status').textContent='Não foi possível reclamar a recompensa.';btn.disabled=false}};
 })();</script>"""
-                if "</body>" in body and "aeron-global-coins-ui" not in body:
-                    body = body.replace("</body>", coins_script + "</body>", 1)
             if "</body>" in body and session.get("user_id") and not request.path.startswith(("/admin", "/api/", "/pc")) and "aeron-help-shortcut" not in body:
-                # No Mobile, Ajuda fica à esquerda para não se sobrepor ao
-                # atalho do painel de administração. Na página inicial também
-                # fica à esquerda; nas restantes interfaces mantém-se à direita.
-            if request.path.startswith("/mobile"):
-                help_position = "right:18px;left:auto;"
-                help_bottom = "76px;"
-            elif request.path == "/":
-                help_position = "left:16px;right:auto;"
-                help_bottom = "16px;"
-            else:
-                help_position = "right:16px;"
-                help_bottom = "16px;"
+
+                if request.path.startswith("/mobile"):
+                    help_position = "right:18px;left:auto;"
+                    help_bottom = "76px;"
+                elif request.path == "/":
+                    help_position = "left:16px;right:auto;"
+                    help_bottom = "16px;"
+                else:
+                    help_position = "right:16px;"
+                    help_bottom = "16px;"
+
                 help_link = (
                     '<a id="aeron-help-shortcut" href="/ajuda" '
-                    'style="position:fixed;bottom:' + help_bottom + ';' + help_position +
+                    'style="position:fixed;bottom:' + help_bottom + help_position +
                     'z-index:9999;background:#101d30;color:#e7c96d;'
                     'border:1px solid #405776;border-radius:10px;padding:9px 12px;'
                     'text-decoration:none;font:13px Arial">❔ Ajuda</a>'
