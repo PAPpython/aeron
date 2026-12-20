@@ -37217,11 +37217,18 @@ b.onclick=async()=>{panel.style.display=panel.style.display==='block'?'none':'bl
                 # No Mobile, Ajuda fica à esquerda para não se sobrepor ao
                 # atalho do painel de administração. Na página inicial também
                 # fica à esquerda; nas restantes interfaces mantém-se à direita.
-                help_left = request.path == "/" or request.path.startswith("/mobile")
-                help_position = "left:16px;right:auto;" if help_left else "right:16px;"
+            if request.path.startswith("/mobile"):
+                help_position = "right:18px;left:auto;"
+                help_bottom = "76px;"
+            elif request.path == "/":
+                help_position = "left:16px;right:auto;"
+                help_bottom = "16px;"
+            else:
+                help_position = "right:16px;"
+                help_bottom = "16px;"
                 help_link = (
                     '<a id="aeron-help-shortcut" href="/ajuda" '
-                    'style="position:fixed;bottom:16px;' + help_position +
+                    'style="position:fixed;bottom:' + help_bottom + ';' + help_position +
                     'z-index:9999;background:#101d30;color:#e7c96d;'
                     'border:1px solid #405776;border-radius:10px;padding:9px 12px;'
                     'text-decoration:none;font:13px Arial">❔ Ajuda</a>'
