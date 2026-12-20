@@ -21918,7 +21918,9 @@ def aeron_mobile_home():
                 object-fit: contain;
             }
 
+            header { gap: 8px; }
             .menu-button {
+                flex: 0 0 42px;
                 width: 42px;
                 height: 42px;
                 border: 1px solid #334155;
@@ -22073,7 +22075,12 @@ def aeron_mobile_home():
             }
 
             .profile-main {
+                position: relative;
                 padding: 0 18px 20px;
+            }
+            #aeron-profile-share-shortcut { max-width: calc(100% - 130px); }
+            @media(max-width:480px) {
+                #aeron-profile-share-shortcut { top: 62px !important; right: 12px !important; padding: 9px 10px !important; font-size: 11px !important; }
             }
 
             .profile-avatar-container {
@@ -24430,7 +24437,7 @@ def aeron_mobile_home():
                     if (!publicacoes.length) {
 
                         feed.innerHTML =
-                            '<section class="empty aeron-empty-feed" style="position:relative;padding:26px 18px;text-align:center;border:1px solid #344b69;border-radius:16px;background:#101d30"><button type="button" aria-label="Fechar sugestão" onclick="this.parentElement.remove()" style="position:absolute;right:10px;top:7px;background:transparent;border:0;color:#aabbd2;font-size:22px">×</button><div style="font-size:30px">💬</div><strong>Ainda não existem publicações.</strong><p style="color:#aabbd2">Que tal começares a conversa? Partilha uma novidade, uma fotografia ou uma pergunta com a comunidade.</p><button type="button" class="publish-button" onclick="aeronNavegarSecao(this.dataset.section)" data-section="create">Criar primeira publicação</button></section>';
+                            '<section class="empty aeron-empty-feed" style="position:relative;padding:26px 18px;text-align:center;border:1px solid #344b69;border-radius:16px;background:#101d30"><button type="button" aria-label="Fechar sugestão" onclick="this.parentElement.innerHTML='<div style=&quot;font-size:28px;margin-bottom:8px&quot;>📰</div><strong>Sem publicações ainda.</strong><p style=&quot;color:#aabbd2;margin-top:8px&quot;>Quando houver novidades da comunidade, vão aparecer aqui.</p>'" style="position:absolute;right:10px;top:7px;background:transparent;border:0;color:#aabbd2;font-size:22px">×</button><div style="font-size:30px">💬</div><strong>Ainda não existem publicações.</strong><p style="color:#aabbd2">Que tal começares a conversa? Partilha uma novidade, uma fotografia ou uma pergunta com a comunidade.</p><button type="button" class="publish-button" onclick="aeronNavegarSecao(this.dataset.section)" data-section="create">Criar primeira publicação</button></section>';
 
                         document.getElementById("profile-post-count").textContent = "0";
 
@@ -24440,7 +24447,7 @@ def aeron_mobile_home():
                     publicacoes.forEach(post => {
                         const card = criarCartaoPost(post, true);
                         const rawDate = String(post.data || "");
-                        const matchDate = rawDate.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+                        const matchDate = rawDate.match(/^(\\d{2})\\/(\\d{2})\\/(\\d{4})/);
                         if (matchDate) card.dataset.aeronPublished = matchDate[3] + "-" + matchDate[2] + "-" + matchDate[1];
                         feed.appendChild(card);
                     });
@@ -26959,68 +26966,49 @@ def aeron_mobile_home():
             // =============================================
 
             async function alterarPassword() {
-
-                const atual = prompt("Introduz a palavra-passe atual:");
-
-                if (atual === null) return;
-
-                const nova = prompt("Introduz a nova palavra-passe:");
-
-                if (nova === null) return;
-
-                const confirmar = prompt("Confirma a nova palavra-passe:");
-
-                if (confirmar === null) return;
-
-                if (nova !== confirmar) {
-
-                    alert("As palavras-passe não coincidem.");
-
-                    return;
-                }
-
-                if (nova.length < 8) {
-
-                    alert("A nova palavra-passe deve ter pelo menos 8 caracteres.");
-
-                    return;
-                }
-
-                try {
-
-                    const response = await fetch(
-                        "/mobile/change-password",
-                        {
-                            method: "POST",
-                            credentials: "same-origin",
-                            headers: {
-                                "Content-Type": "application/json"
-                            },
-                            body: JSON.stringify({
-                                old_password: atual,
-                                new_password: nova
-                            })
-                        }
-                    );
-
-                    const result = await response.json();
-
-                    if (!response.ok || result.status !== "ok") {
-
-                        alert(
-                            result.msg ||
-                            "Não foi possível alterar a palavra-passe."
-                        );
-
-                        return;
+                const anterior = document.getElementById("aeron-password-change-modal");
+                if (anterior) anterior.remove();
+                const shade = document.createElement("div");
+                shade.id = "aeron-password-change-modal";
+                shade.style.cssText = "position:fixed;inset:0;z-index:2147483600;background:#020817dd;display:grid;place-items:center;padding:18px";
+                const card = document.createElement("section");
+                card.style.cssText = "width:min(440px,100%);background:#101d30;color:#eef6ff;border:1px solid #d7b85f;border-radius:18px;padding:22px;box-shadow:0 20px 60px #0009;font:14px Arial;max-height:90vh;overflow:auto";
+                card.innerHTML = '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px"><h2 style="margin:0;color:#e7c96d">🔐 Alterar palavra-passe</h2><button type="button" id="aeron-password-close" aria-label="Fechar" style="background:#263a54;color:white;border:0;border-radius:9px;padding:8px 12px;font-size:18px">×</button></div><p style="color:#aabbd2;line-height:1.5;margin:12px 0">Confirma a palavra-passe atual e escolhe uma nova palavra-passe segura.</p><form id="aeron-password-change-form"><label style="display:block;margin:10px 0 5px">Palavra-passe atual</label><input id="aeron-password-old" type="password" autocomplete="current-password" required style="width:100%;padding:12px;background:#07111f;color:white;border:1px solid #405776;border-radius:9px"><label style="display:block;margin:12px 0 5px">Nova palavra-passe</label><input id="aeron-password-new" type="password" minlength="8" autocomplete="new-password" required style="width:100%;padding:12px;background:#07111f;color:white;border:1px solid #405776;border-radius:9px"><label style="display:block;margin:12px 0 5px">Confirmar nova palavra-passe</label><input id="aeron-password-confirm" type="password" minlength="8" autocomplete="new-password" required style="width:100%;padding:12px;background:#07111f;color:white;border:1px solid #405776;border-radius:9px"><p id="aeron-password-change-status" role="status" aria-live="polite" style="min-height:20px;color:#fbbf24;line-height:1.5;margin:10px 0"></p><button id="aeron-password-submit" type="submit" style="width:100%;padding:13px;background:#d7b85f;color:#101827;border:0;border-radius:10px;font-weight:900">Guardar nova palavra-passe</button></form>';
+                shade.appendChild(card);
+                document.body.appendChild(shade);
+                const close = () => shade.remove();
+                card.querySelector("#aeron-password-close").addEventListener("click", close);
+                shade.addEventListener("click", e => { if (e.target === shade) close(); });
+                card.querySelector("#aeron-password-change-form").addEventListener("submit", async e => {
+                    e.preventDefault();
+                    const oldPassword = card.querySelector("#aeron-password-old").value;
+                    const newPassword = card.querySelector("#aeron-password-new").value;
+                    const confirmPassword = card.querySelector("#aeron-password-confirm").value;
+                    const status = card.querySelector("#aeron-password-change-status");
+                    const submit = card.querySelector("#aeron-password-submit");
+                    if (newPassword !== confirmPassword) { status.textContent = "As novas palavras-passe não coincidem."; return; }
+                    if (newPassword.length < 8) { status.textContent = "A nova palavra-passe deve ter pelo menos 8 caracteres."; return; }
+                    submit.disabled = true; submit.textContent = "A guardar…";
+                    try {
+                        const response = await fetch("/mobile/change-password", {
+                            method: "POST", credentials: "same-origin",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ old_password: oldPassword, new_password: newPassword })
+                        });
+                        const result = await response.json();
+                        if (!response.ok || result.status !== "ok") throw new Error(result.msg || "Não foi possível alterar a palavra-passe.");
+                        status.style.color = "#86efac";
+                        status.textContent = result.msg || "Palavra-passe alterada com sucesso.";
+                        card.querySelector("#aeron-password-change-form").reset();
+                        setTimeout(close, 1800);
+                    } catch (error) {
+                        status.style.color = "#fca5a5";
+                        status.textContent = error.message || "Erro de ligação ao servidor.";
+                    } finally {
+                        submit.disabled = false; submit.textContent = "Guardar nova palavra-passe";
                     }
-
-                    alert("Palavra-passe alterada com sucesso.");
-
-                } catch (error) {
-
-                    alert("Erro de ligação ao servidor.");
-                }
+                });
+                card.querySelector("#aeron-password-old").focus();
             }
 
 
@@ -36881,7 +36869,7 @@ def aeron_profile_qr_page():
     profile_url = request.url_root.rstrip("/") + "/partilhar/perfil/" + str(user.username)
     safe_url = json.dumps(profile_url)
     html = '''<!doctype html><html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#07111f"><title>AERON · Partilhar perfil</title><style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(circle at top,#19385b,#07111f 65%);color:#eef6ff;font:15px Arial;padding:20px}.card{width:min(460px,100%);text-align:center;background:#101d30;border:1px solid #35516f;border-radius:22px;padding:26px;box-shadow:0 20px 60px #0008}#qr{background:white;padding:14px;border-radius:14px;display:inline-block;margin:18px auto;min-width:220px;min-height:220px}a,button{display:inline-block;padding:12px 16px;border:0;border-radius:10px;background:#d7b85f;color:#111827;font-weight:bold;text-decoration:none;cursor:pointer;margin:6px}.secondary{background:#263d5b;color:#eef6ff}.muted{color:#aabbd2;line-height:1.5}input{width:100%;padding:12px;border:1px solid #405776;border-radius:10px;background:#07111f;color:white;margin:8px 0}</style></head><body><main class="card"><img src="/static/LOGO/AERON.png" width="72" alt="AERON"><h1>Partilhar perfil</h1><p class="muted">@''' + _aeron_escape(user.username) + '''</p><div id="qr" aria-label="Código QR do perfil"></div><p class="muted">Digitaliza este código para abrir o perfil AERON.</p><label for="profile-link" class="muted">Ligação do perfil</label><input id="profile-link" readonly value="''' + _aeron_escape(profile_url) + '''"><div><button type="button" id="copy-link">Copiar link</button><button type="button" id="share-link" class="secondary">Partilhar link</button></div><div><a id="open" class="secondary" href="''' + _aeron_escape(profile_url) + '''">Abrir perfil</a><button type="button" onclick="window.print()" class="secondary">Imprimir QR</button></div><p id="status" class="muted" role="status" aria-live="polite"></p></main><script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script><script>const link=document.getElementById('profile-link').value;const statusBox=document.getElementById('status');if(window.QRCode){new QRCode(document.getElementById('qr'),{text:link,width:220,height:220,correctLevel:QRCode.CorrectLevel.M})}else{document.getElementById('qr').textContent='Não foi possível carregar o QR. Usa o link acima.'}document.getElementById('copy-link').onclick=async()=>{try{await navigator.clipboard.writeText(link);statusBox.textContent='Link copiado.'}catch(e){document.getElementById('profile-link').select();statusBox.textContent='Seleciona e copia o link manualmente.'}};document.getElementById('share-link').onclick=async()=>{if(navigator.share){try{await navigator.share({title:'Perfil AERON',text:'Vê o meu perfil na AERON',url:link})}catch(e){if(e.name!=='AbortError')statusBox.textContent='Não foi possível abrir a partilha.'}}else{document.getElementById('copy-link').click()}};</script></body></html>'''
-    return app.make_response(html)
+    return app.response_class(html, status=200, mimetype="text/html; charset=utf-8")
 
 
 @app.after_request
@@ -36921,8 +36909,12 @@ def _aeron_global_ui_and_engagement(response):
                 if re.search(r"^/(?:mobile/)?profile(?:/|$)", request.path) and 'aeron-profile-share-shortcut' not in body:
                     share_user = mobile_user_atual()
                     if share_user:
-                        share_html = '<a id="aeron-profile-share-shortcut" href="/profile/qr" style="position:fixed;right:18px;bottom:88px;z-index:99980;padding:12px 16px;border-radius:12px;background:#d7b85f;color:#101827;font:700 14px Arial;text-decoration:none;box-shadow:0 8px 24px #0008">↗ Partilhar perfil</a>'
-                        body = body.replace("</body>", share_html + "</body>", 1)
+                        share_html = '<a id="aeron-profile-share-shortcut" href="/profile/qr" style="position:absolute;top:58px;right:18px;z-index:5;display:inline-flex;align-items:center;gap:7px;padding:11px 15px;border-radius:11px;background:#d7b85f;color:#101827;font:800 13px Arial;text-decoration:none;box-shadow:0 6px 18px #0005;white-space:nowrap">↗ Partilhar perfil</a>'
+                        marker = '<div class="profile-main">'
+                        if marker in body:
+                            body = body.replace(marker, marker + share_html, 1)
+                        else:
+                            body = body.replace("</body>", share_html + "</body>", 1)
             if "</body>" in body and session.get("user_id") and not request.path.startswith(("/authenticator", "/api/")):
                 script = r'''<script id="aeron-onboarding-and-password-meter">(function(){
 const steps=[['Feed','Aqui encontras publicações, novidades e conversas da comunidade.'],['Mensagens','Consulta conversas e aceita ou rejeita pedidos de mensagem.'],['Notificações','Vê gostos, seguidores, avisos e pedidos de autorização.'],['Criar','Publica texto, fotografias e novidades respeitando as regras.'],['Perfil','Personaliza a tua conta, biografia, fotografias e privacidade.'],['Auto','Entra na área automóvel, clubes, garagem e Marketplace.'],['Menu de três traços','Abre o menu principal para encontrar definições e ferramentas.'],['Menu de três pontos','Encontra ações adicionais e opções de cada conteúdo.'],['Garagem','Adiciona os teus veículos e imagens por URL ou carregamento.'],['Marketplace','Explora anúncios e contacta vendedores através de pedidos privados.'],['Denunciar e bloquear','Usa as opções de segurança quando encontrares conteúdo inadequado.'],['Moedas e missões','Consulta o saldo, as recompensas diárias e os objetivos.'],['Autenticador','Ativa a proteção 2FA e gere os dispositivos autorizados.'],['Ajuda e perguntas frequentes','Consulta respostas sobre as funcionalidades e segurança AERON.']];
@@ -37163,7 +37155,7 @@ def aeron_complete_global_ui(response):
         if not html or "</body>" not in html.lower():
             return response
         css = r'''<style id="aeron-complete-ui-css">#aeron-toast-host{position:fixed;right:18px;top:18px;z-index:2147483647;display:grid;gap:9px;width:min(380px,calc(100vw - 36px));pointer-events:none}.aeron-toast{pointer-events:auto;background:#101d30;color:#eef6ff;border:1px solid #54749b;border-left:4px solid #d7b85f;border-radius:13px;padding:14px 16px;box-shadow:0 15px 40px #0009;font:14px Arial;animation:aeronToastIn .2s ease}.aeron-toast button{float:right;background:transparent;color:#e7c96d;border:0;cursor:pointer}.aeron-quick-help{position:fixed;right:16px;bottom:18px;z-index:99990;background:#d7b85f;color:#101827!important;border-radius:50px;padding:10px 14px;text-decoration:none;font:bold 13px Arial;box-shadow:0 8px 25px #0007}.aeron-image-preview{display:block;max-width:220px;max-height:160px;object-fit:contain;margin-top:8px;border-radius:10px}@keyframes aeronToastIn{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:none}}</style>'''
-        script = r'''<div id="aeron-toast-host" aria-live="polite" aria-atomic="false"></div><script id="aeron-complete-ui-script">(function(){if(window.__aeronCompleteUI)return;window.__aeronCompleteUI=true;const host=document.getElementById('aeron-toast-host');function toast(message,type){if(!host)return;const el=document.createElement('div');el.className='aeron-toast';el.style.borderLeftColor=type==='error'?'#f87171':type==='success'?'#4ade80':'#d7b85f';const text=document.createElement('span');text.textContent=String(message||'');const close=document.createElement('button');close.type='button';close.textContent='×';close.setAttribute('aria-label','Fechar');close.onclick=()=>el.remove();el.append(close,text);host.append(el);setTimeout(()=>el.remove(),5500)}window.aeronToast=toast;const nativeAlert=window.alert.bind(window);window.alert=function(m){toast(m,'info')};const nativeConfirm=window.confirm.bind(window);window.confirm=function(m){return nativeConfirm(m)};const nativePrompt=window.prompt.bind(window);window.prompt=function(m,d){return nativePrompt(m,d)};document.addEventListener('click',e=>{const a=e.target.closest('a[href]');if(a&&a.href&&a.href.includes('/admin/aeron/moderation-words'))return});if(!document.querySelector('a[data-aeron-help]')){const a=document.createElement('a');a.href='/ajuda/perguntas-frequentes';a.className='aeron-quick-help';a.dataset.aeronHelp='1';a.textContent='? Ajuda';a.setAttribute('aria-label','Perguntas frequentes');document.body.append(a)}document.querySelectorAll('input[type=url],input[name*=photo i],input[name*=image i],input[placeholder*=imagem i],input[placeholder*=URL i]').forEach(input=>{if(input.dataset.aeronPreview)return;input.dataset.aeronPreview='1';const img=document.createElement('img');img.className='aeron-image-preview';img.hidden=true;input.insertAdjacentElement('afterend',img);const update=()=>{const v=(input.value||'').trim();if(/^https:\/\//i.test(v)){img.src=v;img.hidden=false;img.onerror=()=>{img.hidden=true}}else{img.hidden=true;img.removeAttribute('src')}};input.addEventListener('input',update);input.addEventListener('change',update);update()});function enhanceListings(){document.querySelectorAll('[data-listing-id],[data-marketplace-id],.marketplace-listing[data-id]').forEach(card=>{if(card.dataset.aeronListingMenu)return;const raw=card.getAttribute('data-listing-id')||card.getAttribute('data-marketplace-id')||card.getAttribute('data-id');if(!/^\d+$/.test(raw||''))return;card.dataset.aeronListingMenu='1';const wrap=document.createElement('div');wrap.style.cssText='position:relative;display:flex;justify-content:flex-end;gap:6px;margin:6px 0';const menu=document.createElement('button');menu.type='button';menu.textContent='•••';menu.setAttribute('aria-label','Opções do anúncio');menu.style.cssText='width:auto;padding:7px 11px;background:#1b2c42;color:#f3d77e;border:1px solid #536a88;border-radius:9px';const panel=document.createElement('div');panel.hidden=true;panel.style.cssText='position:absolute;right:0;top:38px;z-index:1000;min-width:190px;background:#101d30;border:1px solid #536a88;border-radius:12px;padding:8px;box-shadow:0 12px 30px #0009';function action(label,fn){const b=document.createElement('button');b.type='button';b.textContent=label;b.style.cssText='display:block;width:100%;margin:4px 0;padding:9px;background:#1b2c42;color:#eef6ff;text-align:left;border:0;border-radius:7px';b.onclick=fn;panel.append(b)}menu.onclick=()=>panel.hidden=!panel.hidden;action('Denunciar anúncio',async()=>{const reason=prompt('Motivo da denúncia:');if(!reason)return;const r=await fetch('/api/aeron/reports',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({target_type:'marketplace',target_id:Number(raw),reason})});const d=await r.json();toast(d.msg||d.error||'Pedido enviado.',r.ok?'success':'error');panel.hidden=true});action('Bloquear vendedor',async()=>{if(!confirm('Queres bloquear este vendedor?'))return;const r=await fetch('/api/aeron/marketplace/'+raw+'/block-seller',{method:'POST',credentials:'same-origin'});const d=await r.json();toast(d.msg||d.error||'Concluído.',r.ok?'success':'error');panel.hidden=true});action('Enviar mensagem ao vendedor',async()=>{const message=prompt('Escreve a tua mensagem ao vendedor:');if(!message)return;const r=await fetch('/api/aeron/marketplace/'+raw+'/contact',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({message})});const d=await r.json();toast(d.msg||d.error||'Pedido enviado.',r.ok?'success':'error');panel.hidden=true});action('Apagar anúncio',async()=>{if(!confirm('Queres apagar este anúncio?'))return;const r=await fetch('/api/marketplace/'+raw,{method:'DELETE',credentials:'same-origin'});const d=await r.json().catch(()=>({}));toast(d.msg||d.error||(r.ok?'Anúncio apagado.':'Não foi possível apagar.'),r.ok?'success':'error');if(r.ok)card.remove()});wrap.append(menu,panel);card.prepend(wrap)})}function enhanceGarage(){document.querySelectorAll('[data-garage-id],[data-vehicle-id],.garage-vehicle[data-id]').forEach(card=>{if(card.dataset.aeronGarageMenu)return;const raw=card.getAttribute('data-garage-id')||card.getAttribute('data-vehicle-id')||card.getAttribute('data-id');if(!/^\d+$/.test(raw||''))return;card.dataset.aeronGarageMenu='1';const b=document.createElement('button');b.type='button';b.textContent='•••';b.style.cssText='float:right;background:#1b2c42;color:#f3d77e;border:1px solid #536a88;border-radius:8px;padding:7px';b.onclick=async()=>{const reason=prompt('Motivo da denúncia do veículo:');if(!reason)return;const r=await fetch('/api/aeron/reports',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({target_type:'garage',target_id:Number(raw),reason})});const d=await r.json();toast(d.msg||d.error||'Denúncia enviada.',r.ok?'success':'error')};card.prepend(b)})}enhanceListings();enhanceGarage();new MutationObserver(()=>{enhanceListings();enhanceGarage()}).observe(document.documentElement,{childList:true,subtree:true});if(location.pathname.includes('profile')&&!document.getElementById('aeron-coins-launcher')){const b=document.createElement('button');b.id='aeron-coins-launcher';b.type='button';b.textContent='🪙 Moedas';b.style.cssText='position:fixed;left:16px;bottom:78px;z-index:99990;background:#d7b85f;color:#101827;border:0;border-radius:22px;padding:11px 15px;font-weight:900;box-shadow:0 8px 25px #0007';document.body.append(b);b.onclick=async()=>{let d;try{const r=await fetch('/api/aeron/missions',{credentials:'same-origin'});d=await r.json();if(!r.ok)throw Error(d.msg||'Não foi possível carregar as missões.')}catch(e){toast(e.message,'error');return}const shade=document.createElement('div');shade.style.cssText='position:fixed;inset:0;z-index:2147483000;background:#020817dd;display:grid;place-items:center;padding:16px';const panel=document.createElement('section');panel.style.cssText='width:min(560px,100%);max-height:88vh;overflow:auto;background:#101d30;color:#eef6ff;border:1px solid #d7b85f;border-radius:18px;padding:20px;font:14px Arial';const h=document.createElement('h2');h.textContent='🪙 '+d.balance+' moedas';panel.append(h);const close=document.createElement('button');close.textContent='Fechar';close.style.cssText='float:right;background:#263a54;color:white;border:0;border-radius:8px;padding:8px';close.onclick=()=>shade.remove();panel.prepend(close);const title=document.createElement('h3');title.textContent='Missões diárias';panel.append(title);(d.missions||[]).forEach(m=>{const box=document.createElement('div');box.style.cssText='padding:12px;margin:8px 0;background:#0a1728;border-radius:10px';const t=document.createElement('b');t.textContent=m.title+' · '+m.reward+' moedas';const p=document.createElement('p');p.textContent=m.description+' ('+m.progress+'/'+m.goal+')';const bar=document.createElement('div');bar.style.cssText='height:7px;background:#263a54;border-radius:8px;overflow:hidden';const fill=document.createElement('div');fill.style.cssText='height:100%;width:'+Math.min(100,100*m.progress/m.goal)+'%;background:#d7b85f';bar.append(fill);box.append(t,p,bar);panel.append(box)});const mt=document.createElement('h3');mt.textContent='Marcos de moedas';panel.append(mt);(d.milestones||[]).forEach(m=>{const p=document.createElement('p');p.textContent=(m.reached?'✓ ':'○ ')+m.label;panel.append(p)});if(!d.daily_claimed){const claim=document.createElement('button');claim.textContent='Reclamar recompensa diária · 5 moedas';claim.style.cssText='width:100%;padding:12px;background:#d7b85f;color:#101827;border:0;border-radius:10px;font-weight:bold';claim.onclick=async()=>{const r=await fetch('/api/aeron/daily-coins/claim',{method:'POST',credentials:'same-origin'});const x=await r.json();toast(x.msg||x.error||'Recompensa processada.',r.ok?'success':'error');if(r.ok){shade.remove();b.click()}};panel.append(claim)}shade.append(panel);shade.addEventListener('click',e=>{if(e.target===shade)shade.remove()});document.body.append(shade)}}})();</script>'''
+        script = r'''<div id="aeron-toast-host" aria-live="polite" aria-atomic="false"></div><script id="aeron-complete-ui-script">(function(){if(window.__aeronCompleteUI)return;window.__aeronCompleteUI=true;const host=document.getElementById('aeron-toast-host');function toast(message,type){if(!host)return;const el=document.createElement('div');el.className='aeron-toast';el.style.borderLeftColor=type==='error'?'#f87171':type==='success'?'#4ade80':'#d7b85f';const text=document.createElement('span');text.textContent=String(message||'');const close=document.createElement('button');close.type='button';close.textContent='×';close.setAttribute('aria-label','Fechar');close.onclick=()=>el.remove();el.append(close,text);host.append(el);setTimeout(()=>el.remove(),5500)}window.aeronToast=toast;const nativeAlert=window.alert.bind(window);window.alert=function(m){toast(m,'info')};const nativeConfirm=window.confirm.bind(window);window.confirm=function(m){return nativeConfirm(m)};const nativePrompt=window.prompt.bind(window);window.prompt=function(m,d){return nativePrompt(m,d)};document.addEventListener('click',e=>{const a=e.target.closest('a[href]');if(a&&a.href&&a.href.includes('/admin/aeron/moderation-words'))return});if(!document.querySelector('a[data-aeron-help]')){const a=document.createElement('a');a.href='/ajuda/perguntas-frequentes';a.className='aeron-quick-help';a.dataset.aeronHelp='1';a.textContent='? Ajuda';a.setAttribute('aria-label','Perguntas frequentes');document.body.append(a)}document.querySelectorAll('input[type=url],input[name*=photo i],input[name*=image i],input[placeholder*=imagem i],input[placeholder*=URL i]').forEach(input=>{if(input.dataset.aeronPreview)return;input.dataset.aeronPreview='1';const img=document.createElement('img');img.className='aeron-image-preview';img.hidden=true;input.insertAdjacentElement('afterend',img);const update=()=>{const v=(input.value||'').trim();if(/^https:\/\//i.test(v)){img.src=v;img.hidden=false;img.onerror=()=>{img.hidden=true}}else{img.hidden=true;img.removeAttribute('src')}};input.addEventListener('input',update);input.addEventListener('change',update);update()});function enhanceListings(){document.querySelectorAll('[data-listing-id],[data-marketplace-id],.marketplace-listing[data-id]').forEach(card=>{if(card.dataset.aeronListingMenu)return;const raw=card.getAttribute('data-listing-id')||card.getAttribute('data-marketplace-id')||card.getAttribute('data-id');if(!/^\d+$/.test(raw||''))return;card.dataset.aeronListingMenu='1';const wrap=document.createElement('div');wrap.style.cssText='position:relative;display:flex;justify-content:flex-end;gap:6px;margin:6px 0';const menu=document.createElement('button');menu.type='button';menu.textContent='•••';menu.setAttribute('aria-label','Opções do anúncio');menu.style.cssText='width:auto;padding:7px 11px;background:#1b2c42;color:#f3d77e;border:1px solid #536a88;border-radius:9px';const panel=document.createElement('div');panel.hidden=true;panel.style.cssText='position:absolute;right:0;top:38px;z-index:1000;min-width:190px;background:#101d30;border:1px solid #536a88;border-radius:12px;padding:8px;box-shadow:0 12px 30px #0009';function action(label,fn){const b=document.createElement('button');b.type='button';b.textContent=label;b.style.cssText='display:block;width:100%;margin:4px 0;padding:9px;background:#1b2c42;color:#eef6ff;text-align:left;border:0;border-radius:7px';b.onclick=fn;panel.append(b)}menu.onclick=()=>panel.hidden=!panel.hidden;action('Denunciar anúncio',async()=>{const reason=prompt('Motivo da denúncia:');if(!reason)return;const r=await fetch('/api/aeron/reports',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({target_type:'marketplace',target_id:Number(raw),reason})});const d=await r.json();toast(d.msg||d.error||'Pedido enviado.',r.ok?'success':'error');panel.hidden=true});action('Bloquear vendedor',async()=>{if(!confirm('Queres bloquear este vendedor?'))return;const r=await fetch('/api/aeron/marketplace/'+raw+'/block-seller',{method:'POST',credentials:'same-origin'});const d=await r.json();toast(d.msg||d.error||'Concluído.',r.ok?'success':'error');panel.hidden=true});action('Enviar mensagem ao vendedor',async()=>{const message=prompt('Escreve a tua mensagem ao vendedor:');if(!message)return;const r=await fetch('/api/aeron/marketplace/'+raw+'/contact',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({message})});const d=await r.json();toast(d.msg||d.error||'Pedido enviado.',r.ok?'success':'error');panel.hidden=true});action('Apagar anúncio',async()=>{if(!confirm('Queres apagar este anúncio?'))return;const r=await fetch('/api/marketplace/'+raw,{method:'DELETE',credentials:'same-origin'});const d=await r.json().catch(()=>({}));toast(d.msg||d.error||(r.ok?'Anúncio apagado.':'Não foi possível apagar.'),r.ok?'success':'error');if(r.ok)card.remove()});wrap.append(menu,panel);card.prepend(wrap)})}function enhanceGarage(){document.querySelectorAll('[data-garage-id],[data-vehicle-id],.garage-vehicle[data-id]').forEach(card=>{if(card.dataset.aeronGarageMenu)return;const raw=card.getAttribute('data-garage-id')||card.getAttribute('data-vehicle-id')||card.getAttribute('data-id');if(!/^\d+$/.test(raw||''))return;card.dataset.aeronGarageMenu='1';const b=document.createElement('button');b.type='button';b.textContent='•••';b.style.cssText='float:right;background:#1b2c42;color:#f3d77e;border:1px solid #536a88;border-radius:8px;padding:7px';b.onclick=async()=>{const reason=prompt('Motivo da denúncia do veículo:');if(!reason)return;const r=await fetch('/api/aeron/reports',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({target_type:'garage',target_id:Number(raw),reason})});const d=await r.json();toast(d.msg||d.error||'Denúncia enviada.',r.ok?'success':'error')};card.prepend(b)})}enhanceListings();enhanceGarage();new MutationObserver(()=>{enhanceListings();enhanceGarage()}).observe(document.documentElement,{childList:true,subtree:true});if(location.pathname.includes('profile')&&!document.getElementById('aeron-coins-launcher')){const b=document.createElement('button');b.id='aeron-coins-launcher';b.type='button';b.textContent='🪙 Moedas';b.style.cssText='position:relative;z-index:25;background:#d7b85f;color:#101827;border:0;border-radius:11px;padding:10px 12px;font-weight:900;white-space:nowrap;box-shadow:0 5px 16px #0005;margin-right:9px';const header=document.querySelector('header');const menuButton=header&&header.querySelector('.menu-button');if(header&&menuButton){header.insertBefore(b,menuButton)}else{document.body.append(b)}b.onclick=async()=>{let d;try{const r=await fetch('/api/aeron/missions',{credentials:'same-origin'});d=await r.json();if(!r.ok)throw Error(d.msg||'Não foi possível carregar as missões.')}catch(e){toast(e.message,'error');return}const shade=document.createElement('div');shade.style.cssText='position:fixed;inset:0;z-index:2147483000;background:#020817dd;display:grid;place-items:center;padding:16px';const panel=document.createElement('section');panel.style.cssText='width:min(560px,100%);max-height:88vh;overflow:auto;background:#101d30;color:#eef6ff;border:1px solid #d7b85f;border-radius:18px;padding:20px;font:14px Arial';const h=document.createElement('h2');h.textContent='🪙 '+d.balance+' moedas';panel.append(h);const close=document.createElement('button');close.textContent='Fechar';close.style.cssText='float:right;background:#263a54;color:white;border:0;border-radius:8px;padding:8px';close.onclick=()=>shade.remove();panel.prepend(close);const title=document.createElement('h3');title.textContent='Missões diárias';panel.append(title);(d.missions||[]).forEach(m=>{const box=document.createElement('div');box.style.cssText='padding:12px;margin:8px 0;background:#0a1728;border-radius:10px';const t=document.createElement('b');t.textContent=m.title+' · '+m.reward+' moedas';const p=document.createElement('p');p.textContent=m.description+' ('+m.progress+'/'+m.goal+')';const bar=document.createElement('div');bar.style.cssText='height:7px;background:#263a54;border-radius:8px;overflow:hidden';const fill=document.createElement('div');fill.style.cssText='height:100%;width:'+Math.min(100,100*m.progress/m.goal)+'%;background:#d7b85f';bar.append(fill);box.append(t,p,bar);panel.append(box)});const mt=document.createElement('h3');mt.textContent='Marcos de moedas';panel.append(mt);(d.milestones||[]).forEach(m=>{const p=document.createElement('p');p.textContent=(m.reached?'✓ ':'○ ')+m.label;panel.append(p)});if(!d.daily_claimed){const claim=document.createElement('button');claim.textContent='Reclamar recompensa diária · 5 moedas';claim.style.cssText='width:100%;padding:12px;background:#d7b85f;color:#101827;border:0;border-radius:10px;font-weight:bold';claim.onclick=async()=>{const r=await fetch('/api/aeron/daily-coins/claim',{method:'POST',credentials:'same-origin'});const x=await r.json();toast(x.msg||x.error||'Recompensa processada.',r.ok?'success':'error');if(r.ok){shade.remove();b.click()}};panel.append(claim)}shade.append(panel);shade.addEventListener('click',e=>{if(e.target===shade)shade.remove()});document.body.append(shade)}}})();</script>'''
         if 'id="aeron-complete-ui-css"' not in html and '</head>' in html.lower():
             pos = html.lower().rfind('</head>'); html = html[:pos] + css + html[pos:]
         if 'id="aeron-complete-ui-script"' not in html:
