@@ -27558,6 +27558,18 @@ def aeron_tkinter_home():
     if not hasattr(original, "get_data"):
         return original
     html = original.get_data(as_text=True)
+    # No AERON PC, Ajuda faz parte do menu lateral (não é um botão flutuante).
+    help_sidebar_link = (
+        '<a id="aeron-help-shortcut" href="/ajuda" '
+        'style="display:flex;align-items:center;gap:13px;flex:0 0 49px;'
+        'min-height:49px;height:49px;box-sizing:border-box;width:100%;'
+        'padding:0 13px;border-radius:11px;color:#e7c96d;'
+        'text-decoration:none;font:700 13px Arial;white-space:nowrap;'
+        'background:transparent">'
+        '<span style="font-size:19px;min-width:23px;text-align:center">❔</span>Ajuda</a>'
+    )
+    if 'id="aeron-help-shortcut"' not in html:
+        html = html.replace('</nav>', help_sidebar_link + '</nav>', 1)
     html = html.replace("/web/logout", "/pc/logout")
     html = html.replace("'/web'", "'/pc'")
     html = html.replace('"/web"', '"/pc"')
@@ -37201,8 +37213,19 @@ b.onclick=async()=>{panel.style.display=panel.style.display==='block'?'none':'bl
 })();</script>"""
                 if "</body>" in body and "aeron-global-coins-ui" not in body:
                     body = body.replace("</body>", coins_script + "</body>", 1)
-            if "</body>" in body and session.get("user_id") and not request.path.startswith(("/admin", "/api/")) and "aeron-help-shortcut" not in body:
-                help_link = '<a id="aeron-help-shortcut" href="/ajuda" style="position:fixed;bottom:16px;right:16px;z-index:9999;background:#101d30;color:#e7c96d;border:1px solid #405776;border-radius:10px;padding:9px 12px;text-decoration:none;font:13px Arial">❔ Ajuda</a>'
+            if "</body>" in body and session.get("user_id") and not request.path.startswith(("/admin", "/api/", "/pc")) and "aeron-help-shortcut" not in body:
+                # No Mobile, Ajuda fica à esquerda para não se sobrepor ao
+                # atalho do painel de administração. Na página inicial também
+                # fica à esquerda; nas restantes interfaces mantém-se à direita.
+                help_left = request.path == "/" or request.path.startswith("/mobile")
+                help_position = "left:16px;right:auto;" if help_left else "right:16px;"
+                help_link = (
+                    '<a id="aeron-help-shortcut" href="/ajuda" '
+                    'style="position:fixed;bottom:16px;' + help_position +
+                    'z-index:9999;background:#101d30;color:#e7c96d;'
+                    'border:1px solid #405776;border-radius:10px;padding:9px 12px;'
+                    'text-decoration:none;font:13px Arial">❔ Ajuda</a>'
+                )
                 body = body.replace("</body>", help_link + "</body>", 1)
             response.set_data(body)
             response.headers["Cache-Control"] = "no-store, private, max-age=0" if session.get("user_id") else response.headers.get("Cache-Control", "")
