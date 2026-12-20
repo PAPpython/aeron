@@ -4151,6 +4151,32 @@ def login():
         # não alteramos email_verified nem email_status.
         user.ativo = True
 
+    # AERON AUTHENTICATOR: se a conta tiver 2FA ativa, não criar sessão
+    # antes da confirmação do código. O pedido QR existente mantém o fluxo
+    # próprio de autorização e não passa por este endpoint.
+    if "_aeron_authenticator_is_enabled" in globals() and _aeron_authenticator_is_enabled(user):
+        try:
+            challenge_token = _aeron_authenticator_create_challenge(
+                user,
+                platform=str(data.get("platform") or "AERON"),
+                remember_me=remember_me
+            )
+            _login_success(identificador)
+            response = jsonify(
+                status="2fa_required",
+                code="TOTP_REQUIRED",
+                msg="Confirma o início de sessão na aplicação AERON Authenticator.",
+                challenge=challenge_token,
+                authenticator_url="/authenticator?challenge=" + challenge_token,
+                expires_in=300
+            )
+            response.headers["Cache-Control"] = "no-store, private"
+            return response, 202
+        except Exception:
+            db.session.rollback()
+            app.logger.exception("Não foi possível criar o desafio 2FA AERON.")
+            return jsonify(status="error", msg="Não foi possível iniciar a verificação de segurança."), 500
+
     # Mesmo com uma punição ativa, autentica a identidade e cria a sessão.
     # O bloqueio central apresenta imediatamente o ecrã de suspensão/banimento
     # na primeira página aberta, sem permitir aceder às funcionalidades.
@@ -4380,6 +4406,21 @@ def delete_account():
 
     try:
         user.apagado = True
+        user.ativo = False
+        user.desativado_em = datetime.utcnow()
+        # Guardar a identidade mínima durante 30 dias úteis e libertar o email
+        # para que possa ser utilizado num novo registo, se o utilizador preferir.
+        if "AeronDeletedAccountIdentity" in globals() and user.email:
+            identity = AeronDeletedAccountIdentity.query.filter_by(user_id=user.id).first()
+            if not identity:
+                identity = AeronDeletedAccountIdentity(
+                    user_id=user.id, original_email=user.email,
+                    deleted_at=user.desativado_em,
+                    deadline_at=_aeron_business_days_after(user.desativado_em, 30)
+                )
+                db.session.add(identity)
+            user.email = f"deleted+{user.id}+{secrets.token_hex(5)}@aeron.invalid"[:120]
+            user.email_verified = False
         # Revogar todas as sessões persistentes associadas à conta.
         UserSession.query.filter_by(user_id=user.id, active=True).update(
             {"active": False, "terminated_at": datetime.utcnow()},
@@ -9091,6 +9132,18 @@ def google_callback():
 
     session_token = None
     next_url = session.get("google_next", "/web/home")
+
+    if user and user.username and "_aeron_authenticator_is_enabled" in globals() and _aeron_authenticator_is_enabled(user):
+        try:
+            challenge_token = _aeron_authenticator_create_challenge(user, platform="Google", remember_me=True)
+            session.clear()
+            session["aeron_google_2fa_challenge"] = challenge_token
+            session["aeron_google_2fa_next"] = next_url
+            return redirect("/authenticator?challenge=" + challenge_token)
+        except Exception:
+            db.session.rollback()
+            app.logger.exception("Falha ao criar desafio 2FA após Google OAuth.")
+            return "Não foi possível concluir a verificação de segurança. Tenta novamente.", 500
 
     if user and user.username:
 
@@ -35786,3 +35839,1022 @@ app.after_request_funcs.setdefault(None, []).insert(0, _aeron_page_transition_lo
 
 # ============================================================================
 # Rotas oficiais: /mobile, /web e /pc. Não são registadas rotas antigas.
+
+
+# ============================================================================
+# AERON AUTHENTICATOR — APLICAÇÃO WEB / API PARA A FUTURA APP ANDROID
+# ============================================================================
+# Extensão aditiva: utiliza User e UserSession existentes, cria apenas duas
+# tabelas próprias e não recria nem altera a tabela users.
+# TOTP RFC 6238 implementado com biblioteca standard. Segredos cifrados com
+# Fernet (cryptography), códigos de recuperação guardados apenas em hash.
+
+import base64 as _aeron_auth_base64
+import hashlib as _aeron_auth_hashlib
+import hmac as _aeron_auth_hmac
+import json as _aeron_auth_json
+import secrets as _aeron_auth_secrets
+import struct as _aeron_auth_struct
+import time as _aeron_auth_time
+import urllib.parse as _aeron_auth_urlparse
+
+class AeronAuthenticatorDevice(db.Model):
+    __tablename__ = "aeron_authenticator_devices"
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, unique=True, index=True)
+    secret_ciphertext = db.Column(db.Text, nullable=False)
+    enabled = db.Column(db.Boolean, nullable=False, default=False, index=True)
+    recovery_hashes = db.Column(db.Text, nullable=False, default="[]")
+    last_counter = db.Column(db.BigInteger, nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    enabled_at = db.Column(db.DateTime, nullable=True)
+    updated_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+class AeronAuthenticatorChallenge(db.Model):
+    __tablename__ = "aeron_authenticator_challenges"
+    id = db.Column(db.Integer, primary_key=True)
+    token_hash = db.Column(db.String(64), nullable=False, unique=True, index=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    platform = db.Column(db.String(80), nullable=False, default="AERON")
+    remember_me = db.Column(db.Boolean, nullable=False, default=False)
+    expires_at = db.Column(db.DateTime, nullable=False, index=True)
+    attempts = db.Column(db.Integer, nullable=False, default=0)
+    status = db.Column(db.String(16), nullable=False, default="pending", index=True)
+    responded_at = db.Column(db.DateTime, nullable=True)
+    consumed_at = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+
+def _aeron_auth_fernet_key():
+    from cryptography.fernet import Fernet
+    raw = _aeron_auth_hashlib.sha256(str(app.config["SECRET_KEY"]).encode("utf-8")).digest()
+    return Fernet(_aeron_auth_base64.urlsafe_b64encode(raw))
+
+
+def _aeron_auth_encrypt_secret(secret):
+    return _aeron_auth_fernet_key().encrypt(secret.encode("ascii")).decode("ascii")
+
+
+def _aeron_auth_decrypt_secret(ciphertext):
+    return _aeron_auth_fernet_key().decrypt(ciphertext.encode("ascii")).decode("ascii")
+
+
+def _aeron_auth_new_secret():
+    return _aeron_auth_base64.b32encode(_aeron_auth_secrets.token_bytes(20)).decode("ascii").rstrip("=")
+
+
+def _aeron_auth_totp(secret, counter=None):
+    if counter is None:
+        counter = int(_aeron_auth_time.time() // 30)
+    key = _aeron_auth_base64.b32decode(secret.upper() + "=" * ((8 - len(secret) % 8) % 8))
+    digest = _aeron_auth_hmac.new(key, _aeron_auth_struct.pack(">Q", int(counter)), _aeron_auth_hashlib.sha1).digest()
+    offset = digest[-1] & 0x0F
+    binary = _aeron_auth_struct.unpack(">I", digest[offset:offset + 4])[0] & 0x7fffffff
+    return str(binary % 1000000).zfill(6)
+
+
+def _aeron_auth_verify_totp(secret, code, last_counter=None):
+    code = str(code or "").strip().replace(" ", "")
+    if not re.fullmatch(r"\d{6}", code):
+        return None
+    current = int(_aeron_auth_time.time() // 30)
+    for counter in (current - 1, current, current + 1):
+        if counter <= (last_counter if last_counter is not None else -1):
+            continue
+        if _aeron_auth_hmac.compare_digest(_aeron_auth_totp(secret, counter), code):
+            return counter
+    return None
+
+
+def _aeron_auth_device(user):
+    return AeronAuthenticatorDevice.query.filter_by(user_id=user.id).first()
+
+
+def _aeron_authenticator_is_enabled(user):
+    device = _aeron_auth_device(user)
+    return bool(device and device.enabled)
+
+
+def _aeron_authenticator_create_challenge(user, platform="AERON", remember_me=False):
+    raw = _aeron_auth_secrets.token_urlsafe(36)
+    challenge = AeronAuthenticatorChallenge(
+        token_hash=_aeron_auth_hashlib.sha256(raw.encode("utf-8")).hexdigest(),
+        user_id=user.id,
+        platform=str(platform or "AERON")[:80],
+        remember_me=bool(remember_me),
+        expires_at=datetime.utcnow() + timedelta(minutes=5)
+    )
+    db.session.add(challenge)
+    db.session.commit()
+    return raw
+
+
+def _aeron_auth_user_allowed(user):
+    # Mantém o comportamento de login AERON: contas com restrições de
+    # moderação podem autenticar para ver o ecrã de suspensão/banimento;
+    # contas apagadas ou desativadas não podem criar uma nova sessão.
+    return bool(user and not getattr(user, "apagado", False)
+                and getattr(user, "ativo", True)
+                and getattr(user, "desativado_em", None) is None)
+
+
+def _aeron_auth_complete_login(user, platform="AERON Authenticator", remember_me=False):
+    if not _aeron_auth_user_allowed(user):
+        return None
+    token = _aeron_auth_secrets.token_hex(32)
+    new_session = UserSession(
+        user_id=user.id, session_token=token, platform=str(platform or "AERON Authenticator")[:50],
+        ip_address=request.remote_addr, location="Desconhecida", remember_me=bool(remember_me), active=True
+    )
+    db.session.add(new_session)
+    user.last_login = datetime.utcnow()
+    try:
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        raise
+    session.clear()
+    session["user_id"] = user.id
+    session["session_token"] = token
+    session["security_user"] = user.id
+    session["aeron_ui_mode"] = "mobile"
+    session.permanent = bool(remember_me)
+    try:
+        if "_aeron_notify_login" in globals():
+            _aeron_notify_login(user, platform or "AERON Authenticator")
+    except Exception:
+        app.logger.exception("Falha ao registar aviso de login do Authenticator.")
+    return token
+
+
+def _aeron_auth_user_payload(user, session_token):
+    return {
+        "status": "ok", "id": user.id, "username": user.username, "email": user.email,
+        "avatar": getattr(user, "avatar", None), "role": getattr(user, "role", "user"),
+        "session_token": session_token, "authenticator_enabled": _aeron_authenticator_is_enabled(user)
+    }
+
+
+@app.route("/authenticator", methods=["GET"])
+def aeron_authenticator_page():
+    challenge = (request.args.get("challenge") or "").strip()
+    # No-store é aplicado pelo middleware global. O HTML é independente dos templates existentes.
+    html = r'''<!doctype html><html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#07111f"><title>AERON Authenticator</title><style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(circle at 20% 0,#17365e,#07111f 55%,#030712);color:#eef6ff;font:15px Arial,sans-serif;display:grid;place-items:center;padding:22px}.wrap{width:min(470px,100%);background:#0b1728;border:1px solid #24415f;border-radius:24px;padding:28px;box-shadow:0 24px 80px #0008}.brand{text-align:center;margin-bottom:24px}.brand img{width:76px;height:76px;object-fit:contain}.brand h1{letter-spacing:5px;margin:8px 0}.brand p,.muted{color:#9db1c9}.panel{display:none}.panel.active{display:block}h2{font-size:21px;margin:0 0 10px}label{display:block;margin:15px 0 7px;color:#c7d8eb}input{width:100%;padding:14px;border:1px solid #2c4968;border-radius:12px;background:#071321;color:white;font-size:16px;outline:none}input:focus{border-color:#5bb7ff}button{width:100%;padding:14px;margin-top:16px;border:0;border-radius:12px;background:linear-gradient(90deg,#2c91dc,#2563eb);color:white;font-weight:700;cursor:pointer}button.secondary{background:#1b2c42;border:1px solid #35516f}button:disabled{opacity:.5}.msg{min-height:22px;margin-top:12px;color:#fca5a5}.secret{padding:14px;border-radius:12px;background:#071321;border:1px dashed #47729c;word-break:break-all;font: bold 18px monospace;letter-spacing:2px}.code{font-size:26px!important;letter-spacing:9px;text-align:center}.small{font-size:12px}.row{display:flex;gap:8px}.row button{flex:1}.pill{display:inline-block;padding:6px 10px;border-radius:30px;background:#15304a;color:#a8d8ff;font-size:12px}a{color:#8acbff}</style></head><body><main class="wrap"><header class="brand"><img src="/static/LOGO/AERON.png" alt="AERON" onerror="this.style.display='none'"><h1>AERON</h1><p>AUTHENTICATOR · PROTEÇÃO DE CONTA</p></header>
+<section id="login" class="panel active"><h2>Adicionar conta AERON</h2><p class="muted">Inicia sessão com as credenciais da tua conta. A autenticação de dois fatores será configurada depois da validação.</p><label>Username ou email</label><input id="identity" autocomplete="username"><label>Palavra-passe</label><input id="password" type="password" autocomplete="current-password"><button onclick="login()">VALIDAR CONTA</button><div id="loginmsg" class="msg"></div></section>
+<section id="challenge" class="panel"><h2>Confirmar início de sessão</h2><p class="muted">Abre o autenticador associado à tua conta e introduz o código de 6 dígitos.</p><input id="totp" class="code" inputmode="numeric" maxlength="6" placeholder="000000"><button onclick="verifyChallenge()">CONFIRMAR CÓDIGO</button><button class="secondary" onclick="checkApproval()">JÁ APROVEI NOUTRO DISPOSITIVO</button><div id="challengemsg" class="msg"></div></section>
+<section id="dashboard" class="panel"><span class="pill">CONTA VALIDADA</span><h2 style="margin-top:14px">Proteção AERON</h2><p id="account" class="muted"></p><p id="status" class="muted"></p><h3>Pedidos de início de sessão</h3><div id="requests" class="muted small">Sem pedidos pendentes.</div><button class="secondary" onclick="loadRequests()">ATUALIZAR PEDIDOS</button><h3 style="margin-top:20px">Dispositivos e sessões</h3><div id="sessions" class="muted small">A carregar sessões…</div><button class="secondary" onclick="loadSessions()">ATUALIZAR SESSÕES</button><h3 style="margin-top:20px">Atividade da conta</h3><div id="activity" class="muted small">A carregar atividade…</div><button class="secondary" onclick="loadActivity()">ATUALIZAR ATIVIDADE</button><button id="setupbtn" onclick="startSetup()">ADICIONAR PROTEÇÃO 2FA</button><button class="secondary" onclick="logoutLocal()">TERMINAR SESSÃO</button><div id="dashmsg" class="msg"></div></section>
+<section id="setup" class="panel"><h2>Associar autenticador</h2><p class="muted">Guarda esta chave numa aplicação autenticadora. A futura app Android AERON poderá associar a conta através deste segredo ou do QR de configuração.</p><div id="secret" class="secret"></div><p class="small muted">Nome da conta: <span id="accountlabel"></span><br>Tipo: TOTP · SHA-1 · 6 dígitos · 30 segundos</p><label>Código apresentado pela aplicação</label><input id="setupcode" class="code" inputmode="numeric" maxlength="6" placeholder="000000"><button onclick="confirmSetup()">ATIVAR PROTEÇÃO</button><div id="setupmsg" class="msg"></div></section>
+<section id="recovery" class="panel"><h2>Códigos de recuperação</h2><p class="muted">Guarda estes códigos fora do telemóvel. Cada código só pode ser utilizado uma vez.</p><div id="recoverycodes" class="secret" style="font-size:14px;line-height:2"></div><button onclick="showDashboard()">JÁ GUARDEI OS CÓDIGOS</button></section>
+</main><script>
+let csrf='',challengeToken=''' + _aeron_auth_json.dumps(challenge) + r''', pendingSecret='';
+async function refreshCSRF(){try{const r=await fetch('/api/csrf',{credentials:'same-origin',cache:'no-store'});const d=await r.json();csrf=d.csrf_token||'';}catch(e){csrf='';}}
+async function init(){await refreshCSRF();if(challengeToken){show('challenge');} }
+function show(id){document.querySelectorAll('.panel').forEach(x=>x.classList.remove('active'));document.getElementById(id).classList.add('active')}
+async function api(url,body){const r=await fetch(url,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify(body||{})});const d=await r.json().catch(()=>({msg:'Resposta inválida do servidor.'}));if(!r.ok)throw new Error(d.msg||'Não foi possível concluir.');return d}
+async function login(){const m=document.getElementById('loginmsg');m.textContent='A validar…';try{const d=await api('/api/authenticator/login',{username:document.getElementById('identity').value,password:document.getElementById('password').value});if(d.two_factor_required){challengeToken=d.challenge;show('challenge');return;}showDashboard(d);}catch(e){m.textContent=e.message}}
+async function verifyChallenge(){const m=document.getElementById('challengemsg');m.textContent='A verificar…';try{const d=await api('/api/authenticator/challenge/verify',{challenge:challengeToken,code:document.getElementById('totp').value});challengeToken='';showDashboard(d);}catch(e){m.textContent=e.message}}
+async function checkApproval(){const m=document.getElementById('challengemsg');m.textContent='A verificar autorização…';try{const d=await api('/api/authenticator/challenge/status',{challenge:challengeToken});if(d.status==='approved'){document.getElementById('totp').value='';await verifyChallenge();}else if(d.status==='rejected'){m.textContent='O pedido foi recusado.';}else{m.textContent='Ainda está pendente. Aprova o pedido na aplicação autenticadora.';}}catch(e){m.textContent=e.message}}
+async function showDashboard(d){show('dashboard');await refreshCSRF();await loadRequests();await loadSessions();await loadActivity();if(d){document.getElementById('account').textContent='Conta: @'+(d.username||'');document.getElementById('status').textContent=d.authenticator_enabled?'A proteção de dois fatores está ativa.':'A proteção de dois fatores ainda não está configurada.';document.getElementById('setupbtn').style.display=d.authenticator_enabled?'none':'block';}else{await loadStatus()}}
+async function loadStatus(){try{const r=await fetch('/api/authenticator/status',{credentials:'same-origin',cache:'no-store'});const d=await r.json();if(!r.ok)throw new Error(d.msg);document.getElementById('account').textContent='Conta: @'+d.username;document.getElementById('status').textContent=d.enabled?'A proteção de dois fatores está ativa.':'A proteção de dois fatores ainda não está configurada.';document.getElementById('setupbtn').style.display=d.enabled?'none':'block';}catch(e){show('login')}}
+async function loadRequests(){const el=document.getElementById('requests');try{const r=await fetch('/api/authenticator/requests',{credentials:'same-origin',cache:'no-store'});const d=await r.json();if(!r.ok)throw new Error(d.msg);el.innerHTML='';if(!d.requests.length){el.textContent='Sem pedidos pendentes.';return;}d.requests.forEach(item=>{const box=document.createElement('div');box.style.cssText='padding:12px;margin:8px 0;background:#071321;border:1px solid #294563;border-radius:12px';const title=document.createElement('b');title.textContent='Pedido de '+item.platform;const detail=document.createElement('p');detail.textContent='Recebido: '+item.created_at+' · IP: '+item.ip;const yes=document.createElement('button');yes.textContent='ACEITAR';yes.onclick=()=>respondRequest(item.id,'approve');const no=document.createElement('button');no.className='secondary';no.textContent='RECUSAR';no.onclick=()=>respondRequest(item.id,'reject');box.append(title,detail,yes,no);el.append(box);});}catch(e){el.textContent=e.message}}
+async function respondRequest(id,action){try{await api('/api/authenticator/requests/'+id+'/respond',{action});await loadRequests();}catch(e){document.getElementById('dashmsg').textContent=e.message}}
+async function loadSessions(){const el=document.getElementById('sessions');try{const r=await fetch('/api/authenticator/sessions',{credentials:'same-origin',cache:'no-store'});const d=await r.json();if(!r.ok)throw new Error(d.msg);el.innerHTML='';if(!d.sessions.length){el.textContent='Sem sessões ativas.';return;}d.sessions.forEach(x=>{const box=document.createElement('div');box.style.cssText='padding:10px;margin:7px 0;background:#071321;border:1px solid #294563;border-radius:10px';const t=document.createElement('b');t.textContent=x.platform+(x.current?' · ESTE DISPOSITIVO':'');const p=document.createElement('p');p.textContent=x.created_at;box.append(t,p);if(!x.current){const b=document.createElement('button');b.className='secondary';b.textContent='TERMINAR SESSÃO';b.onclick=()=>revokeSession(x.id);box.append(b)}el.append(box)});}catch(e){el.textContent=e.message}}
+async function revokeSession(id){try{await api('/api/authenticator/sessions/'+id+'/revoke',{});await loadSessions()}catch(e){document.getElementById('dashmsg').textContent=e.message}}
+async function loadActivity(){const el=document.getElementById('activity');try{const r=await fetch('/api/authenticator/activity',{credentials:'same-origin',cache:'no-store'});const d=await r.json();if(!r.ok)throw new Error(d.msg);el.textContent=d.activity.length?d.activity.map(x=>x.when+' · '+x.description).join('\n'):'Sem atividade registada.';el.style.whiteSpace='pre-line'}catch(e){el.textContent=e.message}}
+async function startSetup(){const m=document.getElementById('dashmsg');m.textContent='A preparar associação…';try{const d=await api('/api/authenticator/enroll/start',{});pendingSecret=d.secret;document.getElementById('secret').textContent=d.secret;document.getElementById('accountlabel').textContent=d.account;show('setup');}catch(e){m.textContent=e.message}}
+async function confirmSetup(){const m=document.getElementById('setupmsg');m.textContent='A confirmar…';try{const d=await api('/api/authenticator/enroll/confirm',{code:document.getElementById('setupcode').value});document.getElementById('recoverycodes').textContent=d.recovery_codes.join('\n');show('recovery');}catch(e){m.textContent=e.message}}
+function logoutLocal(){location.href='/authenticator/logout'}
+init();
+</script></body></html>'''
+    response = app.make_response(html)
+    response.headers["Cache-Control"] = "no-store, private, max-age=0"
+    response.headers["X-Frame-Options"] = "SAMEORIGIN"
+    return response
+
+
+@app.route("/api/authenticator/login", methods=["POST"])
+def aeron_authenticator_login():
+    data = request.get_json(silent=True) or {}
+    identity = str(data.get("username") or data.get("email") or "").strip().lower()
+    password = data.get("password")
+    if not identity or not isinstance(password, str) or not password:
+        return jsonify(status="error", msg="Preenche o username/email e a palavra-passe."), 400
+    locked = _login_is_locked(identity)
+    if locked:
+        return jsonify(status="error", msg="Demasiadas tentativas. Tenta novamente mais tarde."), 429
+    user = User.query.filter_by(username=identity).first() or User.query.filter_by(email=identity).first()
+    if not user or not verificar_hash_password(password, user.password):
+        _login_failure(identity)
+        return jsonify(status="error", msg="Credenciais incorretas."), 401
+    if not getattr(user, "email_verified", True) and user.id != 1:
+        return jsonify(status="error", msg="Confirma primeiro o email principal da tua conta."), 403
+    if not _aeron_auth_user_allowed(user):
+        return jsonify(status="error", msg="Esta conta não pode iniciar sessão."), 403
+    _login_success(identity)
+    if _aeron_authenticator_is_enabled(user):
+        raw = _aeron_authenticator_create_challenge(user, "AERON Authenticator", True)
+        return jsonify(status="ok", two_factor_required=True, challenge=raw, expires_in=300), 200
+    token = _aeron_auth_complete_login(user, "AERON Authenticator", True)
+    if not token:
+        return jsonify(status="error", msg="Não foi possível iniciar sessão."), 403
+    return jsonify(_aeron_auth_user_payload(user, token)), 200
+
+
+@app.route("/api/authenticator/enroll/start", methods=["POST"])
+def aeron_authenticator_enroll_start():
+    user = db.session.get(User, session.get("user_id")) if session.get("user_id") else None
+    if not user or not _aeron_auth_user_allowed(user):
+        return jsonify(status="error", msg="Inicia sessão na tua conta AERON primeiro."), 401
+    existing = _aeron_auth_device(user)
+    if existing and existing.enabled:
+        return jsonify(status="error", msg="A proteção de dois fatores já está ativa."), 409
+    secret = _aeron_auth_new_secret()
+    device = existing or AeronAuthenticatorDevice(user_id=user.id, secret_ciphertext=_aeron_auth_encrypt_secret(secret), enabled=False)
+    device.secret_ciphertext = _aeron_auth_encrypt_secret(secret)
+    device.enabled = False
+    device.recovery_hashes = "[]"
+    device.last_counter = None
+    db.session.add(device)
+    db.session.commit()
+    issuer = "AERON"
+    label = _aeron_auth_urlparse.quote(f"{issuer}:{user.email or user.username}")
+    uri = f"otpauth://totp/{label}?secret={secret}&issuer={_aeron_auth_urlparse.quote(issuer)}&algorithm=SHA1&digits=6&period=30"
+    return jsonify(status="ok", secret=secret, otpauth_uri=uri, account=user.email or user.username, issuer=issuer, digits=6, period=30), 200
+
+
+@app.route("/api/authenticator/enroll/confirm", methods=["POST"])
+def aeron_authenticator_enroll_confirm():
+    user = db.session.get(User, session.get("user_id")) if session.get("user_id") else None
+    if not user:
+        return jsonify(status="error", msg="Sessão não encontrada."), 401
+    device = _aeron_auth_device(user)
+    if not device or device.enabled:
+        return jsonify(status="error", msg="Não existe uma associação pendente."), 409
+    try:
+        secret = _aeron_auth_decrypt_secret(device.secret_ciphertext)
+        counter = _aeron_auth_verify_totp(secret, (request.get_json(silent=True) or {}).get("code"))
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Falha ao validar associação do Authenticator.")
+        return jsonify(status="error", msg="Não foi possível validar o código."), 500
+    if counter is None:
+        return jsonify(status="error", msg="Código incorreto ou expirado. Confirma a hora do telemóvel."), 400
+    recovery_codes = [_aeron_auth_secrets.token_hex(5).upper() for _ in range(10)]
+    device.enabled = True
+    device.enabled_at = datetime.utcnow()
+    device.last_counter = counter
+    device.recovery_hashes = _aeron_auth_json.dumps([_aeron_auth_hashlib.sha256(x.encode("utf-8")).hexdigest() for x in recovery_codes])
+    db.session.commit()
+    return jsonify(status="ok", enabled=True, recovery_codes=recovery_codes, msg="Proteção de dois fatores ativada."), 200
+
+
+@app.route("/api/authenticator/status", methods=["GET"])
+def aeron_authenticator_status():
+    user = db.session.get(User, session.get("user_id")) if session.get("user_id") else None
+    if not user:
+        return jsonify(status="error", msg="Inicia sessão."), 401
+    device = _aeron_auth_device(user)
+    return jsonify(status="ok", username=user.username, enabled=bool(device and device.enabled), enabled_at=device.enabled_at.isoformat() if device and device.enabled_at else None), 200
+
+
+@app.route("/api/authenticator/challenge/status", methods=["POST"])
+def aeron_authenticator_challenge_status():
+    data = request.get_json(silent=True) or {}
+    raw = str(data.get("challenge") or "").strip()
+    if not raw or len(raw) > 160:
+        return jsonify(status="error", msg="Pedido inválido."), 400
+    token_hash = _aeron_auth_hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    row = AeronAuthenticatorChallenge.query.filter_by(token_hash=token_hash).first()
+    if not row or row.expires_at <= datetime.utcnow() or row.consumed_at:
+        return jsonify(status="expired"), 410
+    return jsonify(status=row.status, expires_at=row.expires_at.isoformat()), 200
+
+
+@app.route("/api/authenticator/challenge/verify", methods=["POST"])
+def aeron_authenticator_challenge_verify():
+    data = request.get_json(silent=True) or {}
+    raw = str(data.get("challenge") or "").strip()
+    code = str(data.get("code") or "").strip()
+    if not raw or len(raw) > 160:
+        return jsonify(status="error", msg="Pedido de autenticação inválido."), 400
+    token_hash = _aeron_auth_hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    challenge = AeronAuthenticatorChallenge.query.filter_by(token_hash=token_hash).first()
+    if not challenge or challenge.consumed_at or challenge.expires_at <= datetime.utcnow():
+        return jsonify(status="error", msg="Pedido expirado ou já utilizado. Inicia sessão novamente."), 401
+    if challenge.attempts >= 5:
+        challenge.consumed_at = datetime.utcnow(); db.session.commit()
+        return jsonify(status="error", msg="Limite de tentativas atingido. Inicia sessão novamente."), 429
+    user = db.session.get(User, challenge.user_id)
+    device = _aeron_auth_device(user) if user else None
+    if not user or not device or not device.enabled or not _aeron_auth_user_allowed(user):
+        challenge.consumed_at = datetime.utcnow(); db.session.commit()
+        return jsonify(status="error", msg="A proteção desta conta já não está disponível."), 403
+    try:
+        secret = _aeron_auth_decrypt_secret(device.secret_ciphertext)
+        counter = _aeron_auth_verify_totp(secret, code, device.last_counter)
+    except Exception:
+        db.session.rollback(); app.logger.exception("Erro ao verificar TOTP.")
+        return jsonify(status="error", msg="Não foi possível verificar o código."), 500
+    if challenge.status == "rejected":
+        challenge.consumed_at = datetime.utcnow(); db.session.commit()
+        return jsonify(status="error", msg="O pedido de início de sessão foi recusado na aplicação autenticadora."), 403
+    if counter is None and challenge.status != "approved":
+        # Também permite um código de recuperação de utilização única.
+        hashes = _aeron_auth_json.loads(device.recovery_hashes or "[]")
+        candidate = _aeron_auth_hashlib.sha256(code.upper().encode("utf-8")).hexdigest()
+        match = next((x for x in hashes if _aeron_auth_hmac.compare_digest(x, candidate)), None)
+        if match:
+            hashes.remove(match); device.recovery_hashes = _aeron_auth_json.dumps(hashes)
+        else:
+            challenge.attempts += 1; db.session.commit()
+            return jsonify(status="error", msg="Código incorreto ou expirado."), 401
+    elif counter is not None:
+        device.last_counter = counter
+    challenge.consumed_at = datetime.utcnow()
+    try:
+        db.session.commit()
+        token = _aeron_auth_complete_login(user, challenge.platform, challenge.remember_me)
+    except Exception:
+        db.session.rollback(); app.logger.exception("Falha ao concluir login com 2FA.")
+        return jsonify(status="error", msg="Não foi possível concluir o início de sessão."), 500
+    if not token:
+        return jsonify(status="error", msg="Esta conta não pode iniciar sessão."), 403
+    return jsonify(_aeron_auth_user_payload(user, token)), 200
+
+
+@app.route("/api/authenticator/requests", methods=["GET"])
+def aeron_authenticator_requests():
+    user = db.session.get(User, session.get("user_id")) if session.get("user_id") else None
+    if not user or not _aeron_auth_user_allowed(user) or not _aeron_authenticator_is_enabled(user):
+        return jsonify(status="error", msg="Inicia sessão numa conta com proteção 2FA ativa."), 401
+    rows = (AeronAuthenticatorChallenge.query.filter_by(user_id=user.id, status="pending", consumed_at=None)
+            .filter(AeronAuthenticatorChallenge.expires_at > datetime.utcnow())
+            .order_by(AeronAuthenticatorChallenge.created_at.desc()).limit(20).all())
+    return jsonify(status="ok", requests=[{
+        "id": row.id, "platform": row.platform,
+        "created_at": row.created_at.strftime("%d/%m/%Y %H:%M:%S"),
+        "ip": "Ocultado por segurança"
+    } for row in rows]), 200
+
+
+@app.route("/api/authenticator/requests/<int:request_id>/respond", methods=["POST"])
+def aeron_authenticator_request_respond(request_id):
+    user = db.session.get(User, session.get("user_id")) if session.get("user_id") else None
+    if not user or not _aeron_auth_user_allowed(user) or not _aeron_authenticator_is_enabled(user):
+        return jsonify(status="error", msg="Inicia sessão numa conta com proteção 2FA ativa."), 401
+    data = request.get_json(silent=True) or {}
+    action = str(data.get("action") or "").lower()
+    if action not in ("approve", "reject"):
+        return jsonify(status="error", msg="Ação inválida."), 400
+    row = AeronAuthenticatorChallenge.query.filter_by(id=request_id, user_id=user.id, status="pending", consumed_at=None).first()
+    if not row or row.expires_at <= datetime.utcnow():
+        return jsonify(status="error", msg="Este pedido já expirou ou foi respondido."), 404
+    row.status = "approved" if action == "approve" else "rejected"
+    row.responded_at = datetime.utcnow()
+    db.session.commit()
+    return jsonify(status="ok", status_pedido=row.status, msg="Pedido atualizado."), 200
+
+
+@app.route("/api/authenticator/disable", methods=["POST"])
+def aeron_authenticator_disable():
+    user = db.session.get(User, session.get("user_id")) if session.get("user_id") else None
+    if not user:
+        return jsonify(status="error", msg="Inicia sessão."), 401
+    data = request.get_json(silent=True) or {}
+    password = data.get("password")
+    code = data.get("code")
+    if not isinstance(password, str) or not verificar_hash_password(password, user.password):
+        return jsonify(status="error", msg="Palavra-passe incorreta."), 403
+    device = _aeron_auth_device(user)
+    if not device or not device.enabled:
+        return jsonify(status="error", msg="A proteção 2FA não está ativa."), 409
+    try:
+        secret = _aeron_auth_decrypt_secret(device.secret_ciphertext)
+        counter = _aeron_auth_verify_totp(secret, code, device.last_counter)
+    except Exception:
+        return jsonify(status="error", msg="Não foi possível validar o código."), 500
+    if counter is None:
+        return jsonify(status="error", msg="Código de segurança incorreto."), 403
+    device.enabled = False; device.secret_ciphertext = _aeron_auth_encrypt_secret(_aeron_auth_new_secret())
+    device.recovery_hashes = "[]"; device.last_counter = None; device.enabled_at = None
+    db.session.commit()
+    return jsonify(status="ok", msg="Proteção de dois fatores desativada."), 200
+
+
+@app.route("/api/authenticator/sessions", methods=["GET"])
+def aeron_authenticator_sessions():
+    user = db.session.get(User, session.get("user_id")) if session.get("user_id") else None
+    if not user:
+        return jsonify(status="error", msg="Inicia sessão."), 401
+    current_token = session.get("session_token")
+    rows = (UserSession.query.filter_by(user_id=user.id, active=True)
+            .order_by(UserSession.created_at.desc()).limit(30).all())
+    return jsonify(status="ok", sessions=[{
+        "id": row.id, "platform": row.platform or "AERON", "created_at": row.created_at.strftime("%d/%m/%Y %H:%M") if row.created_at else "Data indisponível",
+        "current": bool(current_token and _aeron_auth_hmac.compare_digest(str(row.session_token), str(current_token)))
+    } for row in rows]), 200
+
+
+@app.route("/api/authenticator/sessions/<int:session_id>/revoke", methods=["POST"])
+def aeron_authenticator_revoke_session(session_id):
+    user = db.session.get(User, session.get("user_id")) if session.get("user_id") else None
+    if not user:
+        return jsonify(status="error", msg="Inicia sessão."), 401
+    row = UserSession.query.filter_by(id=session_id, user_id=user.id, active=True).first()
+    if not row:
+        return jsonify(status="error", msg="Sessão não encontrada ou já terminada."), 404
+    if session.get("session_token") and _aeron_auth_hmac.compare_digest(str(row.session_token), str(session.get("session_token"))):
+        return jsonify(status="error", msg="Não podes terminar a sessão que estás a utilizar. Usa o botão terminar sessão."), 409
+    row.active = False; row.terminated_at = datetime.utcnow(); db.session.commit()
+    return jsonify(status="ok", msg="Sessão terminada."), 200
+
+
+@app.route("/api/authenticator/activity", methods=["GET"])
+def aeron_authenticator_activity():
+    user = db.session.get(User, session.get("user_id")) if session.get("user_id") else None
+    if not user:
+        return jsonify(status="error", msg="Inicia sessão."), 401
+    rows = (AccountActivity.query.filter_by(user_id=user.id)
+            .filter(AccountActivity.activity_type.in_(["login", "login_failed", "security", "password", "2fa"]))
+            .order_by(AccountActivity.created_at.desc()).limit(25).all())
+    return jsonify(status="ok", activity=[{
+        "when": row.created_at.strftime("%d/%m/%Y %H:%M") if row.created_at else "Data indisponível",
+        "description": (row.description or row.activity_type or "Atividade de conta")[:180]
+    } for row in rows]), 200
+
+
+@app.route("/authenticator/logout", methods=["GET", "POST"])
+def aeron_authenticator_logout():
+    token = session.get("session_token")
+    if token:
+        try:
+            row = UserSession.query.filter_by(session_token=token, active=True).first()
+            if row:
+                row.active = False
+                row.terminated_at = datetime.utcnow()
+                db.session.commit()
+        except Exception:
+            db.session.rollback()
+            app.logger.exception("Falha ao terminar a sessão do AERON Authenticator.")
+    session.clear()
+    return redirect("/authenticator")
+
+
+# Criar apenas as tabelas novas da extensão. create_all não altera tabelas existentes.
+try:
+    with app.app_context():
+        db.create_all()
+except Exception:
+    app.logger.exception("Não foi possível criar as tabelas da extensão AERON Authenticator.")
+
+# ============================================================================
+# AERON — EXTENSÃO ADITIVA: MODERAÇÃO, DENÚNCIAS, MOEDAS, RECUPERAÇÃO E TUTORIAL
+# Não altera nem recria tabelas existentes. As novas tabelas são criadas com
+# db.create_all() (apenas cria tabelas em falta; não migra colunas existentes).
+# ============================================================================
+
+from datetime import date as _aeron_date
+from markupsafe import escape as _aeron_escape
+
+
+class AeronForbiddenWord(db.Model):
+    __tablename__ = "aeron_forbidden_words"
+    id = db.Column(db.Integer, primary_key=True)
+    word = db.Column(db.String(100), nullable=False, unique=True, index=True)
+    active = db.Column(db.Boolean, nullable=False, default=True)
+    created_by = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+
+class AeronContentReport(db.Model):
+    __tablename__ = "aeron_content_reports"
+    id = db.Column(db.Integer, primary_key=True)
+    reporter_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    owner_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    target_type = db.Column(db.String(20), nullable=False, index=True)  # garage / marketplace
+    target_id = db.Column(db.Integer, nullable=False, index=True)
+    reason = db.Column(db.String(1000), nullable=False)
+    status = db.Column(db.String(20), nullable=False, default="pending", index=True)
+    resolved_by = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
+    resolution = db.Column(db.String(1000), nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    resolved_at = db.Column(db.DateTime, nullable=True)
+    __table_args__ = (db.UniqueConstraint("reporter_id", "target_type", "target_id", name="uq_aeron_content_report_once"),)
+
+
+class AeronDailyCoinClaim(db.Model):
+    __tablename__ = "aeron_daily_coin_claims"
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    claim_date = db.Column(db.Date, nullable=False)
+    amount = db.Column(db.Integer, nullable=False, default=5)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    __table_args__ = (db.UniqueConstraint("user_id", "claim_date", name="uq_aeron_daily_coin_user_date"),)
+
+
+class AeronRewardLedger(db.Model):
+    __tablename__ = "aeron_reward_ledger"
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    event_key = db.Column(db.String(180), nullable=False, unique=True, index=True)
+    amount = db.Column(db.Integer, nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+
+class AeronTutorialProgress(db.Model):
+    __tablename__ = "aeron_tutorial_progress"
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, unique=True, index=True)
+    step = db.Column(db.Integer, nullable=False, default=0)
+    completed = db.Column(db.Boolean, nullable=False, default=False)
+    updated_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class AeronAccountReactivationRequest(db.Model):
+    __tablename__ = "aeron_account_reactivation_requests"
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    email_snapshot = db.Column(db.String(120), nullable=False, index=True)
+    answers_json = db.Column(db.Text, nullable=False, default="[]")
+    status = db.Column(db.String(20), nullable=False, default="pending", index=True)
+    admin_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
+    decision_reason = db.Column(db.String(1000), nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    deadline_at = db.Column(db.DateTime, nullable=False)
+    decided_at = db.Column(db.DateTime, nullable=True)
+
+
+class AeronDeletedAccountIdentity(db.Model):
+    """Reserva os dados mínimos para recuperação sem bloquear novo registo com o email."""
+    __tablename__ = "aeron_deleted_account_identities"
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, unique=True, index=True)
+    original_email = db.Column(db.String(120), nullable=False, unique=True, index=True)
+    deleted_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    deadline_at = db.Column(db.DateTime, nullable=False)
+
+
+def _aeron_business_days_after(start, days):
+    result = start
+    count = 0
+    while count < int(days):
+        result += timedelta(days=1)
+        if result.weekday() < 5:
+            count += 1
+    return result
+
+
+def _aeron_reward_once(user, event_key, amount, reason):
+    """Recompensa idempotente: uma chave de evento só pode pagar uma vez."""
+    if not user or int(amount) <= 0:
+        return False
+    try:
+        if AeronRewardLedger.query.filter_by(event_key=event_key).first():
+            return False
+        db.session.add(AeronRewardLedger(user_id=user.id, event_key=event_key, amount=int(amount)))
+        _aeron_log_coin_change(user, int(amount), reason, "engagement_reward")
+        db.session.flush()
+        return True
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Falha ao atribuir recompensa AERON: %s", event_key)
+        return False
+
+
+def _aeron_forbidden_text_reason(text_value):
+    value = str(text_value or "")
+    # Bloqueia markup executável e vetores comuns de XSS/injeção. Não bloqueia
+    # a palavra JavaScript isolada nem código mencionado em contexto educativo.
+    patterns = (
+        r"<\s*script\b", r"</\s*script\s*>", r"\bon\w+\s*=\s*['\"]?",
+        r"javascript\s*:", r"vbscript\s*:", r"data\s*:\s*text/html",
+        r"<\s*(iframe|object|embed|applet)\b", r"<\s*svg\b[^>]*\bon\w+\s*=",
+        r"<\s*meta\b[^>]*http-equiv\s*=\s*['\"]?refresh",
+    )
+    for pattern in patterns:
+        if re.search(pattern, value, flags=re.I | re.S):
+            return "O conteúdo contém código executável ou HTML ativo, que não é permitido em publicações e mensagens."
+    return None
+
+
+@app.before_request
+def _aeron_content_security_and_forbidden_words():
+    """Validação server-side nas rotas que recebem conteúdo criado por utilizadores."""
+    path = request.path or ""
+    content_routes = (
+        (path == "/posts" and request.method == "POST")
+        or (path.startswith("/posts/") and request.method in ("PUT", "PATCH"))
+        or (path.endswith("/comments") and request.method == "POST")
+        or (path == "/messages/send" and request.method == "POST")
+        or (path == "/api/marketplace" and request.method == "POST")
+        or (path.startswith("/api/marketplace/") and request.method in ("PUT", "PATCH"))
+        or (path == "/api/garage" and request.method == "POST")
+        or (path.startswith("/api/garage/") and request.method in ("PUT", "PATCH"))
+    )
+    if not content_routes:
+        return None
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify(status="error", code="INVALID_CONTENT", msg="Formato de conteúdo inválido."), 400
+    keys = ("texto", "text", "content", "caption", "description", "title", "message", "bio")
+    values = [str(data.get(key) or "") for key in keys if data.get(key) is not None]
+    combined = "\n".join(values)
+    if not combined.strip():
+        return None
+    malicious_reason = _aeron_forbidden_text_reason(combined)
+    if malicious_reason:
+        return jsonify(status="blocked", code="ACTIVE_CODE_BLOCKED", error=malicious_reason, msg=malicious_reason), 422
+    try:
+        words = AeronForbiddenWord.query.filter_by(active=True).all()
+        folded = combined.casefold()
+        for entry in words:
+            word = (entry.word or "").strip().casefold()
+            if word and re.search(r"(?<!\w)" + re.escape(word) + r"(?!\w)", folded, flags=re.I):
+                return jsonify(status="blocked", code="FORBIDDEN_WORD", error="O conteúdo contém uma palavra proibida pelas regras da AERON.", msg="O conteúdo contém uma palavra proibida pelas regras da AERON."), 422
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Não foi possível consultar o filtro de palavras proibidas.")
+        return jsonify(status="error", msg="O filtro de segurança está temporariamente indisponível. Tenta novamente."), 503
+    return None
+
+
+@app.route("/api/admin/aeron/forbidden-words", methods=["GET", "POST"])
+def aeron_admin_forbidden_words():
+    admin = mobile_user_atual()
+    if not admin or not _aeron_is_admin(admin):
+        return jsonify(status="error", msg="Acesso reservado à administração."), 403
+    if request.method == "GET":
+        rows = AeronForbiddenWord.query.order_by(AeronForbiddenWord.word.asc()).all()
+        return jsonify(status="ok", words=[{"id": x.id, "word": x.word, "active": x.active} for x in rows])
+    data = request.get_json(silent=True) or {}
+    word = str(data.get("word") or "").strip().casefold()
+    if not word or len(word) > 100 or len(word) < 2:
+        return jsonify(status="error", msg="Indica uma palavra/frase entre 2 e 100 caracteres."), 400
+    row = AeronForbiddenWord.query.filter_by(word=word).first()
+    if row:
+        row.active = bool(data.get("active", True))
+    else:
+        row = AeronForbiddenWord(word=word, active=True, created_by=admin.id)
+        db.session.add(row)
+    db.session.commit()
+    return jsonify(status="ok", id=row.id, word=row.word, active=row.active), 201
+
+
+@app.route("/api/admin/aeron/forbidden-words/<int:word_id>", methods=["DELETE", "PATCH"])
+def aeron_admin_forbidden_word_item(word_id):
+    admin = mobile_user_atual()
+    if not admin or not _aeron_is_admin(admin):
+        return jsonify(status="error", msg="Acesso reservado à administração."), 403
+    row = db.session.get(AeronForbiddenWord, word_id)
+    if not row:
+        return jsonify(status="error", msg="Palavra não encontrada."), 404
+    if request.method == "DELETE":
+        db.session.delete(row)
+    else:
+        row.active = bool((request.get_json(silent=True) or {}).get("active", row.active))
+    db.session.commit()
+    return jsonify(status="ok")
+
+
+@app.route("/api/aeron/reports", methods=["POST"])
+def aeron_submit_content_report():
+    reporter = mobile_user_atual()
+    if not reporter:
+        return jsonify(status="error", msg="Inicia sessão para denunciar conteúdo."), 401
+    data = request.get_json(silent=True) or {}
+    target_type = str(data.get("target_type") or "").strip().lower()
+    try:
+        target_id = int(data.get("target_id"))
+    except (TypeError, ValueError):
+        return jsonify(status="error", msg="Conteúdo inválido."), 400
+    if target_type == "garage":
+        target = db.session.get(GarageVehicle, target_id)
+        owner_id = target.user_id if target else None
+    elif target_type == "marketplace":
+        target = db.session.get(MarketplaceListing, target_id)
+        owner_id = target.seller_id if target else None
+    else:
+        return jsonify(status="error", msg="Tipo de denúncia inválido."), 400
+    if not target or not owner_id:
+        return jsonify(status="error", msg="Conteúdo não encontrado."), 404
+    if int(owner_id) == int(reporter.id):
+        return jsonify(status="error", msg="Não podes denunciar o teu próprio conteúdo."), 400
+    reason = str(data.get("reason") or "").strip()[:1000]
+    if len(reason) < 5:
+        return jsonify(status="error", msg="Explica o motivo da denúncia (mínimo 5 caracteres)."), 400
+    existing = AeronContentReport.query.filter_by(reporter_id=reporter.id, target_type=target_type, target_id=target_id).first()
+    if existing:
+        return jsonify(status="error", msg="Já enviaste uma denúncia sobre este conteúdo."), 409
+    row = AeronContentReport(reporter_id=reporter.id, owner_id=owner_id, target_type=target_type, target_id=target_id, reason=reason)
+    db.session.add(row)
+    db.session.commit()
+    return jsonify(status="ok", report_id=row.id, msg="Denúncia enviada para análise."), 201
+
+
+@app.route("/api/admin/aeron/reports", methods=["GET"])
+def aeron_admin_content_reports():
+    admin = mobile_user_atual()
+    if not admin or not _aeron_is_admin(admin):
+        return jsonify(status="error", msg="Acesso reservado à administração."), 403
+    rows = AeronContentReport.query.order_by(AeronContentReport.created_at.desc()).limit(200).all()
+    return jsonify(status="ok", reports=[{"id": x.id, "reporter_id": x.reporter_id, "owner_id": x.owner_id, "target_type": x.target_type, "target_id": x.target_id, "reason": x.reason, "status": x.status, "created_at": x.created_at.isoformat()} for x in rows])
+
+
+@app.route("/api/admin/aeron/marketplace/<int:listing_id>/remove", methods=["POST"])
+def aeron_admin_remove_marketplace_listing(listing_id):
+    admin = mobile_user_atual()
+    if not admin or not _aeron_is_admin(admin):
+        return jsonify(status="error", msg="Acesso reservado à administração."), 403
+    item = db.session.get(MarketplaceListing, listing_id)
+    if not item:
+        return jsonify(status="error", msg="Anúncio não encontrado."), 404
+    data = request.get_json(silent=True) or {}
+    reason = str(data.get("reason") or "Violação das regras do Marketplace.").strip()[:1000]
+    item.status = "removed"
+    db.session.add(AeronUserWarning(user_id=item.seller_id, admin_id=admin.id, title="Anúncio removido do Marketplace", reason=reason))
+    try:
+        if "AdminLog" in globals():
+            db.session.add(AdminLog(id=str(uuid.uuid4()), admin_id=admin.id, alvo_id=item.seller_id, acao="marketplace_listing_removed", motivo=reason[:255]))
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Falha ao remover anúncio e avisar o vendedor.")
+        return jsonify(status="error", msg="Não foi possível remover o anúncio."), 500
+    return jsonify(status="ok", msg="Anúncio removido. O utilizador recebeu um aviso na conta."), 200
+
+
+@app.route("/api/aeron/daily-coins/claim", methods=["POST"])
+def aeron_daily_coins_claim():
+    user = mobile_user_atual()
+    if not user:
+        return jsonify(status="error", msg="Inicia sessão para receber a recompensa."), 401
+    today = _aeron_date.today()
+    if AeronDailyCoinClaim.query.filter_by(user_id=user.id, claim_date=today).first():
+        return jsonify(status="error", claimed=True, msg="Já recebeste as moedas diárias de hoje.", balance=int(user.moedas or 0)), 409
+    amount = 5
+    try:
+        db.session.add(AeronDailyCoinClaim(user_id=user.id, claim_date=today, amount=amount))
+        _aeron_log_coin_change(user, amount, "Recompensa diária AERON", "daily_login")
+        db.session.commit()
+        return jsonify(status="ok", amount=amount, balance=int(user.moedas or 0), msg=f"Recebeste {amount} moedas diárias."), 200
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Falha na recompensa diária AERON.")
+        return jsonify(status="error", msg="Não foi possível receber as moedas diárias."), 500
+
+
+@app.route("/api/aeron/tutorial", methods=["GET", "POST"])
+def aeron_tutorial_progress():
+    user = mobile_user_atual()
+    if not user:
+        return jsonify(status="error", msg="Inicia sessão."), 401
+    row = AeronTutorialProgress.query.filter_by(user_id=user.id).first()
+    if not row:
+        row = AeronTutorialProgress(user_id=user.id)
+        db.session.add(row)
+        db.session.commit()
+    if request.method == "GET":
+        return jsonify(status="ok", required=not row.completed, step=row.step, completed=row.completed,
+                       steps=[{"title":"Feed", "description":"Descobre publicações e partilha novidades da comunidade."},
+                              {"title":"Garagem", "description":"Adiciona os teus automóveis e a tua lista de desejos."},
+                              {"title":"Mensagens", "description":"Envia pedidos de conversa e gere as tuas mensagens."},
+                              {"title":"AERON AI", "description":"Conhece as ferramentas de inteligência artificial da AERON."}])
+    data = request.get_json(silent=True) or {}
+    if data.get("complete") is True:
+        row.completed = True
+        row.step = 4
+    else:
+        try:
+            step = int(data.get("step", row.step))
+        except (TypeError, ValueError):
+            return jsonify(status="error", msg="Passo inválido."), 400
+        row.step = max(0, min(4, step))
+        row.completed = row.step >= 4
+    row.updated_at = datetime.utcnow()
+    db.session.commit()
+    return jsonify(status="ok", step=row.step, completed=row.completed)
+
+
+@app.route("/api/aeron/account/reactivation", methods=["POST"])
+def aeron_account_reactivation_request():
+    data = request.get_json(silent=True) or {}
+    email = str(data.get("email") or "").strip().lower()
+    answers = data.get("answers")
+    if not email or not isinstance(answers, list) or not answers or len(answers) > 12:
+        return jsonify(status="error", msg="Indica o email da conta e responde às perguntas de recuperação."), 400
+    identity = AeronDeletedAccountIdentity.query.filter(db.func.lower(AeronDeletedAccountIdentity.original_email) == email).first()
+    user = db.session.get(User, identity.user_id) if identity else None
+    if not user or not user.apagado or not user.desativado_em:
+        return jsonify(status="ok", msg="Se existir uma conta elegível, o pedido será encaminhado para análise."), 202
+    deadline = identity.deadline_at
+    if datetime.utcnow() > deadline:
+        return jsonify(status="error", code="RECOVERY_WINDOW_EXPIRED", msg="O prazo de recuperação de 30 dias úteis terminou."), 410
+    existing = AeronAccountReactivationRequest.query.filter_by(user_id=user.id, status="pending").first()
+    if existing:
+        return jsonify(status="error", msg="Já existe um pedido de recuperação pendente."), 409
+    cleaned = []
+    for item in answers:
+        if not isinstance(item, dict):
+            continue
+        question = str(item.get("question") or "").strip()[:300]
+        answer = str(item.get("answer") or "").strip()[:500]
+        if question and answer:
+            cleaned.append({"question": question, "answer": answer})
+    if not cleaned:
+        return jsonify(status="error", msg="Preenche pelo menos uma pergunta e respetiva resposta."), 400
+    row = AeronAccountReactivationRequest(user_id=user.id, email_snapshot=email, answers_json=json.dumps(cleaned, ensure_ascii=False), deadline_at=deadline)
+    db.session.add(row)
+    db.session.commit()
+    return jsonify(status="ok", msg="Pedido enviado. A equipa AERON irá analisar as respostas."), 202
+
+
+@app.route("/api/admin/aeron/account-reactivations", methods=["GET"])
+def aeron_admin_account_reactivations():
+    admin = mobile_user_atual()
+    if not admin or not _aeron_is_admin(admin):
+        return jsonify(status="error", msg="Acesso reservado à administração."), 403
+    rows = AeronAccountReactivationRequest.query.order_by(AeronAccountReactivationRequest.created_at.asc()).limit(100).all()
+    return jsonify(status="ok", requests=[{"id": x.id, "user_id": x.user_id, "email": x.email_snapshot, "answers": json.loads(x.answers_json or "[]"), "created_at": x.created_at.isoformat(), "deadline_at": x.deadline_at.isoformat()} for x in rows if x.status == "pending"])
+
+
+@app.route("/api/admin/aeron/account-reactivations/<int:request_id>/decision", methods=["POST"])
+def aeron_admin_account_reactivation_decision(request_id):
+    admin = mobile_user_atual()
+    if not admin or not _aeron_is_admin(admin):
+        return jsonify(status="error", msg="Acesso reservado à administração."), 403
+    row = db.session.get(AeronAccountReactivationRequest, request_id)
+    if not row or row.status != "pending":
+        return jsonify(status="error", msg="Pedido não encontrado ou já decidido."), 404
+    data = request.get_json(silent=True) or {}
+    decision = str(data.get("decision") or "").lower()
+    reason = str(data.get("reason") or "").strip()[:1000]
+    if decision not in ("approve", "reject") or len(reason) < 5:
+        return jsonify(status="error", msg="Indica aprovar/rejeitar e um motivo com pelo menos 5 caracteres."), 400
+    user = db.session.get(User, row.user_id)
+    row.status = "approved" if decision == "approve" else "rejected"
+    row.admin_id = admin.id
+    row.decision_reason = reason
+    row.decided_at = datetime.utcnow()
+    if decision == "approve" and user:
+        if datetime.utcnow() > row.deadline_at:
+            return jsonify(status="error", msg="O prazo de recuperação terminou."), 410
+        identity = AeronDeletedAccountIdentity.query.filter_by(user_id=user.id).first()
+        if identity:
+            email_in_use = User.query.filter(User.email == identity.original_email, User.id != user.id).first()
+            if email_in_use:
+                return jsonify(status="error", msg="O email original já foi utilizado numa nova conta. Para reativar esta conta, a administração terá de confirmar um email alternativo."), 409
+            user.email = identity.original_email
+            user.email_verified = True
+            db.session.delete(identity)
+        user.apagado = False
+        user.ativo = True
+        user.desativado_em = None
+        db.session.add(AeronUserWarning(user_id=user.id, admin_id=admin.id, title="Conta reativada", reason="A administração aprovou o pedido de recuperação da conta."))
+    elif user:
+        db.session.add(AeronUserWarning(user_id=user.id, admin_id=admin.id, title="Pedido de recuperação analisado", reason="O pedido de recuperação não foi aprovado. Motivo: " + reason))
+    if "AdminLog" in globals():
+        db.session.add(AdminLog(id=str(uuid.uuid4()), admin_id=admin.id, alvo_id=row.user_id, acao="account_reactivation_" + decision, motivo=reason[:255]))
+    db.session.commit()
+    return jsonify(status="ok", decision=row.status, msg="Decisão guardada."), 200
+
+
+@app.route("/api/aeron/password-strength", methods=["POST"])
+def aeron_password_strength():
+    data = request.get_json(silent=True) or {}
+    password = data.get("password")
+    if not isinstance(password, str):
+        return jsonify(status="error", msg="Palavra-passe inválida."), 400
+    score = 0
+    checks = {
+        "length": len(password) >= 12,
+        "lower": bool(re.search(r"[a-z]", password)),
+        "upper": bool(re.search(r"[A-Z]", password)),
+        "digit": bool(re.search(r"\d", password)),
+        "symbol": bool(re.search(r"[^A-Za-z0-9]", password)),
+        "not_common": password.casefold() not in {"password", "123456789", "qwerty123", "aeron123"}
+    }
+    score = sum(bool(x) for x in checks.values())
+    label = "Muito fraca" if score <= 2 else "Fraca" if score == 3 else "Média" if score == 4 else "Forte" if score == 5 else "Muito forte"
+    return jsonify(status="ok", score=score, max_score=6, label=label, checks=checks, acceptable=score >= 4 and len(password) >= 10)
+
+
+@app.route("/api/aeron/profile/qr", methods=["GET"])
+def aeron_profile_qr_data():
+    user = mobile_user_atual()
+    if not user:
+        return jsonify(status="error", msg="Inicia sessão para partilhar o teu perfil."), 401
+    profile_url = request.url_root.rstrip("/") + "/profile/" + str(user.id)
+    return jsonify(status="ok", profile_url=profile_url, username=user.username)
+
+
+@app.route("/profile/qr", methods=["GET"])
+def aeron_profile_qr_page():
+    user = mobile_user_atual()
+    if not user:
+        return redirect("/login")
+    profile_url = request.url_root.rstrip("/") + "/profile/" + str(user.id)
+    safe_url = json.dumps(profile_url)
+    html = '''<!doctype html><html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · QR do perfil</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#07111f;color:#eef6ff;font:15px Arial;padding:20px}.card{width:min(420px,100%);text-align:center;background:#101d30;border:1px solid #35516f;border-radius:20px;padding:26px}#qr{background:white;padding:14px;border-radius:14px;display:inline-block;margin:18px auto}a,button{display:inline-block;padding:12px 16px;border:0;border-radius:10px;background:#d7b85f;color:#111827;font-weight:bold;text-decoration:none;cursor:pointer;margin:6px}</style></head><body><main class="card"><img src="/static/LOGO/AERON.png" width="72" alt="AERON"><h1>Partilhar perfil</h1><p>@''' + _aeron_escape(user.username) + '''</p><div id="qr"></div><p>Digitaliza este código para abrir o teu perfil AERON.</p><a id="open" href="''' + _aeron_escape(profile_url) + '''">Abrir perfil</a><button onclick="window.print()">Imprimir QR</button><script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script><script>new QRCode(document.getElementById('qr'),{text:''' + safe_url + ''',width:220,height:220});</script></main></body></html>'''
+    return app.make_response(html)
+
+
+@app.after_request
+def _aeron_global_ui_and_engagement(response):
+    """Estilo transversal, medidor de password e recompensas idempotentes."""
+    try:
+        # Recompensas apenas após confirmação do servidor de que a ação foi criada.
+        if response.status_code == 200 and request.method == "POST":
+            actor = mobile_user_atual() if "mobile_user_atual" in globals() else None
+            if actor:
+                payload = response.get_json(silent=True) or {}
+                like_match = re.fullmatch(r"/posts/([^/]+)/like", request.path or "")
+                follow_match = re.fullmatch(r"/users/(\d+)/follow", request.path or "")
+                if like_match and payload.get("status") == "ok" and payload.get("liked") is True:
+                    post = db.session.get(Post, like_match.group(1))
+                    owner = db.session.get(User, post.autor_id) if post else None
+                    if owner and owner.id != actor.id:
+                        _aeron_reward_once(owner, f"like:{post.id}:{actor.id}", 2, "Gosto recebido numa publicação")
+                        db.session.commit()
+                elif follow_match and payload.get("following") is True:
+                    target = db.session.get(User, int(follow_match.group(1)))
+                    if target and target.id != actor.id:
+                        _aeron_reward_once(actor, f"follow:{actor.id}:{target.id}", 1, "Começaste a seguir um membro AERON")
+                        _aeron_reward_once(target, f"follower:{actor.id}:{target.id}", 2, "Recebeste um novo seguidor AERON")
+                        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Falha ao processar recompensas de interação AERON.")
+
+    if response.mimetype == "text/html" and response.status_code == 200:
+        try:
+            body = response.get_data(as_text=True)
+            if "</head>" in body:
+                css = '''<style id="aeron-global-controls">button,input[type=submit],input[type=button]{border-radius:10px;transition:filter .15s,transform .15s}button:hover,input[type=submit]:hover,input[type=button]:hover{filter:brightness(1.12)}button:active{transform:translateY(1px)}input,textarea,select{border-radius:9px}button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid #62b7ff;outline-offset:2px}</style>'''
+                body = body.replace("</head>", css + "</head>", 1)
+            if "</body>" in body and session.get("user_id") and not request.path.startswith(("/authenticator", "/api/")):
+                script = r'''<script id="aeron-onboarding-and-password-meter">(function(){
+const steps=[['Feed','Descobre publicações e partilha novidades da comunidade.'],['Garagem','Adiciona os teus automóveis e a tua lista de desejos.'],['Mensagens','Envia pedidos de conversa e gere as tuas mensagens.'],['AERON AI','Conhece as ferramentas de inteligência artificial da AERON.']];
+fetch('/api/aeron/tutorial',{credentials:'same-origin',cache:'no-store'}).then(r=>r.ok?r.json():null).then(d=>{if(!d||!d.required)return;let n=Math.max(0,Math.min(3,Number(d.step)||0));const shade=document.createElement('div');shade.style.cssText='position:fixed;inset:0;z-index:999999;background:#020817dd;display:grid;place-items:center;padding:20px';const card=document.createElement('section');card.style.cssText='width:min(440px,100%);background:#101d30;color:#eef6ff;border:1px solid #c9a84f;border-radius:18px;padding:24px;font:15px Arial;box-shadow:0 20px 60px #0009';const title=document.createElement('h2'),desc=document.createElement('p'),count=document.createElement('p'),btn=document.createElement('button'),skip=document.createElement('button');[title,desc,count,btn,skip].forEach(x=>card.append(x));desc.style.color='#b8c8dc';count.style.color='#d7b85f';btn.style.cssText='padding:12px 16px;background:#d7b85f;color:#111827;border:0;border-radius:9px;font-weight:bold;cursor:pointer';skip.style.cssText='padding:12px 16px;margin-left:8px;background:#263a54;color:white;border:0;border-radius:9px;cursor:pointer';function render(){title.textContent=steps[n][0];desc.textContent=steps[n][1];count.textContent='Passo '+(n+1)+' de 4';btn.textContent=n===3?'Concluir':'Seguinte'}async function save(done){await fetch('/api/aeron/tutorial',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(done?{complete:true}:{step:n+1})});shade.remove()}btn.onclick=async()=>{if(n===3){await save(true);return}n++;await fetch('/api/aeron/tutorial',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({step:n})});render()};skip.textContent='Saltar tutorial';skip.onclick=()=>save(true);card.append(document.createElement('div'));card.append(btn,skip);shade.append(card);document.body.append(shade);render()}).catch(()=>{});
+document.querySelectorAll('input[type=password]').forEach(input=>{if(input.dataset.aeronMeter)return;input.dataset.aeronMeter='1';const wrap=document.createElement('div');wrap.style.cssText='margin-top:7px;font:12px Arial;color:#9db1c9';const bar=document.createElement('div');bar.style.cssText='height:6px;background:#263a54;border-radius:8px;overflow:hidden;margin:6px 0';const fill=document.createElement('div');fill.style.cssText='height:100%;width:0%;background:#e5b94e;transition:width .15s';const label=document.createElement('span');label.textContent='Força da palavra-passe';bar.append(fill);wrap.append(bar,label);input.insertAdjacentElement('afterend',wrap);input.addEventListener('input',()=>{const p=input.value||'';let s=[p.length>=12,/[a-z]/.test(p),/[A-Z]/.test(p),/\d/.test(p),/[^A-Za-z0-9]/.test(p)].filter(Boolean).length;fill.style.width=(s*20)+'%';label.textContent=['Muito fraca','Fraca','Média','Boa','Forte','Muito forte'][s]})});
+})();</script>'''
+                body = body.replace("</body>", script + "</body>", 1)
+            response.set_data(body)
+            response.headers["Cache-Control"] = "no-store, private, max-age=0" if session.get("user_id") else response.headers.get("Cache-Control", "")
+        except Exception:
+            app.logger.exception("Falha ao aplicar UI transversal AERON.")
+    return response
+
+
+try:
+    with app.app_context():
+        db.create_all()
+except Exception:
+    app.logger.exception("Não foi possível criar as tabelas adicionais da extensão AERON.")
+
+
+@app.route("/admin/aeron/moderation-words", methods=["GET"])
+def aeron_admin_forbidden_words_page():
+    admin = mobile_user_atual()
+    if not admin or not _aeron_is_admin(admin):
+        return redirect("/login")
+    html = r'''<!doctype html><html lang="pt"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AERON · Filtro de palavras</title><style>body{margin:0;background:#07111f;color:#eef6ff;font:15px Arial;padding:22px}.card{max-width:760px;margin:4vh auto;background:#101d30;border:1px solid #35516f;border-radius:18px;padding:24px}input,button{padding:12px;border-radius:9px;border:1px solid #405776}input{background:#071321;color:white;width:min(65%,420px)}button{background:#d7b85f;color:#111827;font-weight:bold;cursor:pointer}li{padding:10px;border-bottom:1px solid #2b405e}small{color:#9db1c9}</style></head><body><main class="card"><a href="/admin" style="color:#e7c96d">← Painel de administração</a><h1>Filtro de palavras proibidas</h1><p><small>As palavras ativas são verificadas no servidor em publicações, comentários, mensagens, garagem e Marketplace.</small></p><form id="add"><input id="word" maxlength="100" placeholder="Palavra ou expressão" required><button>Adicionar</button></form><p id="status" aria-live="polite"></p><ul id="words"></ul></main><script>async function load(){const r=await fetch('/api/admin/aeron/forbidden-words',{credentials:'same-origin'});const d=await r.json();const ul=document.getElementById('words');ul.innerHTML='';(d.words||[]).forEach(w=>{const li=document.createElement('li');const t=document.createElement('span');t.textContent=w.word+' · '+(w.active?'Ativa':'Inativa');const b=document.createElement('button');b.textContent=w.active?'Desativar':'Ativar';b.style.marginLeft='12px';b.onclick=async()=>{await fetch('/api/admin/aeron/forbidden-words/'+w.id,{method:'PATCH',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({active:!w.active})});load()};const x=document.createElement('button');x.textContent='Apagar';x.style.marginLeft='6px';x.onclick=async()=>{await fetch('/api/admin/aeron/forbidden-words/'+w.id,{method:'DELETE',credentials:'same-origin'});load()};li.append(t,b,x);ul.append(li)})}document.getElementById('add').onsubmit=async e=>{e.preventDefault();const word=document.getElementById('word').value;const r=await fetch('/api/admin/aeron/forbidden-words',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({word})});const d=await r.json();document.getElementById('status').textContent=d.msg|| (r.ok?'Palavra adicionada.':'Não foi possível adicionar.');if(r.ok)document.getElementById('word').value='';load()};load();</script></body></html>'''
+    return app.make_response(html)
+
+
+@app.route("/api/admin/aeron/reports/<int:report_id>/resolve", methods=["POST"])
+def aeron_admin_resolve_content_report(report_id):
+    admin = mobile_user_atual()
+    if not admin or not _aeron_is_admin(admin):
+        return jsonify(status="error", msg="Acesso reservado à administração."), 403
+    row = db.session.get(AeronContentReport, report_id)
+    if not row or row.status != "pending":
+        return jsonify(status="error", msg="Denúncia não encontrada ou já analisada."), 404
+    data = request.get_json(silent=True) or {}
+    resolution = str(data.get("resolution") or "").strip()[:1000]
+    action = str(data.get("action") or "dismiss").lower()
+    if action not in ("dismiss", "remove") or len(resolution) < 5:
+        return jsonify(status="error", msg="Indica a decisão e o respetivo motivo."), 400
+    if action == "remove":
+        if row.target_type == "garage":
+            target = db.session.get(GarageVehicle, row.target_id)
+            if target: db.session.delete(target)
+        elif row.target_type == "marketplace":
+            target = db.session.get(MarketplaceListing, row.target_id)
+            if target: target.status = "removed"
+        db.session.add(AeronUserWarning(user_id=row.owner_id, admin_id=admin.id, title="Conteúdo removido após denúncia", reason=resolution))
+    row.status = "resolved" if action == "remove" else "dismissed"
+    row.resolved_by = admin.id
+    row.resolution = resolution
+    row.resolved_at = datetime.utcnow()
+    if "AdminLog" in globals():
+        db.session.add(AdminLog(id=str(uuid.uuid4()), admin_id=admin.id, alvo_id=row.owner_id, acao="content_report_" + action, motivo=resolution[:255]))
+    db.session.commit()
+    return jsonify(status="ok", msg="Denúncia analisada e decisão registada.")
+
+
+try:
+    with app.app_context():
+        db.create_all()
+except Exception:
+    app.logger.exception("Falha ao criar tabela de identidade de contas apagadas.")
